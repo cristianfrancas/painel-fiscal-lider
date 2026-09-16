@@ -131,6 +131,9 @@ export function parseSft(
     const prior = existing.get(key);
     if (prior) updated += 1; else inserted += 1;
     const sumMoney = (field: string) => group.reduce((n, row) => n + money(at(row, field), field, key), 0) / 100;
+    const orderedItems = [...group].sort((a, b) =>
+      Number(at(a, "Código Item")) - Number(at(b, "Código Item")) ||
+      at(a, "Código Item").localeCompare(at(b, "Código Item")));
     records.push({
       status: prior?.status ?? "Sim",
       filial,
@@ -159,6 +162,10 @@ export function parseSft(
       observacao: [...new Set(group.map((row) => at(row, "Obs Liv. Fis")).filter(Boolean))].sort().join("; "),
       chave: key,
       codigosItens: [...new Set(group.map((row) => at(row, "Cod. Produto")).filter(Boolean))].sort(),
+      itensDetalhe: orderedItems.map((row) => ({
+        numero: at(row, "Código Item"),
+        codigo: at(row, "Cod. Produto"),
+      })),
     });
   }
   return { records, sourceRows: rows.length, inserted, updated, duplicatesRemoved };

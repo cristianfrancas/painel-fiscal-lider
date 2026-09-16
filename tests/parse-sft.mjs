@@ -15,6 +15,13 @@ assert.equal(result.updated, 193);
 assert.equal(Math.round(result.records.reduce((total, record) => total + record.valorCancelado, 0) * 100) / 100, 948064.74);
 assert.deepEqual(result.records.find((record) => record.documento === "000042565")?.codigosItens,
   ["DIVS.00.0029", "FIXA.00.0001", "IPRF.00.0007", "PLAC.00.0002"]);
+assert.deepEqual(result.records.find((record) => record.documento === "000042565")?.itensDetalhe,
+  [
+    { numero: "01", codigo: "DIVS.00.0029" },
+    { numero: "02", codigo: "FIXA.00.0001" },
+    { numero: "03", codigo: "IPRF.00.0007" },
+    { numero: "04", codigo: "PLAC.00.0002" },
+  ]);
 const text = new TextDecoder("windows-1252").decode(bytes);
 const lines = text.split(/\r?\n/);
 const headerAt = lines.findIndex((line) => line.startsWith("Filial;Data Entrada;"));

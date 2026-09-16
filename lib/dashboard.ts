@@ -26,12 +26,18 @@ export type Cancellation = {
   observacao: string;
   chave: string;
   codigosItens?: string[];
+  itensDetalhe?: SftItem[];
+};
+
+export type SftItem = {
+  numero: string;
+  codigo: string;
 };
 
 export type QueryRecord = Pick<
   Cancellation,
   "chave" | "filial" | "nomeFilial" | "documento" | "serie" |
-  "dataCancelamento" | "cliente" | "qtdItens" | "valorCancelado" | "codigosItens"
+  "dataCancelamento" | "cliente" | "qtdItens" | "valorCancelado" | "codigosItens" | "itensDetalhe"
 >;
 
 export function isActiveCancellation(record: Cancellation): boolean {

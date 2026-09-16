@@ -30,6 +30,7 @@ export default async function Home() {
     qtdItens: record.qtdItens,
     valorCancelado: record.valorCancelado,
     codigosItens: record.codigosItens,
+    itensDetalhe: record.itensDetalhe,
   }));
   return <PublicDashboard data={data} records={queryRecords} storageAvailable={storageAvailable}
     isOwner={isOwner(user.email)} userEmail={user.email} signOutPath={chatGPTSignOutPath("/")} />;

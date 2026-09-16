@@ -33,6 +33,7 @@ import {
   type PublicData,
   type QueryRecord,
 } from "@/lib/dashboard";
+import { makeQueryGroups } from "@/lib/query";
 
 type Totals = { documentos: number; itens: number; valor: number };
 const empty = (): Totals => ({ documentos: 0, itens: 0, valor: 0 });
@@ -174,32 +175,32 @@ export function PublicDashboard({ data, records, storageAvailable, isOwner, user
   const visibleBranches = data.branches.filter((item) => branch === "all" || item.code === branch);
   const byKey = new Map(data.cells.map((cell) => [cell.mes + "|" + cell.filial, cell]));
   const invalidRange = Boolean(startDate && endDate && startDate > endDate);
-  const queryResults = useMemo(() => records.filter((record) => {
-    if (queryBranch !== "all" && record.filial !== queryBranch) return false;
-    if (startDate && (!record.dataCancelamento || record.dataCancelamento < startDate)) return false;
-    if (endDate && (!record.dataCancelamento || record.dataCancelamento > endDate)) return false;
-    if (nfSearch.trim() && !record.documento.toLowerCase().includes(nfSearch.trim().toLowerCase())) return false;
-    if (itemSearch.trim() && !(record.codigosItens ?? []).some((code) =>
-      code.toLowerCase().includes(itemSearch.trim().toLowerCase()))) return false;
-    return true;
-  }).sort((a, b) => (b.dataCancelamento ?? "").localeCompare(a.dataCancelamento ?? "") || a.chave.localeCompare(b.chave)),
-  [records, queryBranch, startDate, endDate, nfSearch, itemSearch]);
-  const queryTotal = queryResults.reduce((sum, record) => sum + record.valorCancelado, 0);
-  const queryVisible = queryResults.slice(queryPage * 50, queryPage * 50 + 50);
+  const queryResults = useMemo(() => makeQueryGroups(records, {
+    branch: queryBranch,
+    startDate,
+    endDate,
+    item: itemSearch,
+    nf: nfSearch,
+  }), [records, queryBranch, startDate, endDate, itemSearch, nfSearch]);
+  const queryTotal = queryResults.reduce((sum, group) => sum + group.record.valorCancelado, 0);
+  const queryRowCount = queryResults.reduce((sum, group) => sum + group.rows.length, 0);
+  const queryPageSize = 25;
+  const effectiveQueryPage = Math.min(queryPage, Math.max(0, Math.ceil(queryResults.length / queryPageSize) - 1));
+  const queryVisible = queryResults.slice(effectiveQueryPage * queryPageSize, effectiveQueryPage * queryPageSize + queryPageSize);
 
   function exportResults() {
     if (invalidRange || !queryResults.length) return;
-    const columns = ["Filial", "NF", "Série", "Data cancelamento", "Cliente", "Itens (códigos de produto)", "Qtd. linhas", "Valor cancelado (R$)"];
-    const lines = queryResults.map((record) => [
+    const columns = ["Filial", "NF", "Série", "Data cancelamento", "Cliente", "Número do item", "Código do produto", "Valor total NF (uma vez por NF, R$)"];
+    const lines = queryResults.flatMap(({ record, rows }) => rows.map((row, index) => [
       record.filial + " " + record.nomeFilial,
       record.documento,
       record.serie,
       dateLabel(record.dataCancelamento),
       record.cliente,
-      (record.codigosItens ?? []).join(", "),
-      record.qtdItens,
-      record.valorCancelado.toFixed(2).replace(".", ","),
-    ].map(csvField).join(";"));
+      row.numero ?? "",
+      row.codigo ?? "",
+      index === 0 ? record.valorCancelado.toFixed(2).replace(".", ",") : "",
+    ].map(csvField).join(";")));
     const blob = new Blob(["\uFEFF", columns.map(csvField).join(";"), "\r\n", lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
@@ -428,21 +429,32 @@ export function PublicDashboard({ data, records, storageAvailable, isOwner, user
                 <div><label className="filter-label" htmlFor="query-nf">Nota fiscal</label><input id="query-nf" type="search" value={nfSearch} onChange={(event) => { setNfSearch(event.target.value); setQueryPage(0); }} placeholder="Número da NF" /></div>
               </div>
               {invalidRange && <p className="upload-error mt-4" role="alert">A data inicial deve ser anterior à data final.</p>}
-              <p className="query-note">O filtro por item usa o código do produto presente nas SFTs detalhadas. NFs do histórico antigo sem esse detalhe não aparecem quando esse filtro é usado.</p>
+              <p className="query-note">Uma linha por item. O valor total da NF aparece só na primeira linha, sem duplicar a soma. Para arquivos enviados antes desta atualização, os códigos são separados; reenvie a SFT para recuperar a sequência e o número original de cada item.</p>
             </section>
             <section className="surface-card">
               <div className="query-results-heading">
-                <div><p className="section-eyebrow">RESULTADOS</p><h3>{integer.format(invalidRange ? 0 : queryResults.length)} NFs · {brl.format(invalidRange ? 0 : queryTotal)}</h3></div>
+                <div><p className="section-eyebrow">RESULTADOS</p><h3>{integer.format(invalidRange ? 0 : queryResults.length)} NFs · {integer.format(invalidRange ? 0 : queryRowCount)} linhas de item · {brl.format(invalidRange ? 0 : queryTotal)}</h3></div>
                 <button type="button" className="primary-button query-export" onClick={exportResults} disabled={invalidRange || !queryResults.length}><Download size={16} /> Exportar resultado</button>
               </div>
               <div className="admin-table-scroll">
                 <Table>
-                  <TableHeader><TableRow><TableHead>Filial</TableHead><TableHead>NF / Série</TableHead><TableHead>Cancelamento</TableHead><TableHead>Item (código)</TableHead><TableHead className="text-right">Linhas</TableHead><TableHead className="text-right">Valor</TableHead></TableRow></TableHeader>
-                  <TableBody>{!invalidRange && queryVisible.map((record) => <TableRow key={record.chave}><TableCell>{record.nomeFilial}</TableCell><TableCell className="font-semibold">{record.documento} / {record.serie}</TableCell><TableCell>{dateLabel(record.dataCancelamento)}</TableCell><TableCell className="query-item-cell">{record.codigosItens?.length ? record.codigosItens.join(", ") : "Não disponível"}</TableCell><TableCell className="text-right">{integer.format(record.qtdItens)}</TableCell><TableCell className="text-right">{brl.format(record.valorCancelado)}</TableCell></TableRow>)}</TableBody>
+                  <TableHeader><TableRow><TableHead>Filial</TableHead><TableHead>NF / Série</TableHead><TableHead>Cancelamento</TableHead><TableHead className="text-right">Item nº</TableHead><TableHead>Item (código)</TableHead><TableHead className="text-right">Valor da NF</TableHead></TableRow></TableHeader>
+                  <TableBody>
+                    {!invalidRange && queryVisible.flatMap(({ record, rows }) => rows.map((row, index) => (
+                      <TableRow key={row.key}>
+                        <TableCell>{record.nomeFilial}</TableCell>
+                        <TableCell className="font-semibold">{record.documento} / {record.serie}</TableCell>
+                        <TableCell>{dateLabel(record.dataCancelamento)}</TableCell>
+                        <TableCell className="text-right">{row.numero ?? "—"}</TableCell>
+                        <TableCell className="query-item-cell">{row.codigo ?? "Não disponível"}</TableCell>
+                        <TableCell className="text-right">{index === 0 ? brl.format(record.valorCancelado) : "—"}</TableCell>
+                      </TableRow>
+                    )))}
+                  </TableBody>
                 </Table>
               </div>
               {!invalidRange && !queryResults.length && <p className="empty-note mt-4"><Search size={16} className="inline-block mr-1" /> Nenhuma NF encontrada para estes filtros.</p>}
-              {!invalidRange && queryResults.length > 50 && <div className="pagination"><span>Página {queryPage + 1} de {Math.ceil(queryResults.length / 50)}</span><div><button disabled={queryPage === 0} onClick={() => setQueryPage(queryPage - 1)}>Anterior</button><button disabled={(queryPage + 1) * 50 >= queryResults.length} onClick={() => setQueryPage(queryPage + 1)}>Próxima</button></div></div>}
+              {!invalidRange && queryResults.length > queryPageSize && <div className="pagination"><span>Página {effectiveQueryPage + 1} de {Math.ceil(queryResults.length / queryPageSize)}</span><div><button disabled={effectiveQueryPage === 0} onClick={() => setQueryPage(effectiveQueryPage - 1)}>Anterior</button><button disabled={(effectiveQueryPage + 1) * queryPageSize >= queryResults.length} onClick={() => setQueryPage(effectiveQueryPage + 1)}>Próxima</button></div></div>}
             </section>
           </TabsContent>
         </Tabs>
