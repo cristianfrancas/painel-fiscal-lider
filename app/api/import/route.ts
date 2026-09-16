@@ -1,0 +1,62 @@
+import { getChatGPTUser } from "@/app/chatgpt-auth";
+import { branches, getMergedRecords, saveImport } from "@/lib/data-store";
+import { parseSft } from "@/lib/parse-sft";
+
+export const dynamic = "force-dynamic";
+
+const adminEmail = "cristian.silva@liderdrywall.com";
+const maxBytes = 15 * 1024 * 1024;
+
+export async function POST(request: Request): Promise<Response> {
+  const user = await getChatGPTUser();
+  if (!user) return Response.json({ error: "Faça login para enviar a SFT." }, { status: 401 });
+  if (user.email.trim().toLowerCase() !== adminEmail) {
+    return Response.json({ error: "Esta conta não tem permissão para enviar a SFT." }, { status: 403 });
+  }
+  const origin = request.headers.get("origin");
+  if (origin && origin !== new URL(request.url).origin) {
+    return Response.json({ error: "Origem não permitida." }, { status: 403 });
+  }
+  const type = request.headers.get("content-type") ?? "";
+  if (!type.includes("multipart/form-data")) {
+    return Response.json({ error: "Envie um arquivo CSV da SFT." }, { status: 400 });
+  }
+  const length = Number(request.headers.get("content-length") ?? 0);
+  if (length > maxBytes + 20_000) {
+    return Response.json({ error: "O arquivo excede 15 MB." }, { status: 413 });
+  }
+  try {
+    const body = await request.formData();
+    const file = body.get("file");
+    if (!(file instanceof File) || !file.name.toLowerCase().endsWith(".csv")) {
+      return Response.json({ error: "Selecione o CSV original da SFT." }, { status: 400 });
+    }
+    if (file.size === 0 || file.size > maxBytes) {
+      return Response.json({ error: "O CSV deve ter entre 1 byte e 15 MB." }, { status: 400 });
+    }
+    const { records, storageAvailable } = await getMergedRecords();
+    if (!storageAvailable) {
+      return Response.json({ error: "A base de dados está indisponível. Tente novamente mais tarde." }, { status: 503 });
+    }
+    const parsed = parseSft(
+      await file.arrayBuffer(),
+      branches,
+      new Map(records.map((record) => [record.chave, record])),
+    );
+    const result = await saveImport(parsed.records, {
+      filename: file.name.slice(0, 180),
+      sourceRows: parsed.sourceRows,
+      documents: parsed.records.length,
+      inserted: parsed.inserted,
+      updated: parsed.updated,
+      uploadedBy: user.email,
+    });
+    return Response.json(result);
+  } catch (error) {
+    if (error instanceof Error && /^(O |A |Há |Data |Número |NF |Filial |Cabeçalho)/.test(error.message)) {
+      return Response.json({ error: error.message }, { status: 400 });
+    }
+    console.error("Falha ao importar a SFT:", error);
+    return Response.json({ error: "Não foi possível importar o arquivo. Nenhum dado foi alterado." }, { status: 500 });
+  }
+}
