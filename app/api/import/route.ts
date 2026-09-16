@@ -1,16 +1,16 @@
 import { getChatGPTUser } from "@/app/chatgpt-auth";
 import { branches, getMergedRecords, saveImport } from "@/lib/data-store";
 import { parseSft } from "@/lib/parse-sft";
+import { isOwner } from "@/lib/access";
 
 export const dynamic = "force-dynamic";
 
-const adminEmail = "cristian.silva@liderdrywall.com";
 const maxBytes = 15 * 1024 * 1024;
 
 export async function POST(request: Request): Promise<Response> {
   const user = await getChatGPTUser();
   if (!user) return Response.json({ error: "Faça login para enviar a SFT." }, { status: 401 });
-  if (user.email.trim().toLowerCase() !== adminEmail) {
+  if (!isOwner(user.email)) {
     return Response.json({ error: "Esta conta não tem permissão para enviar a SFT." }, { status: 403 });
   }
   const origin = request.headers.get("origin");
@@ -51,9 +51,9 @@ export async function POST(request: Request): Promise<Response> {
       updated: parsed.updated,
       uploadedBy: user.email,
     });
-    return Response.json(result);
+    return Response.json({ ...result, duplicatesRemoved: parsed.duplicatesRemoved });
   } catch (error) {
-    if (error instanceof Error && /^(O |A |Há |Data |Número |NF |Filial |Cabeçalho)/.test(error.message)) {
+    if (error instanceof Error && /^(O |A |Há |Data |Número |NF |Filial |Cabeçalho|Linhas )/.test(error.message)) {
       return Response.json({ error: error.message }, { status: 400 });
     }
     console.error("Falha ao importar a SFT:", error);

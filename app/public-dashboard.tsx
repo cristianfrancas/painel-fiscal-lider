@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { BarChart3, LockKeyhole } from "lucide-react";
+import { Download, LockKeyhole, Search } from "lucide-react";
 import {
   Tabs,
   TabsContent,
@@ -31,6 +31,7 @@ import {
   monthLabel,
   type CubeCell,
   type PublicData,
+  type QueryRecord,
 } from "@/lib/dashboard";
 
 type Totals = { documentos: number; itens: number; valor: number };
@@ -74,6 +75,7 @@ function MonthlyBars({
   rows: { mes: string; documentos: number; valor: number }[];
   selectedMonth: string;
 }) {
+  if (!rows.length) return <p className="empty-note">Sem dados para mostrar.</p>;
   const max = Math.max(1, ...rows.map((row) => row.documentos));
   return (
     <div className="monthly-chart" role="img" aria-label="Documentos cancelados por mês">
@@ -94,10 +96,30 @@ function MonthlyBars({
   );
 }
 
-export function PublicDashboard({ data, storageAvailable }: { data: PublicData; storageAvailable: boolean }) {
+function csvField(value: string | number): string {
+  const raw = String(value);
+  const safe = /^[\s]*[=+@-]/.test(raw) && typeof value === "string" ? "'" + raw : raw;
+  return '"' + safe.replaceAll('"', '""') + '"';
+}
+
+export function PublicDashboard({ data, records, storageAvailable, isOwner, userEmail, signOutPath }: {
+  data: PublicData;
+  records: QueryRecord[];
+  storageAvailable: boolean;
+  isOwner: boolean;
+  userEmail: string;
+  signOutPath: string;
+}) {
   const router = useRouter();
+  const [activeTab, setActiveTab] = useState("painel");
   const [branch, setBranch] = useState("all");
   const [month, setMonth] = useState("all");
+  const [queryBranch, setQueryBranch] = useState("all");
+  const [startDate, setStartDate] = useState("");
+  const [endDate, setEndDate] = useState("");
+  const [itemSearch, setItemSearch] = useState("");
+  const [nfSearch, setNfSearch] = useState("");
+  const [queryPage, setQueryPage] = useState(0);
 
   useEffect(() => {
     const timer = window.setInterval(() => router.refresh(), 60_000);
@@ -142,8 +164,8 @@ export function PublicDashboard({ data, storageAvailable }: { data: PublicData; 
         .sort((a, b) => b.valor - a.valor),
     [branch, month, data.branches, data.cells],
   );
-  const bestBranchDocs = [...branchRanking].sort((a, b) => b.documentos - a.documentos)[0];
-  const bestBranchValue = branchRanking[0];
+  const bestBranchDocs = totals.documentos ? [...branchRanking].sort((a, b) => b.documentos - a.documentos)[0] : null;
+  const bestBranchValue = totals.valor ? branchRanking[0] : null;
   const consideredMonths = monthly.filter((row) => month === "all" || row.mes === month);
   const bestMonthDocs = [...consideredMonths].sort((a, b) => b.documentos - a.documentos)[0];
   const bestMonthValue = [...consideredMonths].sort((a, b) => b.valor - a.valor)[0];
@@ -151,21 +173,56 @@ export function PublicDashboard({ data, storageAvailable }: { data: PublicData; 
   const visibleMonths = data.months.filter((item) => month === "all" || item === month);
   const visibleBranches = data.branches.filter((item) => branch === "all" || item.code === branch);
   const byKey = new Map(data.cells.map((cell) => [cell.mes + "|" + cell.filial, cell]));
+  const invalidRange = Boolean(startDate && endDate && startDate > endDate);
+  const queryResults = useMemo(() => records.filter((record) => {
+    if (queryBranch !== "all" && record.filial !== queryBranch) return false;
+    if (startDate && (!record.dataCancelamento || record.dataCancelamento < startDate)) return false;
+    if (endDate && (!record.dataCancelamento || record.dataCancelamento > endDate)) return false;
+    if (nfSearch.trim() && !record.documento.toLowerCase().includes(nfSearch.trim().toLowerCase())) return false;
+    if (itemSearch.trim() && !(record.codigosItens ?? []).some((code) =>
+      code.toLowerCase().includes(itemSearch.trim().toLowerCase()))) return false;
+    return true;
+  }).sort((a, b) => (b.dataCancelamento ?? "").localeCompare(a.dataCancelamento ?? "") || a.chave.localeCompare(b.chave)),
+  [records, queryBranch, startDate, endDate, nfSearch, itemSearch]);
+  const queryTotal = queryResults.reduce((sum, record) => sum + record.valorCancelado, 0);
+  const queryVisible = queryResults.slice(queryPage * 50, queryPage * 50 + 50);
+
+  function exportResults() {
+    if (invalidRange || !queryResults.length) return;
+    const columns = ["Filial", "NF", "Série", "Data cancelamento", "Cliente", "Itens (códigos de produto)", "Qtd. linhas", "Valor cancelado (R$)"];
+    const lines = queryResults.map((record) => [
+      record.filial + " " + record.nomeFilial,
+      record.documento,
+      record.serie,
+      dateLabel(record.dataCancelamento),
+      record.cliente,
+      (record.codigosItens ?? []).join(", "),
+      record.qtdItens,
+      record.valorCancelado.toFixed(2).replace(".", ","),
+    ].map(csvField).join(";"));
+    const blob = new Blob(["\uFEFF", columns.map(csvField).join(";"), "\r\n", lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "cancelamentos_filtrados.csv";
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
 
   return (
     <div className="min-h-screen bg-[var(--background)]">
       <header className="site-header">
         <div className="site-container flex min-h-[76px] flex-wrap items-center justify-between gap-4 py-3">
           <div className="flex items-center gap-3">
-            <div className="brand-mark" aria-hidden="true"><BarChart3 size={22} strokeWidth={2.3} /></div>
+            <div className="brand-logo"><img src="/lider-logo.png" alt="Líder Construção a seco" /></div>
             <div>
-              <p className="brand-eyebrow">LÍDER</p>
               <h1 className="brand-title">Cancelamentos</h1>
             </div>
           </div>
           <div className="flex items-center gap-3">
-            <span className="header-date">Dados até {dateLabel(data.lastDataDate)}</span>
-            <a href="/admin" className="admin-link"><LockKeyhole size={15} /> Área logada</a>
+            <span className="header-date">{userEmail} · Dados até {dateLabel(data.lastDataDate)}</span>
+            {isOwner && <a href="/admin" className="admin-link"><LockKeyhole size={15} /> Administração</a>}
+            <a href={signOutPath} target="_top" className="admin-link">Sair</a>
           </div>
         </div>
       </header>
@@ -173,22 +230,24 @@ export function PublicDashboard({ data, storageAvailable }: { data: PublicData; 
       <main className="site-container pb-16 pt-7">
         {!storageAvailable && (
           <p className="storage-warning" role="status">
-            As atualizações recentes estão temporariamente indisponíveis. Exibindo a base inicial.
+            A base de dados está temporariamente indisponível. Tente novamente mais tarde.
           </p>
         )}
-        <Tabs defaultValue="painel" className="gap-5">
+        {storageAvailable && !data.cells.length && <p className="storage-warning" role="status">A base está vazia. {isOwner ? "Envie a SFT completa na Administração." : "Aguarde a atualização pelo administrador."}</p>}
+        <Tabs value={activeTab} onValueChange={setActiveTab} className="gap-5">
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
-              <p className="section-eyebrow">VISÃO PÚBLICA</p>
+              <p className="section-eyebrow">ACESSO AUTORIZADO</p>
               <h2 className="page-title">Painel de cancelamentos</h2>
             </div>
             <TabsList variant="line" className="public-tabs">
               <TabsTrigger value="painel">Painel</TabsTrigger>
               <TabsTrigger value="mes-filial">Mês x Filial</TabsTrigger>
+              <TabsTrigger value="consulta">Consulta</TabsTrigger>
             </TabsList>
           </div>
 
-          <section className="filter-panel" aria-label="Filtros do painel">
+          {activeTab !== "consulta" && <section className="filter-panel" aria-label="Filtros do painel">
             <div>
               <label className="filter-label" htmlFor="branch-filter">Filial</label>
               <Select value={branch} onValueChange={setBranch}>
@@ -220,7 +279,7 @@ export function PublicDashboard({ data, storageAvailable }: { data: PublicData; 
               </Select>
             </div>
             <p className="filter-hint">Os números abaixo acompanham os filtros selecionados.</p>
-          </section>
+          </section>}
 
           <TabsContent value="painel" className="space-y-5">
             <div className="metric-grid">
@@ -354,6 +413,36 @@ export function PublicDashboard({ data, storageAvailable }: { data: PublicData; 
                   ))}
                 </TableBody>
               </Table>
+            </section>
+          </TabsContent>
+          <TabsContent value="consulta" className="space-y-5">
+            <section className="surface-card">
+              <div className="surface-heading">
+                <div><p className="section-eyebrow">PESQUISA DE CANCELAMENTOS</p><h3>Filtre as notas fiscais</h3></div>
+              </div>
+              <div className="query-filters">
+                <div><label className="filter-label" htmlFor="query-branch">Filial</label><select id="query-branch" value={queryBranch} onChange={(event) => { setQueryBranch(event.target.value); setQueryPage(0); }}><option value="all">Todas as filiais</option>{data.branches.map((item) => <option key={item.code} value={item.code}>{item.code} · {item.name}</option>)}</select></div>
+                <div><label className="filter-label" htmlFor="query-start">Cancelamento de</label><input id="query-start" type="date" value={startDate} onChange={(event) => { setStartDate(event.target.value); setQueryPage(0); }} /></div>
+                <div><label className="filter-label" htmlFor="query-end">Até</label><input id="query-end" type="date" value={endDate} onChange={(event) => { setEndDate(event.target.value); setQueryPage(0); }} /></div>
+                <div><label className="filter-label" htmlFor="query-item">Item / código do produto</label><input id="query-item" type="search" value={itemSearch} onChange={(event) => { setItemSearch(event.target.value); setQueryPage(0); }} placeholder="Ex.: DIVS.00.0029" /></div>
+                <div><label className="filter-label" htmlFor="query-nf">Nota fiscal</label><input id="query-nf" type="search" value={nfSearch} onChange={(event) => { setNfSearch(event.target.value); setQueryPage(0); }} placeholder="Número da NF" /></div>
+              </div>
+              {invalidRange && <p className="upload-error mt-4" role="alert">A data inicial deve ser anterior à data final.</p>}
+              <p className="query-note">O filtro por item usa o código do produto presente nas SFTs detalhadas. NFs do histórico antigo sem esse detalhe não aparecem quando esse filtro é usado.</p>
+            </section>
+            <section className="surface-card">
+              <div className="query-results-heading">
+                <div><p className="section-eyebrow">RESULTADOS</p><h3>{integer.format(invalidRange ? 0 : queryResults.length)} NFs · {brl.format(invalidRange ? 0 : queryTotal)}</h3></div>
+                <button type="button" className="primary-button query-export" onClick={exportResults} disabled={invalidRange || !queryResults.length}><Download size={16} /> Exportar resultado</button>
+              </div>
+              <div className="admin-table-scroll">
+                <Table>
+                  <TableHeader><TableRow><TableHead>Filial</TableHead><TableHead>NF / Série</TableHead><TableHead>Cancelamento</TableHead><TableHead>Item (código)</TableHead><TableHead className="text-right">Linhas</TableHead><TableHead className="text-right">Valor</TableHead></TableRow></TableHeader>
+                  <TableBody>{!invalidRange && queryVisible.map((record) => <TableRow key={record.chave}><TableCell>{record.nomeFilial}</TableCell><TableCell className="font-semibold">{record.documento} / {record.serie}</TableCell><TableCell>{dateLabel(record.dataCancelamento)}</TableCell><TableCell className="query-item-cell">{record.codigosItens?.length ? record.codigosItens.join(", ") : "Não disponível"}</TableCell><TableCell className="text-right">{integer.format(record.qtdItens)}</TableCell><TableCell className="text-right">{brl.format(record.valorCancelado)}</TableCell></TableRow>)}</TableBody>
+                </Table>
+              </div>
+              {!invalidRange && !queryResults.length && <p className="empty-note mt-4"><Search size={16} className="inline-block mr-1" /> Nenhuma NF encontrada para estes filtros.</p>}
+              {!invalidRange && queryResults.length > 50 && <div className="pagination"><span>Página {queryPage + 1} de {Math.ceil(queryResults.length / 50)}</span><div><button disabled={queryPage === 0} onClick={() => setQueryPage(queryPage - 1)}>Anterior</button><button disabled={(queryPage + 1) * 50 >= queryResults.length} onClick={() => setQueryPage(queryPage + 1)}>Próxima</button></div></div>}
             </section>
           </TabsContent>
         </Tabs>

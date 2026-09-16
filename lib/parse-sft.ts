@@ -5,6 +5,7 @@ const required = [
   "Cli/Forn.", "Codigo loja", "Estado Ref", "Cod. Fiscal", "Vlr Contábil",
   "Base ICMS", "Valor ICMS", "Valor IPI", "Data Cancel", "Quantidade",
   "Vlr Total", "Valor PIS", "Valor COFINS", "Obs Liv. Fis",
+  "Cod. Produto", "Código Item",
 ];
 
 function csvRows(input: string): string[][] {
@@ -72,7 +73,7 @@ export function parseSft(
   bytes: ArrayBuffer,
   branchNames: Record<string, string>,
   existing: Map<string, Cancellation>,
-): { records: Cancellation[]; sourceRows: number; inserted: number; updated: number } {
+): { records: Cancellation[]; sourceRows: number; inserted: number; updated: number; duplicatesRemoved: number } {
   let input: string;
   try { input = new TextDecoder("utf-8", { fatal: true }).decode(bytes); }
   catch { input = new TextDecoder("windows-1252").decode(bytes); }
@@ -90,6 +91,7 @@ export function parseSft(
   }
   const at = (row: string[], name: string) => row[index.get(name)!].trim();
   const groups = new Map<string, string[][]>();
+  let duplicatesRemoved = 0;
   for (const row of rows) {
     const filial = at(row, "Filial");
     const serie = at(row, "Série NF");
@@ -98,6 +100,17 @@ export function parseSft(
     if (!branchNames[filial]) throw new Error(`Filial desconhecida: ${filial}.`);
     const key = `${filial}|${serie}|${documento}`;
     const group = groups.get(key) ?? [];
+    const itemNumber = at(row, "Código Item");
+    const duplicate = itemNumber
+      ? group.find((item) => at(item, "Código Item") === itemNumber)
+      : group.find((item) => item.every((value, i) => value === row[i]));
+    if (duplicate) {
+      if (duplicate.some((value, i) => value !== row[i])) {
+        throw new Error(`Linhas divergentes para o item ${itemNumber} da NF ${key}.`);
+      }
+      duplicatesRemoved += 1;
+      continue;
+    }
     group.push(row);
     groups.set(key, group);
   }
@@ -145,7 +158,8 @@ export function parseSft(
       valorTotalItens: sumMoney("Vlr Total"),
       observacao: [...new Set(group.map((row) => at(row, "Obs Liv. Fis")).filter(Boolean))].sort().join("; "),
       chave: key,
+      codigosItens: [...new Set(group.map((row) => at(row, "Cod. Produto")).filter(Boolean))].sort(),
     });
   }
-  return { records, sourceRows: rows.length, inserted, updated };
+  return { records, sourceRows: rows.length, inserted, updated, duplicatesRemoved };
 }

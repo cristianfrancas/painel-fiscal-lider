@@ -25,7 +25,18 @@ export type Cancellation = {
   valorTotalItens: number;
   observacao: string;
   chave: string;
+  codigosItens?: string[];
 };
+
+export type QueryRecord = Pick<
+  Cancellation,
+  "chave" | "filial" | "nomeFilial" | "documento" | "serie" |
+  "dataCancelamento" | "cliente" | "qtdItens" | "valorCancelado" | "codigosItens"
+>;
+
+export function isActiveCancellation(record: Cancellation): boolean {
+  return record.status.trim().toLocaleLowerCase("pt-BR") !== "não";
+}
 
 export type CubeCell = {
   mes: string;
@@ -49,7 +60,7 @@ export function makePublicData(
   const cells = new Map<string, CubeCell>();
   let lastDataDate: string | null = null;
   for (const record of records) {
-    if (record.status.trim().toLocaleLowerCase("pt-BR") === "não") continue;
+    if (!isActiveCancellation(record)) continue;
     if (!record.mes || !record.filial) continue;
     const key = record.mes + "|" + record.filial;
     const cell = cells.get(key) ?? {

@@ -139,6 +139,8 @@ body {
 
 .site-container { width: min(100% - 40px, 1376px); margin-inline: auto; }
 .site-header { background: #14294d; color: #fff; box-shadow: 0 5px 24px #0b214414; }
+.brand-logo { position: relative; width: 128px; height: 58px; flex: none; overflow: hidden; border-radius: 8px; background: #fff; }
+.brand-logo img { position: absolute; width: 160px; max-width: none; height: 90px; left: 50%; top: 50%; transform: translate(-50%, -50%); object-fit: contain; }
 .brand-mark { display: grid; width: 42px; height: 42px; place-items: center; border-radius: 11px; background: #ffffff18; color: #8ed6c2; }
 .brand-eyebrow { font-size: 11px; font-weight: 800; letter-spacing: .2em; color: #8ed6c2; line-height: 1.1; }
 .brand-title { font-size: 21px; font-weight: 700; line-height: 1.18; letter-spacing: -.025em; }
@@ -231,10 +233,33 @@ body {
 .drill-row span { display: grid; gap: 2px; }
 .drill-row small { color: var(--muted-foreground); font-size: 12px; }
 .drill-row > strong { white-space: nowrap; }
+.query-filters { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 14px; }
+.query-filters input, .query-filters select, .access-add input { width: 100%; min-height: 40px; padding: 7px 10px; border: 1px solid var(--input); border-radius: 8px; background: var(--card); color: var(--foreground); font-size: 14px; }
+.query-note, .access-description { margin-top: 14px; color: var(--muted-foreground); font-size: 14px; line-height: 1.5; }
+.query-results-heading { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 18px; }
+.query-results-heading h3 { margin-top: 5px; font-size: 20px; font-weight: 750; }
+.query-export, .access-add .primary-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; white-space: nowrap; }
+.query-item-cell { max-width: 230px; overflow-wrap: anywhere; }
+.access-add { margin-top: 20px; }
+.access-add > div { display: flex; max-width: 590px; gap: 10px; }
+.access-list { border-top: 1px solid var(--border); }
+.access-row { display: flex; justify-content: space-between; align-items: center; gap: 14px; padding: 13px 2px; border-bottom: 1px solid var(--border); }
+.access-row span { display: grid; min-width: 0; gap: 2px; overflow-wrap: anywhere; font-size: 14px; }
+.access-row small { color: var(--muted-foreground); font-size: 13px; }
+.access-row button { flex: none; }
+.clear-card { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 18px; border-color: #ebc9c9; }
+.clear-card h3 { margin: 5px 0 8px; font-size: 19px; font-weight: 750; }
+.clear-card p:not(.section-eyebrow):not(.upload-success):not(.upload-error) { max-width: 850px; color: var(--muted-foreground); font-size: 14px; line-height: 1.5; }
+.clear-card .upload-success, .clear-card .upload-error { width: 100%; }
+.danger-button { padding: 10px 16px; border: 1px solid #b62d3d; border-radius: 8px; color: #a61e30; font-size: 14px; font-weight: 750; white-space: nowrap; }
+.danger-button:hover:not(:disabled) { background: #fff0f1; }
+.danger-button:disabled { opacity: .45; cursor: not-allowed; }
+.clear-input { width: 100%; min-height: 42px; padding: 8px 10px; border: 1px solid var(--input); border-radius: 8px; background: var(--card); color: var(--foreground); font-size: 15px; }
 @media (max-width: 1040px) {
   .metric-grid, .insight-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .chart-grid { grid-template-columns: 1fr; }
   .detail-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .query-filters { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (max-width: 670px) {
   .site-container { width: min(100% - 28px, 1376px); }
@@ -252,11 +277,15 @@ body {
   .detail-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .admin-upload-card { grid-template-columns: 1fr; }
   .upload-controls { grid-column: 1; }
+  .query-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .query-results-heading { align-items: start; flex-direction: column; }
 }
 @media (max-width: 440px) {
   .filter-panel { grid-template-columns: 1fr; }
   .metric-grid, .insight-grid { grid-template-columns: 1fr; }
   .detail-grid { grid-template-columns: 1fr; }
+  .query-filters { grid-template-columns: 1fr; }
+  .access-add > div { flex-direction: column; }
 }
 @media (prefers-color-scheme: dark) {
   .metric-value.text-\[\#2456a8\] { color: #8db9ee; }

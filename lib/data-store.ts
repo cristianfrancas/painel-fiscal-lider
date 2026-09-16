@@ -18,11 +18,14 @@ export async function getMergedRecords(): Promise<{
   records: Cancellation[];
   storageAvailable: boolean;
 }> {
-  const merged = new Map<string, Cancellation>(
-    (seed.records as Cancellation[]).map((record) => [record.chave, record]),
-  );
-  if (!env.DB) return { records: [...merged.values()], storageAvailable: false };
+  if (!env.DB) return { records: [], storageAvailable: false };
   try {
+    const state = await env.DB.prepare(
+      "SELECT value FROM site_state WHERE key = 'data_cleared' LIMIT 1",
+    ).first<{ value: string }>();
+    const merged = new Map<string, Cancellation>(
+      state?.value === "1" ? [] : (seed.records as Cancellation[]).map((record) => [record.chave, record]),
+    );
     const result = await env.DB.prepare("SELECT payload FROM uploaded_documents").all<{
       payload: string;
     }>();
@@ -33,8 +36,19 @@ export async function getMergedRecords(): Promise<{
     return { records: [...merged.values()], storageAvailable: true };
   } catch (error) {
     console.error("Não foi possível ler os documentos enviados:", error);
-    return { records: [...merged.values()], storageAvailable: false };
+    return { records: [], storageAvailable: false };
   }
+}
+
+export async function clearCancellationData(): Promise<void> {
+  if (!env.DB) throw new Error("Banco de dados indisponível.");
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM uploaded_documents"),
+    env.DB.prepare("DELETE FROM imports"),
+    env.DB.prepare(
+      "INSERT INTO site_state (key, value) VALUES ('data_cleared', '1') ON CONFLICT(key) DO UPDATE SET value = '1'",
+    ),
+  ]);
 }
 
 export async function getRecentImports(): Promise<ImportLog[]> {

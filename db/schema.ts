@@ -17,3 +17,14 @@ export const imports = sqliteTable("imports", {
   updated: integer("updated").notNull(),
   uploadedBy: text("uploaded_by").notNull(),
 });
+
+export const allowedViewers = sqliteTable("allowed_viewers", {
+  email: text("email").primaryKey(),
+  addedAt: text("added_at").notNull(),
+  addedBy: text("added_by").notNull(),
+});
+
+export const siteState = sqliteTable("site_state", {
+  key: text("key").primaryKey(),
+  value: text("value").notNull(),
+});
