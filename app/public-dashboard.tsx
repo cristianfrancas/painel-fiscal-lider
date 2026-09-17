@@ -103,6 +103,11 @@ function csvField(value: string | number): string {
   return '"' + safe.replaceAll('"', '""') + '"';
 }
 
+function csvNfeKey(value: string): string {
+  // Excel rounds long numeric CSV fields; a digits-only text formula preserves all 44 digits.
+  return /^\d{44}$/.test(value) ? `"=""${value}"""` : csvField(value);
+}
+
 export function PublicDashboard({ data, records, storageAvailable, isOwner, userEmail, signOutPath }: {
   data: PublicData;
   records: QueryRecord[];
@@ -202,7 +207,7 @@ export function PublicDashboard({ data, records, storageAvailable, isOwner, user
       row.numero ?? "",
       row.codigo ?? "",
       index === 0 ? record.valorCancelado.toFixed(2).replace(".", ",") : "",
-    ].map(csvField).join(";")));
+    ].map((value, index) => index === 5 ? csvNfeKey(value) : csvField(value)).join(";")));
     const blob = new Blob(["\uFEFF", columns.map(csvField).join(";"), "\r\n", lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
