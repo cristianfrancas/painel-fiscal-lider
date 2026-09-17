@@ -1,22 +1,19 @@
-import { chatGPTSignOutPath, requireChatGPTUser } from "@/app/chatgpt-auth";
-import { isOwner, mayView } from "@/lib/access";
+import { redirect } from "next/navigation";
+import { chatGPTSignOutPath, getChatGPTUser } from "@/app/chatgpt-auth";
+import { isOwner } from "@/lib/access";
 import { isActiveCancellation, makePublicData, type QueryRecord } from "@/lib/dashboard";
 import { branches, getMergedRecords } from "@/lib/data-store";
+import { getViewerSession } from "@/lib/viewer-auth";
 import { PublicDashboard } from "./public-dashboard";
 
 export const dynamic = "force-dynamic";
 
 export default async function Home() {
-  const user = await requireChatGPTUser("/");
-  if (!(await mayView(user.email))) {
-    return (
-      <main className="access-denied">
-        <h1>Acesso não autorizado</h1>
-        <p>Seu e-mail ainda não está autorizado para consultar os cancelamentos. Solicite acesso ao administrador.</p>
-        <a href={chatGPTSignOutPath("/")} target="_top">Sair desta conta</a>
-      </main>
-    );
-  }
+  const chatGPTUser = await getChatGPTUser();
+  const owner = Boolean(chatGPTUser && isOwner(chatGPTUser.email));
+  const viewer = owner ? null : await getViewerSession();
+  if (!owner && !viewer) redirect("/entrar");
+  if (viewer?.mustChangePassword) redirect("/trocar-senha");
   const { records, storageAvailable } = await getMergedRecords();
   const data = makePublicData(records, branches);
   const queryRecords: QueryRecord[] = records.filter(isActiveCancellation).map((record) => ({
@@ -35,5 +32,5 @@ export default async function Home() {
     itensDetalhe: record.itensDetalhe,
   }));
   return <PublicDashboard data={data} records={queryRecords} storageAvailable={storageAvailable}
-    isOwner={isOwner(user.email)} userEmail={user.email} signOutPath={chatGPTSignOutPath("/")} />;
+    isOwner={owner} userEmail={owner ? chatGPTUser!.email : viewer!.username} signOutPath={owner ? chatGPTSignOutPath("/") : ""} />;
 }

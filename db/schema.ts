@@ -1,4 +1,4 @@
-import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
 export const uploadedDocuments = sqliteTable("uploaded_documents", {
   key: text("key").primaryKey(),
@@ -28,3 +28,22 @@ export const siteState = sqliteTable("site_state", {
   key: text("key").primaryKey(),
   value: text("value").notNull(),
 });
+
+export const viewerAccounts = sqliteTable("viewer_accounts", {
+  username: text("username").primaryKey(),
+  passwordHash: text("password_hash").notNull(),
+  active: integer("active").notNull().default(1),
+  mustChangePassword: integer("must_change_password").notNull().default(1),
+  failedAttempts: integer("failed_attempts").notNull().default(0),
+  lockedUntil: text("locked_until"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+  lastLoginAt: text("last_login_at"),
+});
+
+export const viewerSessions = sqliteTable("viewer_sessions", {
+  tokenHash: text("token_hash").primaryKey(),
+  username: text("username").notNull(),
+  createdAt: text("created_at").notNull(),
+  expiresAt: text("expires_at").notNull(),
+}, (table) => [index("idx_viewer_sessions_username").on(table.username)]);

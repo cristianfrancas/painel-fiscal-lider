@@ -1,49 +1,72 @@
 import { getChatGPTUser } from "@/app/chatgpt-auth";
+import { isOwner } from "@/lib/access";
 import {
-  addAllowedViewer, isOwner, listAllowedViewers, normalizeEmail,
-  removeAllowedViewer,
-} from "@/lib/access";
+  createViewerAccount, listViewerAccounts, normalizeUsername, resetViewerPassword,
+  setViewerActive, validPassword, validUsername,
+} from "@/lib/viewer-auth";
 
 export const dynamic = "force-dynamic";
 
-const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-async function authorizedRequest(request: Request): Promise<Response | null> {
+async function authorize(request: Request): Promise<Response | null> {
   const user = await getChatGPTUser();
-  if (!user) return Response.json({ error: "Faça login para gerenciar acessos." }, { status: 401 });
+  if (!user) return Response.json({ error: "Entre com sua conta de administrador." }, { status: 401 });
   if (!isOwner(user.email)) return Response.json({ error: "Acesso não autorizado." }, { status: 403 });
-  const origin = request.headers.get("origin");
-  if (origin && origin !== new URL(request.url).origin) {
+  if (request.headers.get("origin") !== new URL(request.url).origin) {
     return Response.json({ error: "Origem não permitida." }, { status: 403 });
+  }
+  if (!request.headers.get("content-type")?.includes("application/json")) {
+    return Response.json({ error: "Formato de solicitação inválido." }, { status: 415 });
   }
   return null;
 }
 
-async function changeAccess(request: Request, action: "add" | "remove"): Promise<Response> {
-  const denied = await authorizedRequest(request);
+export async function POST(request: Request): Promise<Response> {
+  const denied = await authorize(request);
   if (denied) return denied;
   try {
-    const body = await request.json() as { email?: unknown };
-    const email = typeof body.email === "string" ? normalizeEmail(body.email) : "";
-    if (email.length > 254 || !emailPattern.test(email)) {
-      return Response.json({ error: "Informe um e-mail válido." }, { status: 400 });
+    const body = await request.json() as { username?: unknown; password?: unknown };
+    const username = typeof body.username === "string" ? normalizeUsername(body.username) : "";
+    const password = typeof body.password === "string" ? body.password : "";
+    if (!validUsername(username)) {
+      return Response.json({ error: "O usuário deve ter de 3 a 32 caracteres: letras, números, ponto, traço ou sublinhado." }, { status: 400 });
     }
-    if (isOwner(email)) {
-      return Response.json({ error: "Seu e-mail de administrador já tem acesso permanente." }, { status: 400 });
+    if (!validPassword(password)) {
+      return Response.json({ error: "A senha temporária deve ter de 12 a 128 caracteres." }, { status: 400 });
     }
-    if (action === "add") await addAllowedViewer(email);
-    else await removeAllowedViewer(email);
-    return Response.json({ viewers: await listAllowedViewers() });
+    if ((await listViewerAccounts()).some((account) => account.username === username)) {
+      return Response.json({ error: "Este usuário já existe." }, { status: 409 });
+    }
+    await createViewerAccount(username, password);
+    return Response.json({ accounts: await listViewerAccounts() }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
-    console.error("Falha ao alterar os acessos:", error);
-    return Response.json({ error: "Não foi possível salvar os acessos. Tente novamente." }, { status: 503 });
+    console.error("Falha ao criar usuário de consulta:", error);
+    return Response.json({ error: "Não foi possível criar o usuário. Tente novamente." }, { status: 503 });
   }
 }
 
-export async function POST(request: Request): Promise<Response> {
-  return changeAccess(request, "add");
-}
-
-export async function DELETE(request: Request): Promise<Response> {
-  return changeAccess(request, "remove");
+export async function PATCH(request: Request): Promise<Response> {
+  const denied = await authorize(request);
+  if (denied) return denied;
+  try {
+    const body = await request.json() as { username?: unknown; action?: unknown; password?: unknown; active?: unknown };
+    const username = typeof body.username === "string" ? normalizeUsername(body.username) : "";
+    if (!validUsername(username)) return Response.json({ error: "Usuário inválido." }, { status: 400 });
+    if (!(await listViewerAccounts()).some((account) => account.username === username)) {
+      return Response.json({ error: "Usuário não encontrado." }, { status: 404 });
+    }
+    if (body.action === "reset") {
+      if (typeof body.password !== "string" || !validPassword(body.password)) {
+        return Response.json({ error: "A nova senha temporária deve ter de 12 a 128 caracteres." }, { status: 400 });
+      }
+      await resetViewerPassword(username, body.password);
+    } else if (body.action === "set_active" && typeof body.active === "boolean") {
+      await setViewerActive(username, body.active);
+    } else {
+      return Response.json({ error: "Ação inválida." }, { status: 400 });
+    }
+    return Response.json({ accounts: await listViewerAccounts() }, { headers: { "Cache-Control": "no-store" } });
+  } catch (error) {
+    console.error("Falha ao alterar acesso de consulta:", error);
+    return Response.json({ error: "Não foi possível alterar o acesso. Tente novamente." }, { status: 503 });
+  }
 }

@@ -242,12 +242,33 @@ body {
 .query-item-cell { max-width: 230px; overflow-wrap: anywhere; }
 .query-nfe-key { min-width: 225px; max-width: 285px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .access-add { margin-top: 20px; }
-.access-add > div { display: flex; max-width: 590px; gap: 10px; }
+.access-add > div { display: flex; flex-wrap: wrap; max-width: 900px; gap: 10px; }
+.access-add input { flex: 1 1 220px; min-width: 0; }
 .access-list { border-top: 1px solid var(--border); }
-.access-row { display: flex; justify-content: space-between; align-items: center; gap: 14px; padding: 13px 2px; border-bottom: 1px solid var(--border); }
+.access-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 14px; padding: 13px 2px; border-bottom: 1px solid var(--border); }
+.access-row > span { flex: 1 1 240px; }
 .access-row span { display: grid; min-width: 0; gap: 2px; overflow-wrap: anywhere; font-size: 14px; }
 .access-row small { color: var(--muted-foreground); font-size: 13px; }
 .access-row button { flex: none; }
+.access-actions { display: flex; flex-wrap: wrap; gap: 16px; }
+.access-reset { flex: 1 0 100%; }
+.access-reset > div { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 5px; }
+.access-reset input { flex: 1 1 230px; min-height: 40px; padding: 7px 10px; border: 1px solid var(--input); border-radius: 8px; background: var(--card); font-size: 14px; }
+.auth-shell { display: grid; min-height: 100vh; place-items: center; padding: 28px 16px; background: var(--background); }
+.auth-card { width: min(100%, 470px); padding: 32px; border: 1px solid var(--border); border-radius: 18px; background: var(--card); box-shadow: 0 16px 46px #18365f12; }
+.auth-logo { width: 165px; height: auto; margin-bottom: 24px; }
+.auth-card h1 { margin: 5px 0 9px; color: var(--foreground); font-size: 27px; font-weight: 760; }
+.auth-card > p:not(.section-eyebrow) { color: var(--muted-foreground); font-size: 15px; line-height: 1.5; }
+.auth-form { display: grid; gap: 9px; margin-top: 24px; }
+.auth-form label { margin-top: 7px; color: var(--foreground); font-size: 14px; font-weight: 700; }
+.auth-form input { min-height: 46px; width: 100%; padding: 9px 12px; border: 1px solid var(--input); border-radius: 8px; background: var(--card); color: var(--foreground); font-size: 16px; }
+.auth-form input:focus-visible, .access-add input:focus-visible, .access-reset input:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.auth-form .primary-button { min-height: 46px; margin-top: 12px; font-size: 15px; }
+.auth-form .upload-error { margin: 4px 0 0; }
+.auth-help, .auth-hint { color: var(--muted-foreground); font-size: 13px; line-height: 1.5; }
+.auth-help { margin-top: 18px; }
+.auth-hint { margin-top: 10px; }
+.auth-admin-link { display: inline-block; margin-top: 22px; color: #245a96; font-size: 14px; font-weight: 700; }
 .clear-card { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 18px; border-color: #ebc9c9; }
 .clear-card h3 { margin: 5px 0 8px; font-size: 19px; font-weight: 750; }
 .clear-card p:not(.section-eyebrow):not(.upload-success):not(.upload-error) { max-width: 850px; color: var(--muted-foreground); font-size: 14px; line-height: 1.5; }

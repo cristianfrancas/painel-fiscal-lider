@@ -126,6 +126,21 @@ export function PublicDashboard({ data, records, storageAvailable, isOwner, user
   const [itemSearch, setItemSearch] = useState("");
   const [nfSearch, setNfSearch] = useState("");
   const [queryPage, setQueryPage] = useState(0);
+  const [signingOut, setSigningOut] = useState(false);
+  const [signOutError, setSignOutError] = useState("");
+
+  async function signOutViewer() {
+    setSigningOut(true);
+    setSignOutError("");
+    try {
+      const response = await fetch("/api/viewer/logout", { method: "POST", credentials: "same-origin" });
+      if (!response.ok) throw new Error("Não foi possível sair. Tente novamente.");
+      window.location.assign("/entrar");
+    } catch (error) {
+      setSignOutError(error instanceof Error ? error.message : "Não foi possível sair.");
+      setSigningOut(false);
+    }
+  }
 
   useEffect(() => {
     const timer = window.setInterval(() => router.refresh(), 60_000);
@@ -230,12 +245,14 @@ export function PublicDashboard({ data, records, storageAvailable, isOwner, user
           <div className="flex items-center gap-3">
             <span className="header-date">{userEmail} · Dados até {dateLabel(data.lastDataDate)}</span>
             {isOwner && <a href="/admin" className="admin-link"><LockKeyhole size={15} /> Administração</a>}
-            <a href={signOutPath} target="_top" className="admin-link">Sair</a>
+            {!isOwner && <a href="/trocar-senha" className="admin-link">Trocar senha</a>}
+            {isOwner ? <a href={signOutPath} target="_top" className="admin-link">Sair</a> : <button type="button" className="admin-link" onClick={() => void signOutViewer()} disabled={signingOut}>{signingOut ? "Saindo…" : "Sair"}</button>}
           </div>
         </div>
       </header>
 
       <main className="site-container pb-16 pt-7">
+        {signOutError && <p className="storage-warning" role="alert">{signOutError}</p>}
         {!storageAvailable && (
           <p className="storage-warning" role="status">
             A base de dados está temporariamente indisponível. Tente novamente mais tarde.

@@ -1,0 +1,207 @@
+import { env } from "cloudflare:workers";
+import { cookies } from "next/headers";
+
+const cookieName = "__Host-lider_viewer";
+const sessionSeconds = 12 * 60 * 60;
+const passwordIterations = 310_000;
+const encoder = new TextEncoder();
+
+type AccountRow = {
+  username: string;
+  passwordHash: string;
+  active: number;
+  mustChangePassword: number;
+  lockedUntil: string | null;
+};
+
+export type ViewerAccount = {
+  username: string;
+  active: boolean;
+  mustChangePassword: boolean;
+  createdAt: string;
+  lastLoginAt: string | null;
+};
+
+export type ViewerSession = {
+  username: string;
+  mustChangePassword: boolean;
+};
+
+export function normalizeUsername(value: string): string {
+  return value.trim().toLowerCase();
+}
+
+export function validUsername(value: string): boolean {
+  return /^[a-z0-9][a-z0-9._-]{2,31}$/.test(value);
+}
+
+export function validPassword(value: string): boolean {
+  return value.length >= 12 && value.length <= 128 && value.trim().length >= 12;
+}
+
+function base64(bytes: Uint8Array): string {
+  return btoa(String.fromCharCode(...bytes));
+}
+
+function unbase64(value: string): Uint8Array {
+  return Uint8Array.from(atob(value), (character) => character.charCodeAt(0));
+}
+
+function randomBytes(length: number): Uint8Array {
+  return crypto.getRandomValues(new Uint8Array(length));
+}
+
+async function derivePassword(password: string, salt: Uint8Array): Promise<Uint8Array> {
+  const key = await crypto.subtle.importKey("raw", encoder.encode(password), "PBKDF2", false, ["deriveBits"]);
+  return new Uint8Array(await crypto.subtle.deriveBits(
+    { name: "PBKDF2", hash: "SHA-256", salt: new Uint8Array(salt).buffer, iterations: passwordIterations }, key, 256,
+  ));
+}
+
+async function passwordHash(password: string): Promise<string> {
+  const salt = randomBytes(16);
+  return `pbkdf2-sha256$${passwordIterations}$${base64(salt)}$${base64(await derivePassword(password, salt))}`;
+}
+
+async function verifyPassword(password: string, stored: string): Promise<boolean> {
+  const [algorithm, iterations, saltText, hashText] = stored.split("$");
+  if (algorithm !== "pbkdf2-sha256" || Number(iterations) !== passwordIterations || !saltText || !hashText) return false;
+  try {
+    const expected = unbase64(hashText);
+    const actual = await derivePassword(password, unbase64(saltText));
+    if (expected.length !== actual.length) return false;
+    let difference = 0;
+    for (let i = 0; i < expected.length; i += 1) difference |= expected[i] ^ actual[i];
+    return difference === 0;
+  } catch {
+    return false;
+  }
+}
+
+async function tokenHash(token: string): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(token)));
+  return Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function newToken(): string {
+  return base64(randomBytes(32)).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+}
+
+export function sessionCookie(token: string): string {
+  return `${cookieName}=${token}; Path=/; Max-Age=${sessionSeconds}; HttpOnly; Secure; SameSite=Lax`;
+}
+
+export function clearSessionCookie(): string {
+  return `${cookieName}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`;
+}
+
+async function currentToken(): Promise<string | null> {
+  const token = (await cookies()).get(cookieName)?.value ?? "";
+  return /^[A-Za-z0-9_-]{43}$/.test(token) ? token : null;
+}
+
+export async function getViewerSession(): Promise<ViewerSession | null> {
+  const token = await currentToken();
+  if (!token || !env.DB) return null;
+  try {
+    const row = await env.DB.prepare(
+      "SELECT a.username, a.must_change_password AS mustChangePassword FROM viewer_sessions s JOIN viewer_accounts a ON a.username = s.username WHERE s.token_hash = ? AND s.expires_at > ? AND a.active = 1 LIMIT 1",
+    ).bind(await tokenHash(token), new Date().toISOString()).first<{ username: string; mustChangePassword: number }>();
+    return row ? { username: row.username, mustChangePassword: Boolean(row.mustChangePassword) } : null;
+  } catch (error) {
+    console.error("Falha ao verificar a sessão de consulta:", error);
+    return null;
+  }
+}
+
+export async function listViewerAccounts(): Promise<ViewerAccount[]> {
+  if (!env.DB) throw new Error("Banco de dados indisponível.");
+  const result = await env.DB.prepare(
+    "SELECT username, active, must_change_password AS mustChangePassword, created_at AS createdAt, last_login_at AS lastLoginAt FROM viewer_accounts ORDER BY username",
+  ).all<{ username: string; active: number; mustChangePassword: number; createdAt: string; lastLoginAt: string | null }>();
+  return result.results.map((row) => ({ ...row, active: Boolean(row.active), mustChangePassword: Boolean(row.mustChangePassword) }));
+}
+
+export async function createViewerAccount(username: string, password: string): Promise<void> {
+  if (!env.DB) throw new Error("Banco de dados indisponível.");
+  const now = new Date().toISOString();
+  await env.DB.prepare(
+    "INSERT INTO viewer_accounts (username, password_hash, active, must_change_password, failed_attempts, created_at, updated_at) VALUES (?, ?, 1, 1, 0, ?, ?)",
+  ).bind(username, await passwordHash(password), now, now).run();
+}
+
+export async function setViewerActive(username: string, active: boolean): Promise<void> {
+  if (!env.DB) throw new Error("Banco de dados indisponível.");
+  const now = new Date().toISOString();
+  await env.DB.batch([
+    env.DB.prepare("UPDATE viewer_accounts SET active = ?, failed_attempts = 0, locked_until = NULL, updated_at = ? WHERE username = ?")
+      .bind(active ? 1 : 0, now, username),
+    env.DB.prepare("DELETE FROM viewer_sessions WHERE username = ?").bind(username),
+  ]);
+}
+
+export async function resetViewerPassword(username: string, password: string): Promise<void> {
+  if (!env.DB) throw new Error("Banco de dados indisponível.");
+  await env.DB.batch([
+    env.DB.prepare("UPDATE viewer_accounts SET password_hash = ?, must_change_password = 1, failed_attempts = 0, locked_until = NULL, updated_at = ? WHERE username = ?")
+      .bind(await passwordHash(password), new Date().toISOString(), username),
+    env.DB.prepare("DELETE FROM viewer_sessions WHERE username = ?").bind(username),
+  ]);
+}
+
+async function registerFailedPassword(username: string, now: Date): Promise<void> {
+  const nowText = now.toISOString();
+  await env.DB!.prepare(
+    "UPDATE viewer_accounts SET failed_attempts = CASE WHEN locked_until IS NOT NULL AND locked_until <= ? THEN 1 WHEN failed_attempts >= 4 THEN 0 ELSE failed_attempts + 1 END, locked_until = CASE WHEN locked_until IS NOT NULL AND locked_until <= ? THEN NULL WHEN failed_attempts >= 4 THEN ? ELSE locked_until END WHERE username = ?",
+  ).bind(nowText, nowText, new Date(now.getTime() + 15 * 60_000).toISOString(), username).run();
+}
+
+export async function loginViewer(username: string, password: string): Promise<{ token: string; mustChangePassword: boolean } | null> {
+  if (!env.DB) throw new Error("Banco de dados indisponível.");
+  const row = await env.DB.prepare(
+    "SELECT username, password_hash AS passwordHash, active, must_change_password AS mustChangePassword, locked_until AS lockedUntil FROM viewer_accounts WHERE username = ? LIMIT 1",
+  ).bind(username).first<AccountRow>();
+  const now = new Date();
+  if (!row || !row.active || (row.lockedUntil && row.lockedUntil > now.toISOString())) return null;
+  if (!(await verifyPassword(password, row.passwordHash))) {
+    await registerFailedPassword(username, now);
+    return null;
+  }
+  const token = newToken();
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM viewer_sessions WHERE expires_at <= ?").bind(now.toISOString()),
+    env.DB.prepare("UPDATE viewer_accounts SET failed_attempts = 0, locked_until = NULL, last_login_at = ? WHERE username = ?")
+      .bind(now.toISOString(), username),
+    env.DB.prepare("INSERT INTO viewer_sessions (token_hash, username, created_at, expires_at) VALUES (?, ?, ?, ?)")
+      .bind(await tokenHash(token), username, now.toISOString(), new Date(now.getTime() + sessionSeconds * 1000).toISOString()),
+  ]);
+  return { token, mustChangePassword: Boolean(row.mustChangePassword) };
+}
+
+export async function changeViewerPassword(username: string, currentPassword: string, nextPassword: string): Promise<string | null> {
+  if (!env.DB) throw new Error("Banco de dados indisponível.");
+  const row = await env.DB.prepare("SELECT password_hash AS passwordHash, locked_until AS lockedUntil FROM viewer_accounts WHERE username = ? AND active = 1 LIMIT 1")
+    .bind(username).first<{ passwordHash: string; lockedUntil: string | null }>();
+  const now = new Date();
+  if (!row || (row.lockedUntil && row.lockedUntil > now.toISOString())) return null;
+  if (!(await verifyPassword(currentPassword, row.passwordHash))) {
+    await registerFailedPassword(username, now);
+    return null;
+  }
+  if (currentPassword === nextPassword) throw new Error("Escolha uma senha diferente da atual.");
+  const token = newToken();
+  await env.DB.batch([
+    env.DB.prepare("UPDATE viewer_accounts SET password_hash = ?, must_change_password = 0, failed_attempts = 0, locked_until = NULL, updated_at = ? WHERE username = ?")
+      .bind(await passwordHash(nextPassword), now.toISOString(), username),
+    env.DB.prepare("DELETE FROM viewer_sessions WHERE username = ?").bind(username),
+    env.DB.prepare("INSERT INTO viewer_sessions (token_hash, username, created_at, expires_at) VALUES (?, ?, ?, ?)")
+      .bind(await tokenHash(token), username, now.toISOString(), new Date(now.getTime() + sessionSeconds * 1000).toISOString()),
+  ]);
+  return token;
+}
+
+export async function logoutViewer(): Promise<void> {
+  const token = await currentToken();
+  if (!token || !env.DB) return;
+  await env.DB.prepare("DELETE FROM viewer_sessions WHERE token_hash = ?").bind(await tokenHash(token)).run();
+}

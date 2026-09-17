@@ -1,7 +1,8 @@
 import { requireChatGPTUser, chatGPTSignOutPath } from "@/app/chatgpt-auth";
 import { getMergedRecords, getRecentImports, branches } from "@/lib/data-store";
 import { AdminDashboard } from "./admin-dashboard";
-import { isOwner, listAllowedViewers } from "@/lib/access";
+import { isOwner } from "@/lib/access";
+import { listViewerAccounts } from "@/lib/viewer-auth";
 
 export const dynamic = "force-dynamic";
 
@@ -19,7 +20,7 @@ export default async function AdminPage() {
   const [{ records, storageAvailable }, history, viewers] = await Promise.all([
     getMergedRecords(),
     getRecentImports(),
-    listAllowedViewers().catch((error) => {
+    listViewerAccounts().catch((error) => {
       console.error("Falha ao listar os acessos:", error);
       return null;
     }),

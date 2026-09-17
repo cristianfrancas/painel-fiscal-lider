@@ -8,13 +8,13 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { brl, dateLabel, integer, monthLabel, type Cancellation } from "@/lib/dashboard";
 import type { ImportLog } from "@/lib/data-store";
-import type { AllowedViewer } from "@/lib/access";
+import type { ViewerAccount } from "@/lib/viewer-auth";
 
 type Props = {
   records: Cancellation[];
   branches: Record<string, string>;
   history: ImportLog[];
-  viewers: AllowedViewer[] | null;
+  viewers: ViewerAccount[] | null;
   storageAvailable: boolean;
   userEmail: string;
   signOutPath: string;
@@ -50,7 +50,10 @@ export function AdminDashboard({ records, branches, history, viewers, storageAva
   const [uploading, setUploading] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [newViewer, setNewViewer] = useState("");
+  const [newPassword, setNewPassword] = useState("");
   const [viewerList, setViewerList] = useState(viewers);
+  const [resetTarget, setResetTarget] = useState<string | null>(null);
+  const [resetPassword, setResetPassword] = useState("");
   const [accessPending, setAccessPending] = useState(false);
   const [accessFeedback, setAccessFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [clearOpen, setClearOpen] = useState(false);
@@ -147,23 +150,24 @@ export function AdminDashboard({ records, branches, history, viewers, storageAva
     setFeedback(null);
   }
 
-  async function changeAccess(email: string, action: "add" | "remove") {
+  async function changeAccess(method: "POST" | "PATCH", body: object, success: string): Promise<boolean> {
     setAccessPending(true);
     setAccessFeedback(null);
     try {
       const response = await fetch("/api/access", {
-        method: action === "add" ? "POST" : "DELETE",
+        method,
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ email }),
+        body: JSON.stringify(body),
         credentials: "same-origin",
       });
-      const result = await response.json() as { error?: string; viewers?: AllowedViewer[] };
-      if (!response.ok || !result.viewers) throw new Error(result.error ?? "Não foi possível alterar o acesso.");
-      setViewerList(result.viewers);
-      if (action === "add") setNewViewer("");
-      setAccessFeedback({ ok: true, text: action === "add" ? "E-mail autorizado para consulta." : "Acesso removido." });
+      const result = await response.json() as { error?: string; accounts?: ViewerAccount[] };
+      if (!response.ok || !result.accounts) throw new Error(result.error ?? "Não foi possível alterar o acesso.");
+      setViewerList(result.accounts);
+      setAccessFeedback({ ok: true, text: success });
+      return true;
     } catch (error) {
       setAccessFeedback({ ok: false, text: error instanceof Error ? error.message : "Não foi possível alterar o acesso." });
+      return false;
     } finally {
       setAccessPending(false);
     }
@@ -208,11 +212,11 @@ export function AdminDashboard({ records, branches, history, viewers, storageAva
             <section className="surface-card admin-upload-card"><div className="upload-icon"><FileUp size={28} /></div><div><p className="section-eyebrow">ATUALIZAÇÃO DIÁRIA</p><h3>Enviar nova SFT de cancelamentos</h3><p>Selecione o arquivo CSV original exportado da SFT. As linhas de itens serão consolidadas por filial, série e nota fiscal. Notas já existentes serão atualizadas sem duplicação.</p></div><div className="upload-controls"><input id="sft-file" type="file" accept=".csv,text/csv" onChange={fileChanged} disabled={!storageAvailable || uploading} /><button onClick={upload} disabled={!file || !storageAvailable || uploading} className="primary-button">{uploading ? "Importando…" : "Importar CSV"}</button></div>{feedback && <p className={feedback.ok ? "upload-success" : "upload-error"} role="status">{feedback.text}</p>}</section>
             <section className="surface-card"><div className="surface-heading"><div><p className="section-eyebrow">HISTÓRICO</p><h3>Últimos envios</h3></div></div>{history.length ? <div className="admin-table-scroll"><Table><TableHeader><TableRow><TableHead>Arquivo</TableHead><TableHead>Data</TableHead><TableHead className="text-right">Linhas</TableHead><TableHead className="text-right">NFs</TableHead><TableHead className="text-right">Novas</TableHead><TableHead className="text-right">Atualizadas</TableHead></TableRow></TableHeader><TableBody>{history.map((item) => <TableRow key={item.id}><TableCell className="font-medium">{item.filename}</TableCell><TableCell>{new Date(item.uploadedAt).toLocaleString("pt-BR")}</TableCell><TableCell className="text-right">{integer.format(item.sourceRows)}</TableCell><TableCell className="text-right">{integer.format(item.documents)}</TableCell><TableCell className="text-right">{integer.format(item.inserted)}</TableCell><TableCell className="text-right">{integer.format(item.updated)}</TableCell></TableRow>)}</TableBody></Table></div> : <p className="empty-note">Ainda não há envios feitos pelo site.</p>}</section>
             <section className="surface-card clear-card">
-              <div><p className="section-eyebrow">RECOMEÇAR A BASE</p><h3>Limpar todos os cancelamentos</h3><p>Remove a base atual e o histórico de envios para receber uma SFT com todo o período. Os e-mails autorizados continuam cadastrados. Esta ação não pode ser desfeita pelo painel.</p></div>
+              <div><p className="section-eyebrow">RECOMEÇAR A BASE</p><h3>Limpar todos os cancelamentos</h3><p>Remove a base atual e o histórico de envios para receber uma SFT com todo o período. As contas de consulta continuam cadastradas. Esta ação não pode ser desfeita pelo painel.</p></div>
               <AlertDialog open={clearOpen} onOpenChange={(open) => { setClearOpen(open); if (!open) setClearConfirmation(""); }}>
                 <AlertDialogTrigger asChild><button type="button" className="danger-button" disabled={!storageAvailable || clearPending}>Limpar dados</button></AlertDialogTrigger>
                 <AlertDialogContent>
-                  <AlertDialogHeader><AlertDialogTitle>Limpar a base de cancelamentos?</AlertDialogTitle><AlertDialogDescription>Todos os registros e o histórico de envios serão removidos. Os acessos autorizados serão mantidos. Depois será necessário enviar uma nova SFT para preencher o painel.</AlertDialogDescription></AlertDialogHeader>
+                  <AlertDialogHeader><AlertDialogTitle>Limpar a base de cancelamentos?</AlertDialogTitle><AlertDialogDescription>Todos os registros e o histórico de envios serão removidos. As contas de consulta serão mantidas. Depois será necessário enviar uma nova SFT para preencher o painel.</AlertDialogDescription></AlertDialogHeader>
                   <div><label className="filter-label" htmlFor="clear-confirmation">Digite LIMPAR DADOS para confirmar</label><input id="clear-confirmation" className="clear-input" value={clearConfirmation} onChange={(event) => setClearConfirmation(event.target.value)} autoComplete="off" /></div>
                   <AlertDialogFooter><AlertDialogCancel disabled={clearPending}>Cancelar</AlertDialogCancel><AlertDialogAction variant="destructive" disabled={clearConfirmation !== "LIMPAR DADOS" || clearPending} onClick={() => void clearData()}>Limpar definitivamente</AlertDialogAction></AlertDialogFooter>
                 </AlertDialogContent>
@@ -228,15 +232,16 @@ export function AdminDashboard({ records, branches, history, viewers, storageAva
           <TabsContent value="acessos" className="space-y-4">
             <section className="surface-card">
               <div className="surface-heading"><div><p className="section-eyebrow">CONTROLE DE ACESSO</p><h3>Quem pode consultar o painel</h3></div></div>
-              <p className="access-description">Somente pessoas que entrarem com um dos e-mails abaixo poderão ver o painel e exportar consultas. A SFT e esta área administrativa continuam exclusivas para sua conta.</p>
-              <form className="access-add" onSubmit={(event) => { event.preventDefault(); void changeAccess(newViewer, "add"); }}>
-                <label className="filter-label" htmlFor="viewer-email">Autorizar e-mail</label>
-                <div><input id="viewer-email" type="email" required autoComplete="off" value={newViewer} onChange={(event) => setNewViewer(event.target.value)} placeholder="pessoa@empresa.com" disabled={accessPending || !viewerList} /><button className="primary-button" type="submit" disabled={accessPending || !viewerList || !newViewer.trim()}><UserRoundPlus size={16} /> Adicionar</button></div>
+              <p className="access-description">Crie uma conta individual para cada pessoa. Ela verá o painel e poderá exportar consultas, mas não terá acesso à SFT ou à administração. A senha inicial deverá ser trocada no primeiro acesso. Os e-mails autorizados anteriormente não dão mais acesso.</p>
+              <form className="access-add" onSubmit={(event) => { event.preventDefault(); void changeAccess("POST", { username: newViewer, password: newPassword }, "Usuário criado. Compartilhe a senha temporária por um canal seguro; ela não poderá ser recuperada.").then((ok) => { if (ok) { setNewViewer(""); setNewPassword(""); } }); }}>
+                <label className="filter-label" htmlFor="viewer-username">Novo usuário</label>
+                <div><input id="viewer-username" type="text" required minLength={3} maxLength={32} autoComplete="off" autoCapitalize="none" spellCheck={false} value={newViewer} onChange={(event) => setNewViewer(event.target.value)} placeholder="nome.sobrenome" disabled={accessPending || !viewerList} /><input id="viewer-temp-password" type="password" required minLength={12} maxLength={128} autoComplete="new-password" aria-label="Senha temporária" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} placeholder="Senha temporária · mínimo 12 caracteres" disabled={accessPending || !viewerList} /><button className="primary-button" type="submit" disabled={accessPending || !viewerList || !newViewer.trim() || newPassword.length < 12}><UserRoundPlus size={16} /> Criar usuário</button></div>
+                <p className="auth-hint">Anote a senha antes de cadastrar. Se ela for perdida, use “Redefinir senha”. Não compartilhe senhas pelo chat.</p>
               </form>
               {accessFeedback && <p className={accessFeedback.ok ? "upload-success" : "upload-error"} role="status">{accessFeedback.text}</p>}
               {!viewerList && <p className="storage-warning" role="alert">Não foi possível carregar a lista de acessos. Tente atualizar a página.</p>}
             </section>
-            {viewerList && <section className="surface-card"><div className="surface-heading"><h3>E-mails autorizados</h3><span className="surface-note">{integer.format(viewerList.length + 1)} conta(s)</span></div><div className="access-list"><div className="access-row"><span><strong>{userEmail}</strong><small>Administrador · acesso permanente</small></span></div>{viewerList.map((viewer) => <div className="access-row" key={viewer.email}><span><strong>{viewer.email}</strong><small>Consulta · desde {new Date(viewer.addedAt).toLocaleDateString("pt-BR")}</small></span><button type="button" className="text-button" onClick={() => void changeAccess(viewer.email, "remove")} disabled={accessPending}>Remover</button></div>)}</div></section>}
+            {viewerList && <section className="surface-card"><div className="surface-heading"><h3>Contas de consulta</h3><span className="surface-note">{integer.format(viewerList.filter((viewer) => viewer.active).length + 1)} conta(s) ativas</span></div><div className="access-list"><div className="access-row"><span><strong>{userEmail}</strong><small>Administrador · login com ChatGPT</small></span></div>{viewerList.map((viewer) => <div className="access-row" key={viewer.username}><span><strong>{viewer.username}</strong><small>{viewer.active ? (viewer.mustChangePassword ? "Ativo · aguardando troca de senha" : "Ativo · somente consulta") : "Bloqueado"} · criado em {new Date(viewer.createdAt).toLocaleDateString("pt-BR")}{viewer.lastLoginAt ? ` · último acesso ${new Date(viewer.lastLoginAt).toLocaleDateString("pt-BR")}` : ""}</small></span><div className="access-actions"><button type="button" className="text-button" onClick={() => { setResetTarget(resetTarget === viewer.username ? null : viewer.username); setResetPassword(""); }} disabled={accessPending}>Redefinir senha</button><button type="button" className="text-button" onClick={() => void changeAccess("PATCH", { username: viewer.username, action: "set_active", active: !viewer.active }, viewer.active ? "Acesso bloqueado. As sessões abertas foram encerradas." : "Acesso reativado.")} disabled={accessPending}>{viewer.active ? "Bloquear" : "Ativar"}</button></div>{resetTarget === viewer.username && <form className="access-reset" onSubmit={(event) => { event.preventDefault(); void changeAccess("PATCH", { username: viewer.username, action: "reset", password: resetPassword }, "Senha redefinida. As sessões abertas foram encerradas; entregue a nova senha temporária por um canal seguro.").then((ok) => { if (ok) { setResetTarget(null); setResetPassword(""); } }); }}><label className="filter-label" htmlFor={`reset-${viewer.username}`}>Nova senha temporária</label><div><input id={`reset-${viewer.username}`} type="password" autoComplete="new-password" minLength={12} maxLength={128} required value={resetPassword} onChange={(event) => setResetPassword(event.target.value)} disabled={accessPending} /><button type="submit" className="primary-button" disabled={accessPending || resetPassword.length < 12}>Salvar nova senha</button></div></form>}</div>)}</div></section>}
           </TabsContent>
         </Tabs>
       </main>
