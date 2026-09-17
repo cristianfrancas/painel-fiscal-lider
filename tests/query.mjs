@@ -9,6 +9,8 @@ assert.equal(all.length, 1995);
 assert.equal(Math.round(all.reduce((sum, group) => sum + group.record.valorCancelado, 0) * 100) / 100, 24989834.99);
 
 const one = all.find((group) => group.record.chave === "0102|2|000042565");
+assert.ok(one?.record.dataEmissao);
+assert.match(one?.record.chaveNfe ?? "", /^\d{44}$/);
 assert.deepEqual(one?.rows.map((row) => [row.numero, row.codigo]), [
   ["01", "DIVS.00.0029"], ["02", "FIXA.00.0001"],
   ["03", "IPRF.00.0007"], ["04", "PLAC.00.0002"],

@@ -190,12 +190,14 @@ export function PublicDashboard({ data, records, storageAvailable, isOwner, user
 
   function exportResults() {
     if (invalidRange || !queryResults.length) return;
-    const columns = ["Filial", "NF", "Série", "Data cancelamento", "Cliente", "Número do item", "Código do produto", "Valor total NF (uma vez por NF, R$)"];
+    const columns = ["Filial", "NF", "Série", "Data emissão", "Data cancelamento", "Chave NF-e", "Cliente", "Número do item", "Código do produto", "Valor total NF (uma vez por NF, R$)"];
     const lines = queryResults.flatMap(({ record, rows }) => rows.map((row, index) => [
       record.filial + " " + record.nomeFilial,
       record.documento,
       record.serie,
+      record.dataEmissao ? dateLabel(record.dataEmissao) : "",
       dateLabel(record.dataCancelamento),
+      record.chaveNfe ?? "",
       record.cliente,
       row.numero ?? "",
       row.codigo ?? "",
@@ -429,7 +431,7 @@ export function PublicDashboard({ data, records, storageAvailable, isOwner, user
                 <div><label className="filter-label" htmlFor="query-nf">Nota fiscal</label><input id="query-nf" type="search" value={nfSearch} onChange={(event) => { setNfSearch(event.target.value); setQueryPage(0); }} placeholder="Número da NF" /></div>
               </div>
               {invalidRange && <p className="upload-error mt-4" role="alert">A data inicial deve ser anterior à data final.</p>}
-              <p className="query-note">Uma linha por item. O valor total da NF aparece só na primeira linha, sem duplicar a soma. Para arquivos enviados antes desta atualização, os códigos são separados; reenvie a SFT para recuperar a sequência e o número original de cada item.</p>
+              <p className="query-note">Uma linha por item. O valor total da NF aparece só na primeira linha, sem duplicar a soma. A chave NF-e aparece quando está preenchida na SFT; reenvie os arquivos antigos para completar a chave e a ordem original dos itens.</p>
             </section>
             <section className="surface-card">
               <div className="query-results-heading">
@@ -438,13 +440,15 @@ export function PublicDashboard({ data, records, storageAvailable, isOwner, user
               </div>
               <div className="admin-table-scroll">
                 <Table>
-                  <TableHeader><TableRow><TableHead>Filial</TableHead><TableHead>NF / Série</TableHead><TableHead>Cancelamento</TableHead><TableHead className="text-right">Item nº</TableHead><TableHead>Item (código)</TableHead><TableHead className="text-right">Valor da NF</TableHead></TableRow></TableHeader>
+                  <TableHeader><TableRow><TableHead>Filial</TableHead><TableHead>NF / Série</TableHead><TableHead>Emissão</TableHead><TableHead>Cancelamento</TableHead><TableHead>Chave NF-e</TableHead><TableHead className="text-right">Item nº</TableHead><TableHead>Item (código)</TableHead><TableHead className="text-right">Valor da NF</TableHead></TableRow></TableHeader>
                   <TableBody>
                     {!invalidRange && queryVisible.flatMap(({ record, rows }) => rows.map((row, index) => (
                       <TableRow key={row.key}>
                         <TableCell>{record.nomeFilial}</TableCell>
                         <TableCell className="font-semibold">{record.documento} / {record.serie}</TableCell>
+                        <TableCell>{dateLabel(record.dataEmissao)}</TableCell>
                         <TableCell>{dateLabel(record.dataCancelamento)}</TableCell>
+                        <TableCell className="query-nfe-key" title={record.chaveNfe || undefined}>{record.chaveNfe || "—"}</TableCell>
                         <TableCell className="text-right">{row.numero ?? "—"}</TableCell>
                         <TableCell className="query-item-cell">{row.codigo ?? "Não disponível"}</TableCell>
                         <TableCell className="text-right">{index === 0 ? brl.format(record.valorCancelado) : "—"}</TableCell>

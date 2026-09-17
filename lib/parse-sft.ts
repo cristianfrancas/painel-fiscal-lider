@@ -128,6 +128,10 @@ export function parseSft(
     const filial = at(first, "Filial");
     const canceled = isoDate(at(first, "Data Cancel"), "Data Cancel", key);
     if (!canceled) throw new Error(`NF ${key} sem data de cancelamento.`);
+    const nfeKeys = index.has("Chave Nfe")
+      ? [...new Set(group.map((row) => at(row, "Chave Nfe")).filter(Boolean))]
+      : [];
+    if (nfeKeys.length > 1) throw new Error(`Chaves NF-e divergentes na NF ${key}.`);
     const prior = existing.get(key);
     if (prior) updated += 1; else inserted += 1;
     const sumMoney = (field: string) => group.reduce((n, row) => n + money(at(row, field), field, key), 0) / 100;
@@ -161,6 +165,7 @@ export function parseSft(
       valorTotalItens: sumMoney("Vlr Total"),
       observacao: [...new Set(group.map((row) => at(row, "Obs Liv. Fis")).filter(Boolean))].sort().join("; "),
       chave: key,
+      chaveNfe: nfeKeys[0] ?? prior?.chaveNfe ?? "",
       codigosItens: [...new Set(group.map((row) => at(row, "Cod. Produto")).filter(Boolean))].sort(),
       itensDetalhe: orderedItems.map((row) => ({
         numero: at(row, "Código Item"),

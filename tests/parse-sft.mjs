@@ -12,6 +12,8 @@ assert.equal(result.sourceRows, 890);
 assert.equal(result.records.length, 193);
 assert.equal(result.inserted, 0);
 assert.equal(result.updated, 193);
+assert.ok(result.records.some((record) => /^\d{44}$/.test(record.chaveNfe ?? "")));
+assert.ok(result.records.every((record) => record.dataEmissao));
 assert.equal(Math.round(result.records.reduce((total, record) => total + record.valorCancelado, 0) * 100) / 100, 948064.74);
 assert.deepEqual(result.records.find((record) => record.documento === "000042565")?.codigosItens,
   ["DIVS.00.0029", "FIXA.00.0001", "IPRF.00.0007", "PLAC.00.0002"]);
@@ -38,4 +40,5 @@ assert.equal(repeatedLine.records.reduce((total, record) => total + record.valor
 const publicData = makePublicData(seed.records, seed.branches);
 assert.equal(publicData.cells.reduce((total, cell) => total + cell.documentos, 0), 1995);
 assert.equal(seed.records.filter((record) => record.codigosItens?.length).length, 467);
+assert.ok(seed.records.some((record) => /^\d{44}$/.test(record.chaveNfe ?? "")));
 console.log("SFT e base inicial validadas: 890 linhas, 193 NFs, 1.995 NFs no painel.");
