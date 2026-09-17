@@ -81,6 +81,7 @@ test("visualizador troca a senha e perde a sessão ao bloquear a conta", async (
   assert.ok(auth.validUsername("filial.porto_1"));
   assert.equal(auth.validPassword("curta"), false);
   await auth.createViewerAccount("filial.porto_1", "Temporaria-2026-forte");
+  assert.match(accounts.get("filial.porto_1").passwordHash, /^pbkdf2-sha256x4\$100000\$/);
   assert.equal((await auth.listViewerAccounts())[0].mustChangePassword, true);
   const first = await auth.loginViewer("filial.porto_1", "Temporaria-2026-forte");
   assert.equal(first.mustChangePassword, true);

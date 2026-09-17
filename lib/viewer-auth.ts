@@ -3,7 +3,10 @@ import { cookies } from "next/headers";
 
 const cookieName = "__Host-lider_viewer";
 const sessionSeconds = 12 * 60 * 60;
-const passwordIterations = 310_000;
+// Cloudflare WebCrypto limits each PBKDF2 call to 100,000 iterations.
+const passwordIterations = 100_000;
+const passwordRounds = 4;
+const passwordAlgorithm = "pbkdf2-sha256x4";
 const encoder = new TextEncoder();
 
 type AccountRow = {
@@ -52,20 +55,24 @@ function randomBytes(length: number): Uint8Array {
 }
 
 async function derivePassword(password: string, salt: Uint8Array): Promise<Uint8Array> {
-  const key = await crypto.subtle.importKey("raw", encoder.encode(password), "PBKDF2", false, ["deriveBits"]);
-  return new Uint8Array(await crypto.subtle.deriveBits(
-    { name: "PBKDF2", hash: "SHA-256", salt: new Uint8Array(salt).buffer, iterations: passwordIterations }, key, 256,
-  ));
+  let material = encoder.encode(password);
+  for (let round = 0; round < passwordRounds; round += 1) {
+    const key = await crypto.subtle.importKey("raw", material, "PBKDF2", false, ["deriveBits"]);
+    material = new Uint8Array(await crypto.subtle.deriveBits(
+      { name: "PBKDF2", hash: "SHA-256", salt: new Uint8Array(salt).buffer, iterations: passwordIterations }, key, 256,
+    ));
+  }
+  return material;
 }
 
 async function passwordHash(password: string): Promise<string> {
   const salt = randomBytes(16);
-  return `pbkdf2-sha256$${passwordIterations}$${base64(salt)}$${base64(await derivePassword(password, salt))}`;
+  return `${passwordAlgorithm}$${passwordIterations}$${base64(salt)}$${base64(await derivePassword(password, salt))}`;
 }
 
 async function verifyPassword(password: string, stored: string): Promise<boolean> {
   const [algorithm, iterations, saltText, hashText] = stored.split("$");
-  if (algorithm !== "pbkdf2-sha256" || Number(iterations) !== passwordIterations || !saltText || !hashText) return false;
+  if (algorithm !== passwordAlgorithm || Number(iterations) !== passwordIterations || !saltText || !hashText) return false;
   try {
     const expected = unbase64(hashText);
     const actual = await derivePassword(password, unbase64(saltText));
