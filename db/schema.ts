@@ -47,3 +47,36 @@ export const viewerSessions = sqliteTable("viewer_sessions", {
   createdAt: text("created_at").notNull(),
   expiresAt: text("expires_at").notNull(),
 }, (table) => [index("idx_viewer_sessions_username").on(table.username)]);
+
+export const fiscalSummaries = sqliteTable("fiscal_summaries", {
+  key: text("key").primaryKey(),
+  month: text("month").notNull(),
+  filial: text("filial").notNull(),
+  direction: text("direction").notNull(),
+  cfop: text("cfop").notNull(),
+  lines: integer("lines").notNull(),
+  accounting: integer("accounting").notNull(),
+  icmsBase: integer("icms_base").notNull(),
+  icms: integer("icms").notNull(),
+  icmsExempt: integer("icms_exempt").notNull(),
+  icmsOther: integer("icms_other").notNull(),
+  icmsComplement: integer("icms_complement").notNull(),
+  ipiBase: integer("ipi_base").notNull(),
+  ipi: integer("ipi").notNull(),
+}, (table) => [index("idx_fiscal_summaries_month").on(table.month)]);
+
+export const fiscalPeriods = sqliteTable("fiscal_periods", {
+  month: text("month").primaryKey(),
+  filename: text("filename").notNull(),
+  importedAt: text("imported_at").notNull(),
+  rows: integer("rows").notNull(),
+});
+
+export const fiscalBalances = sqliteTable("fiscal_balances", {
+  key: text("key").primaryKey(),
+  month: text("month").notNull(),
+  filial: text("filial").notNull(),
+  amount: integer("amount").notNull(),
+  updatedAt: text("updated_at").notNull(),
+  updatedBy: text("updated_by").notNull(),
+}, (table) => [index("idx_fiscal_balances_month").on(table.month)]);

@@ -1,6 +1,6 @@
 import { getChatGPTUser } from "@/app/chatgpt-auth";
-import { branches, getMergedRecords, saveImport } from "@/lib/data-store";
-import { parseSft } from "@/lib/parse-sft";
+import { branches, getMergedRecords, saveUnifiedImport } from "@/lib/data-store";
+import { parseUnifiedSft } from "@/lib/parse-unified-sft";
 import { isOwner } from "@/lib/access";
 
 export const dynamic = "force-dynamic";
@@ -38,22 +38,24 @@ export async function POST(request: Request): Promise<Response> {
     if (!storageAvailable) {
       return Response.json({ error: "A base de dados está indisponível. Tente novamente mais tarde." }, { status: 503 });
     }
-    const parsed = parseSft(
+    const parsed = parseUnifiedSft(
       await file.arrayBuffer(),
       branches,
       new Map(records.map((record) => [record.chave, record])),
     );
-    const result = await saveImport(parsed.records, {
+    const result = await saveUnifiedImport(parsed.cancellation.records, parsed.fiscal, parsed.fiscalMonth, parsed.fiscalRows, {
       filename: file.name.slice(0, 180),
       sourceRows: parsed.sourceRows,
-      documents: parsed.records.length,
-      inserted: parsed.inserted,
-      updated: parsed.updated,
+      documents: parsed.cancellation.records.length,
+      inserted: parsed.cancellation.inserted,
+      updated: parsed.cancellation.updated,
       uploadedBy: user.email,
     });
-    return Response.json({ ...result, duplicatesRemoved: parsed.duplicatesRemoved });
+    return Response.json({ ...result, duplicatesRemoved: parsed.cancellation.duplicatesRemoved,
+      fiscalMonth: parsed.fiscalMonth, fiscalRows: parsed.fiscalRows,
+      fiscalDuplicates: parsed.fiscalDuplicates, ignoredSeriesR: parsed.ignoredSeriesR });
   } catch (error) {
-    if (error instanceof Error && /^(O |A |Há |Data |Número |NF |Filial |Cabeçalho|Linhas )/.test(error.message)) {
+    if (error instanceof Error && /^(O |A |Há |Data |Número |NF |Filial |Cabeçalho|Linhas |Documento |Código )/.test(error.message)) {
       return Response.json({ error: error.message }, { status: 400 });
     }
     console.error("Falha ao importar a SFT:", error);

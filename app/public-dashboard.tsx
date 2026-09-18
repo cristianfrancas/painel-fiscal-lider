@@ -244,6 +244,7 @@ export function PublicDashboard({ data, records, storageAvailable, isOwner, user
           </div>
           <div className="flex items-center gap-3">
             <span className="header-date">{userEmail} · Dados até {dateLabel(data.lastDataDate)}</span>
+            {isOwner && <a href="/fiscal" className="admin-link">Apuração Fiscal</a>}
             {isOwner && <a href="/admin" className="admin-link"><LockKeyhole size={15} /> Administração</a>}
             {!isOwner && <a href="/trocar-senha" className="admin-link">Trocar senha</a>}
             {isOwner ? <a href={signOutPath} target="_top" className="admin-link">Sair</a> : <button type="button" className="admin-link" onClick={() => void signOutViewer()} disabled={signingOut}>{signingOut ? "Saindo…" : "Sair"}</button>}

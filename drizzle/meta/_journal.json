@@ -29,6 +29,13 @@
       "when": 1789647810670,
       "tag": "0003_known_vindicator",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1789760745759,
+      "tag": "0004_perpetual_captain_cross",
+      "breakpoints": true
     }
   ]
 }
