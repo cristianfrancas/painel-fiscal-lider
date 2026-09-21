@@ -5,6 +5,7 @@ import { FileDown, LockKeyhole, Save } from "lucide-react";
 import { brl, integer, monthLabel } from "@/lib/dashboard";
 import type { FiscalBalance, FiscalPeriod } from "@/lib/data-store";
 import type { FiscalSummary } from "@/lib/parse-unified-sft";
+import { FiscalLinesPanel } from "./fiscal-lines-panel";
 
 type Props = {
   summaries: FiscalSummary[];
@@ -54,6 +55,7 @@ export function FiscalDashboard({ summaries, periods, balances, branches, storag
   const period = periods.find((item) => item.month === month);
   const monthRows = useMemo(() => summaries.filter((item) => item.month === month), [summaries, month]);
   const branchCodes = [...new Set(monthRows.map((item) => item.filial))].sort();
+  const cfops = [...new Set(monthRows.map((item) => item.cfop))].sort();
   const branchRows = branchCodes.map((code) => {
     const rows = monthRows.filter((item) => item.filial === code);
     const entradas = rows.filter((item) => item.direction === "Entradas");
@@ -135,6 +137,7 @@ export function FiscalDashboard({ summaries, periods, balances, branches, storag
               </Fragment>;
             })}
           </Fragment>)}</tbody></table></div></section>
+        <FiscalLinesPanel key={month} month={month} branches={branches} branchCodes={branchCodes} cfops={cfops} />
       </>}
     </main>
   </div>;

@@ -80,3 +80,11 @@ export const fiscalBalances = sqliteTable("fiscal_balances", {
   updatedAt: text("updated_at").notNull(),
   updatedBy: text("updated_by").notNull(),
 }, (table) => [index("idx_fiscal_balances_month").on(table.month)]);
+
+export const fiscalLineChunks = sqliteTable("fiscal_line_chunks", {
+  key: text("key").primaryKey(),
+  month: text("month").notNull(),
+  chunkIndex: integer("chunk_index").notNull(),
+  lineCount: integer("line_count").notNull(),
+  payload: text("payload").notNull(),
+}, (table) => [index("idx_fiscal_line_chunks_month").on(table.month, table.chunkIndex)]);

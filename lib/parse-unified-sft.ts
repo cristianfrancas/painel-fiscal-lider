@@ -17,13 +17,43 @@ export type FiscalSummary = {
   ipi: number;
 };
 
+export type FiscalLine = {
+  id: string;
+  month: string;
+  sourceRow: number;
+  filial: string;
+  direction: "Entradas" | "Saídas";
+  dataEntrada: string;
+  dataEmissao: string | null;
+  documento: string;
+  serie: string;
+  cliente: string;
+  loja: string;
+  uf: string;
+  cfop: string;
+  item: string;
+  produto: string;
+  quantidade: number;
+  chaveNfe: string;
+  observacao: string;
+  accounting: number;
+  icmsBase: number;
+  icms: number;
+  icmsExempt: number;
+  icmsOther: number;
+  icmsComplement: number;
+  ipiBase: number;
+  ipi: number;
+};
+
 type ParsedCancellation = ReturnType<typeof parseSft>;
 
 const fiscalFields = [
-  "Filial", "Data Entrada", "Doc. Fiscal", "Série NF", "Cod. Fiscal",
+  "Filial", "Data Entrada", "Data Emissão", "Doc. Fiscal", "Série NF",
+  "Cli/Forn.", "Codigo loja", "Estado Ref", "Cod. Fiscal", "Obs Liv. Fis",
   "Vlr Contábil", "Base ICMS", "Valor ICMS", "Vlr Isen ICM",
   "Vlr Out ICMS", "Vlr ICMS Com", "Vlr Base IPI", "Valor IPI",
-  "Data Cancel", "Código Item",
+  "Data Cancel", "Cod. Produto", "Código Item", "Quantidade",
 ];
 
 function* csvRows(input: string): Generator<string[]> {
@@ -63,21 +93,50 @@ function cents(value: string, name: string, line: number): number {
   return amount;
 }
 
-function monthOf(value: string, line: number): string {
+function decimalValue(value: string, name: string, line: number): number {
+  const raw = value.trim().replace(/\s/g, "").replace(/\./g, "").replace(",", ".");
+  if (!raw) return 0;
+  if (!/^-?\d+(?:\.\d+)?$/.test(raw)) throw new Error(`Número inválido na coluna ${name}, linha ${line}.`);
+  const amount = Number(raw);
+  if (!Number.isFinite(amount)) throw new Error(`Número fora do limite na coluna ${name}, linha ${line}.`);
+  return amount;
+}
+
+function isoDate(value: string, name: string, line: number, required: boolean): string | null {
+  if (!value.trim()) {
+    if (required) throw new Error(`${name} inválida na linha ${line}: em branco.`);
+    return null;
+  }
   const br = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(value);
   const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-  if (!br && !iso) throw new Error(`Data Entrada inválida na linha ${line}: ${value || "em branco"}.`);
+  if (!br && !iso) throw new Error(`${name} inválida na linha ${line}: ${value}.`);
   const [year, month, day] = br ? [Number(br[3]), Number(br[2]), Number(br[1])] : [Number(iso![1]), Number(iso![2]), Number(iso![3])];
   const date = new Date(Date.UTC(year, month - 1, day));
   if (date.getUTCFullYear() !== year || date.getUTCMonth() + 1 !== month || date.getUTCDate() !== day) {
-    throw new Error(`Data Entrada inválida na linha ${line}: ${value}.`);
+    throw new Error(`${name} inválida na linha ${line}: ${value}.`);
   }
-  return `${year}-${String(month).padStart(2, "0")}`;
+  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+function fingerprint(row: string[]): string {
+  let first = 2166136261;
+  let second = 3335557771;
+  for (const field of row) {
+    for (let i = 0; i < field.length; i += 1) {
+      const code = field.charCodeAt(i);
+      first = Math.imul(first ^ code, 16777619);
+      second = Math.imul(second ^ code, 2246822519);
+    }
+    first = Math.imul(first ^ 31, 16777619);
+    second = Math.imul(second ^ 127, 2246822519);
+  }
+  return `${(first >>> 0).toString(16).padStart(8, "0")}${(second >>> 0).toString(16).padStart(8, "0")}`;
 }
 
 export function parseUnifiedSft(bytes: ArrayBuffer, branchNames: Record<string, string>, existing: Map<string, Cancellation>): {
   cancellation: ParsedCancellation;
   fiscal: FiscalSummary[];
+  fiscalLines: FiscalLine[];
   fiscalMonth: string | null;
   fiscalRows: number;
   fiscalDuplicates: number;
@@ -105,6 +164,7 @@ export function parseUnifiedSft(bytes: ArrayBuffer, branchNames: Record<string, 
   const at = (row: string[], name: string) => row[columns.get(name)!]?.trim() ?? "";
   const canceled: string[][] = [];
   const aggregates = new Map<string, FiscalSummary>();
+  const fiscalLines: FiscalLine[] = [];
   const seen = new Set<string>();
   let fiscalMonth: string | null = null;
   let fiscalRows = 0;
@@ -121,13 +181,14 @@ export function parseUnifiedSft(bytes: ArrayBuffer, branchNames: Record<string, 
     const filial = at(row, "Filial");
     if (!branchNames[filial]) throw new Error(`Filial desconhecida: ${filial}.`);
     if (!at(row, "Doc. Fiscal")) throw new Error(`Documento fiscal vazio na linha ${rowNumber}.`);
-    const month = monthOf(at(row, "Data Entrada"), rowNumber);
+    const dataEntrada = isoDate(at(row, "Data Entrada"), "Data Entrada", rowNumber, true)!;
+    const month = dataEntrada.slice(0, 7);
     if (fiscalMonth && fiscalMonth !== month) throw new Error("A apuração exige uma SFT de um único mês de entrada por envio.");
     fiscalMonth = month;
     const cfop = at(row, "Cod. Fiscal");
     const direction = /^[12]/.test(cfop) ? "Entradas" : /^[56]/.test(cfop) ? "Saídas" : null;
     if (!direction) throw new Error(`Código fiscal inválido na linha ${rowNumber}: ${cfop || "em branco"}.`);
-    const signature = JSON.stringify(row);
+    const signature = fingerprint(row);
     if (seen.has(signature)) { fiscalDuplicates += 1; continue; }
     seen.add(signature);
     const key = `${filial}|${direction}|${cfop}`;
@@ -135,19 +196,45 @@ export function parseUnifiedSft(bytes: ArrayBuffer, branchNames: Record<string, 
       month, filial, direction, cfop, lines: 0, accounting: 0, icmsBase: 0,
       icms: 0, icmsExempt: 0, icmsOther: 0, icmsComplement: 0, ipiBase: 0, ipi: 0,
     };
+    const values = {
+      accounting: cents(at(row, "Vlr Contábil"), "Vlr Contábil", rowNumber),
+      icmsBase: cents(at(row, "Base ICMS"), "Base ICMS", rowNumber),
+      icms: cents(at(row, "Valor ICMS"), "Valor ICMS", rowNumber),
+      icmsExempt: cents(at(row, "Vlr Isen ICM"), "Vlr Isen ICM", rowNumber),
+      icmsOther: cents(at(row, "Vlr Out ICMS"), "Vlr Out ICMS", rowNumber),
+      icmsComplement: cents(at(row, "Vlr ICMS Com"), "Vlr ICMS Com", rowNumber),
+      ipiBase: cents(at(row, "Vlr Base IPI"), "Vlr Base IPI", rowNumber),
+      ipi: cents(at(row, "Valor IPI"), "Valor IPI", rowNumber),
+    };
     summary.lines += 1;
-    for (const [property, field] of [
-      ["accounting", "Vlr Contábil"], ["icmsBase", "Base ICMS"],
-      ["icms", "Valor ICMS"], ["icmsExempt", "Vlr Isen ICM"],
-      ["icmsOther", "Vlr Out ICMS"], ["icmsComplement", "Vlr ICMS Com"],
-      ["ipiBase", "Vlr Base IPI"], ["ipi", "Valor IPI"],
-    ] as const) summary[property] += cents(at(row, field), field, rowNumber);
+    for (const property of Object.keys(values) as (keyof typeof values)[]) summary[property] += values[property];
     aggregates.set(key, summary);
+    fiscalLines.push({
+      id: `${month}|${signature}`,
+      month,
+      sourceRow: rowNumber,
+      filial,
+      direction,
+      dataEntrada,
+      dataEmissao: isoDate(at(row, "Data Emissão"), "Data Emissão", rowNumber, false),
+      documento: at(row, "Doc. Fiscal"),
+      serie: at(row, "Série NF"),
+      cliente: at(row, "Cli/Forn."),
+      loja: at(row, "Codigo loja"),
+      uf: at(row, "Estado Ref"),
+      cfop,
+      item: at(row, "Código Item"),
+      produto: at(row, "Cod. Produto"),
+      quantidade: decimalValue(at(row, "Quantidade"), "Quantidade", rowNumber),
+      chaveNfe: columns.has("Chave Nfe") ? at(row, "Chave Nfe") : "",
+      observacao: at(row, "Obs Liv. Fis"),
+      ...values,
+    });
     fiscalRows += 1;
   }
   if (!sourceRows) throw new Error("A SFT está sem linhas de dados.");
   const cancellation = canceled.length
     ? parseSft(new TextEncoder().encode([csvLine(header), ...canceled.map(csvLine)].join("\r\n")).buffer, branchNames, existing)
     : { records: [], sourceRows: 0, inserted: 0, updated: 0, duplicatesRemoved: 0 };
-  return { cancellation, fiscal: [...aggregates.values()], fiscalMonth, fiscalRows, fiscalDuplicates, ignoredSeriesR, sourceRows };
+  return { cancellation, fiscal: [...aggregates.values()], fiscalLines, fiscalMonth, fiscalRows, fiscalDuplicates, ignoredSeriesR, sourceRows };
 }

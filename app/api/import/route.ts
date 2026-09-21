@@ -43,7 +43,7 @@ export async function POST(request: Request): Promise<Response> {
       branches,
       new Map(records.map((record) => [record.chave, record])),
     );
-    const result = await saveUnifiedImport(parsed.cancellation.records, parsed.fiscal, parsed.fiscalMonth, parsed.fiscalRows, {
+    const result = await saveUnifiedImport(parsed.cancellation.records, parsed.fiscal, parsed.fiscalLines, parsed.fiscalMonth, parsed.fiscalRows, {
       filename: file.name.slice(0, 180),
       sourceRows: parsed.sourceRows,
       documents: parsed.cancellation.records.length,

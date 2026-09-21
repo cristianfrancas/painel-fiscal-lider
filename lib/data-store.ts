@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import seed from "@/data/seed.json";
 import type { Cancellation } from "@/lib/dashboard";
-import type { FiscalSummary } from "@/lib/parse-unified-sft";
+import type { FiscalLine, FiscalSummary } from "@/lib/parse-unified-sft";
 
 export const branches = seed.branches as Record<string, string>;
 
@@ -105,6 +105,7 @@ export async function saveImport(
 
 export type FiscalPeriod = { month: string; filename: string; importedAt: string; rows: number };
 export type FiscalBalance = { month: string; filial: string; amount: number };
+export type FiscalLinePage = { rows: FiscalLine[]; total: number; page: number; pageSize: number; pages: number; available: boolean };
 
 export async function getFiscalData(): Promise<{
   summaries: FiscalSummary[];
@@ -133,9 +134,72 @@ export async function saveFiscalBalance(month: string, filial: string, amount: n
   ).bind(`${month}|${filial}`, month, filial, amount, new Date().toISOString(), user).run();
 }
 
+export async function getFiscalLinePage(filters: {
+  month: string;
+  filial?: string;
+  direction?: "Entradas" | "Saídas";
+  cfop?: string;
+  query?: string;
+  page?: number;
+}): Promise<FiscalLinePage> {
+  if (!env.DB) throw new Error("Banco de dados indisponível.");
+  const result = await env.DB.prepare(
+    "SELECT payload FROM fiscal_line_chunks WHERE month = ? ORDER BY chunk_index",
+  ).bind(filters.month).all<{ payload: string }>();
+  const all: FiscalLine[] = [];
+  for (const chunk of result.results) {
+    const parsed = JSON.parse(chunk.payload) as unknown;
+    if (!Array.isArray(parsed)) throw new Error("Bloco fiscal inválido.");
+    all.push(...parsed as FiscalLine[]);
+  }
+  const query = filters.query?.trim().toLocaleLowerCase("pt-BR") ?? "";
+  const filtered = all.filter((line) =>
+    (!filters.filial || line.filial === filters.filial) &&
+    (!filters.direction || line.direction === filters.direction) &&
+    (!filters.cfop || line.cfop === filters.cfop) &&
+    (!query || `${line.documento} ${line.serie} ${line.cliente} ${line.item} ${line.produto} ${line.chaveNfe} ${line.observacao}`.toLocaleLowerCase("pt-BR").includes(query)),
+  );
+  const pageSize = 50;
+  const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const page = Math.min(Math.max(0, filters.page ?? 0), pages - 1);
+  return { rows: filtered.slice(page * pageSize, page * pageSize + pageSize), total: filtered.length, page, pageSize, pages, available: result.results.length > 0 };
+}
+
+export async function deleteFiscalLine(id: string): Promise<FiscalLine | null> {
+  if (!env.DB) throw new Error("Banco de dados indisponível.");
+  if (!/^\d{4}-(0[1-9]|1[0-2])\|[0-9a-f]{16}$/.test(id)) return null;
+  const month = id.slice(0, 7);
+  const chunks = await env.DB.prepare(
+    "SELECT key, payload FROM fiscal_line_chunks WHERE month = ? ORDER BY chunk_index",
+  ).bind(month).all<{ key: string; payload: string }>();
+  let found: FiscalLine | null = null;
+  let foundChunk: { key: string; lines: FiscalLine[] } | null = null;
+  for (const chunk of chunks.results) {
+    const lines = JSON.parse(chunk.payload) as FiscalLine[];
+    const line = lines.find((item) => item.id === id);
+    if (line) { found = line; foundChunk = { key: chunk.key, lines }; break; }
+  }
+  if (!found || !foundChunk) return null;
+  const summaryKey = `${found.month}|${found.filial}|${found.direction}|${found.cfop}`;
+  const summary = await env.DB.prepare("SELECT lines FROM fiscal_summaries WHERE key = ?").bind(summaryKey).first<{ lines: number }>();
+  if (!summary) throw new Error("Resumo fiscal da linha não encontrado.");
+  const remaining = foundChunk.lines.filter((item) => item.id !== id);
+  const statements = [remaining.length
+    ? env.DB.prepare("UPDATE fiscal_line_chunks SET payload = ?, line_count = ? WHERE key = ?").bind(JSON.stringify(remaining), remaining.length, foundChunk.key)
+    : env.DB.prepare("DELETE FROM fiscal_line_chunks WHERE key = ?").bind(foundChunk.key)];
+  if (summary.lines <= 1) statements.push(env.DB.prepare("DELETE FROM fiscal_summaries WHERE key = ?").bind(summaryKey));
+  else statements.push(env.DB.prepare(
+    "UPDATE fiscal_summaries SET lines = lines - 1, accounting = accounting - ?, icms_base = icms_base - ?, icms = icms - ?, icms_exempt = icms_exempt - ?, icms_other = icms_other - ?, icms_complement = icms_complement - ?, ipi_base = ipi_base - ?, ipi = ipi - ? WHERE key = ?",
+  ).bind(found.accounting, found.icmsBase, found.icms, found.icmsExempt, found.icmsOther, found.icmsComplement, found.ipiBase, found.ipi, summaryKey));
+  statements.push(env.DB.prepare("UPDATE fiscal_periods SET rows = CASE WHEN rows > 0 THEN rows - 1 ELSE 0 END WHERE month = ?").bind(month));
+  await env.DB.batch(statements);
+  return found;
+}
+
 export async function saveUnifiedImport(
   records: Cancellation[],
   fiscal: FiscalSummary[],
+  fiscalLines: FiscalLine[],
   fiscalMonth: string | null,
   fiscalRows: number,
   info: Omit<ImportLog, "id" | "uploadedAt"> & { uploadedBy: string },
@@ -149,10 +213,18 @@ export async function saveUnifiedImport(
   if (fiscalMonth) {
     // A SFT mensal é uma fotografia completa: substitui apenas a apuração daquele mês.
     statements.push(env.DB.prepare("DELETE FROM fiscal_summaries WHERE month = ?").bind(fiscalMonth));
+    statements.push(env.DB.prepare("DELETE FROM fiscal_line_chunks WHERE month = ?").bind(fiscalMonth));
     for (const row of fiscal) {
       statements.push(env.DB.prepare(
         "INSERT INTO fiscal_summaries (key, month, filial, direction, cfop, lines, accounting, icms_base, icms, icms_exempt, icms_other, icms_complement, ipi_base, ipi) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       ).bind(`${row.month}|${row.filial}|${row.direction}|${row.cfop}`, row.month, row.filial, row.direction, row.cfop, row.lines, row.accounting, row.icmsBase, row.icms, row.icmsExempt, row.icmsOther, row.icmsComplement, row.ipiBase, row.ipi));
+    }
+    for (let index = 0; index < fiscalLines.length; index += 150) {
+      const chunk = fiscalLines.slice(index, index + 150);
+      const chunkIndex = Math.floor(index / 150);
+      statements.push(env.DB.prepare(
+        "INSERT INTO fiscal_line_chunks (key, month, chunk_index, line_count, payload) VALUES (?, ?, ?, ?, ?)",
+      ).bind(`${fiscalMonth}|${chunkIndex}`, fiscalMonth, chunkIndex, chunk.length, JSON.stringify(chunk)));
     }
     statements.push(env.DB.prepare(
       "INSERT INTO fiscal_periods (month, filename, imported_at, rows) VALUES (?, ?, ?, ?) ON CONFLICT(month) DO UPDATE SET filename=excluded.filename, imported_at=excluded.imported_at, rows=excluded.rows",
