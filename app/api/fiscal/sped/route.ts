@@ -22,8 +22,8 @@ export async function POST(request: Request): Promise<Response> {
     const file = body.get("file");
     const filial = typeof body.get("filial") === "string" ? String(body.get("filial")) : "";
     const selectedMonth = typeof body.get("month") === "string" ? String(body.get("month")) : "";
-    if (!(file instanceof File) || !file.name.toLowerCase().endsWith(".txt")) {
-      return Response.json({ error: "Selecione um arquivo SPED no formato TXT." }, { status: 400 });
+    if (!(file instanceof File)) {
+      return Response.json({ error: "Selecione um arquivo SPED." }, { status: 400 });
     }
     if (!file.size || file.size > maxBytes) return Response.json({ error: "O TXT deve ter até 30 MB." }, { status: 413 });
     if (!branches[filial] || !/^\d{4}-(0[1-9]|1[0-2])$/.test(selectedMonth)) {
