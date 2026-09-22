@@ -210,7 +210,7 @@ export function AdminDashboard({ records, branches, history, viewers, storageAva
       <header className="site-header">
         <div className="site-container flex min-h-[76px] flex-wrap items-center justify-between gap-4 py-3">
           <div className="flex items-center gap-3"><div className="brand-logo"><img src="/lider-logo.png" alt="Líder Construção a seco" /></div><h1 className="brand-title">Administração</h1></div>
-          <div className="flex flex-wrap items-center gap-3"><span className="header-date">{userEmail}</span><a className="admin-link" href="/"><ArrowLeft size={15} /> Cancelamentos</a><a className="admin-link" href="/fiscal">Apuração Fiscal</a><a className="admin-link" href={signOutPath} target="_top">Sair</a></div>
+          <div className="flex flex-wrap items-center gap-3"><span className="header-date">{userEmail}</span><a className="admin-link" href="/"><ArrowLeft size={15} /> Cancelamentos</a><a className="admin-link" href="/fiscal">Apuração Fiscal</a><a className="admin-link" href="/toolbox">TOOLBOX</a><a className="admin-link" href={signOutPath} target="_top">Sair</a></div>
         </div>
       </header>
       <main className="site-container pb-16 pt-7">

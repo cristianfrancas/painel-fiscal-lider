@@ -57,6 +57,13 @@
       "when": 1790102647352,
       "tag": "0007_curvy_blade",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1790106583476,
+      "tag": "0008_lame_proudstar",
+      "breakpoints": true
     }
   ]
 }

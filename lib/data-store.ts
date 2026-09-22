@@ -2,6 +2,8 @@ import { env } from "cloudflare:workers";
 import seed from "@/data/seed.json";
 import type { Cancellation } from "@/lib/dashboard";
 import type { FiscalLine, FiscalSummary } from "@/lib/parse-unified-sft";
+import type { AgendaPeriod, AgendaStep } from "@/lib/fiscal-agenda";
+import type { NfeKeyRecord } from "@/lib/nfe-keys";
 
 export const branches = seed.branches as Record<string, string>;
 
@@ -108,6 +110,39 @@ export type FiscalBalance = { month: string; filial: string; amount: number };
 export type SpedResult = { month: string; filial: string; payable: number; credit: number; cnpj: string; filename: string; importedAt: string };
 export type FiscalLinePage = { rows: FiscalLine[]; total: number; page: number; pageSize: number; pages: number; available: boolean };
 
+export async function getAgendaData(): Promise<{ closures: AgendaPeriod[]; steps: AgendaStep[]; storageAvailable: boolean }> {
+  if (!env.DB) return { closures: [], steps: [], storageAvailable: false };
+  try {
+    const [closureRows, stepRows] = await Promise.all([
+      env.DB.prepare("SELECT month, closed_at AS closedAt, closed_by AS closedBy FROM agenda_periods ORDER BY month DESC").all<AgendaPeriod>(),
+      env.DB.prepare("SELECT month, filial, apuracao_at AS apuracaoAt, guide_at AS guideAt, finance_at AS financeAt FROM agenda_steps ORDER BY month DESC, filial").all<AgendaStep>(),
+    ]);
+    return { closures: closureRows.results, steps: stepRows.results, storageAvailable: true };
+  } catch (error) {
+    console.error("Não foi possível ler a agenda fiscal:", error);
+    return { closures: [], steps: [], storageAvailable: false };
+  }
+}
+
+export async function closeAgendaPeriod(month: string, user: string): Promise<void> {
+  if (!env.DB) throw new Error("Banco de dados indisponível.");
+  await env.DB.prepare("INSERT INTO agenda_periods (month, closed_at, closed_by) VALUES (?, ?, ?) ON CONFLICT(month) DO NOTHING")
+    .bind(month, new Date().toISOString(), user).run();
+}
+
+export async function completeAgendaStep(month: string, filial: string, step: "apuracao" | "guide" | "finance"): Promise<void> {
+  if (!env.DB) throw new Error("Banco de dados indisponível.");
+  const now = new Date().toISOString();
+  if (step === "apuracao") {
+    await env.DB.prepare("INSERT INTO agenda_steps (key, month, filial, apuracao_at) VALUES (?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET apuracao_at = excluded.apuracao_at")
+      .bind(`${month}|${filial}`, month, filial, now).run();
+  } else {
+    const column = step === "guide" ? "guide_at" : "finance_at";
+    await env.DB.prepare(`UPDATE agenda_steps SET ${column} = ? WHERE key = ?`)
+      .bind(now, `${month}|${filial}`).run();
+  }
+}
+
 export async function getFiscalData(): Promise<{
   summaries: FiscalSummary[];
   periods: FiscalPeriod[];
@@ -132,17 +167,21 @@ export async function getFiscalData(): Promise<{
 
 export async function saveFiscalBalance(month: string, filial: string, amount: number, user: string): Promise<void> {
   if (!env.DB) throw new Error("Banco de dados indisponível.");
-  await env.DB.prepare(
-    "INSERT INTO fiscal_balances (key, month, filial, amount, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET amount=excluded.amount, updated_at=excluded.updated_at, updated_by=excluded.updated_by",
-  ).bind(`${month}|${filial}`, month, filial, amount, new Date().toISOString(), user).run();
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO fiscal_balances (key, month, filial, amount, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET amount=excluded.amount, updated_at=excluded.updated_at, updated_by=excluded.updated_by")
+      .bind(`${month}|${filial}`, month, filial, amount, new Date().toISOString(), user),
+    env.DB.prepare("DELETE FROM agenda_steps WHERE key = ?").bind(`${month}|${filial}`),
+  ]);
 }
 
 export async function saveSpedResult(result: Omit<SpedResult, "importedAt">, user: string): Promise<SpedResult> {
   if (!env.DB) throw new Error("Banco de dados indisponível.");
   const importedAt = new Date().toISOString();
-  await env.DB.prepare(
-    "INSERT INTO sped_results (key, month, filial, payable, credit, cnpj, filename, imported_at, imported_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET payable=excluded.payable, credit=excluded.credit, cnpj=excluded.cnpj, filename=excluded.filename, imported_at=excluded.imported_at, imported_by=excluded.imported_by",
-  ).bind(`${result.month}|${result.filial}`, result.month, result.filial, result.payable, result.credit, result.cnpj, result.filename, importedAt, user).run();
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO sped_results (key, month, filial, payable, credit, cnpj, filename, imported_at, imported_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET payable=excluded.payable, credit=excluded.credit, cnpj=excluded.cnpj, filename=excluded.filename, imported_at=excluded.imported_at, imported_by=excluded.imported_by")
+      .bind(`${result.month}|${result.filial}`, result.month, result.filial, result.payable, result.credit, result.cnpj, result.filename, importedAt, user),
+    env.DB.prepare("UPDATE agenda_steps SET guide_at = NULL, finance_at = NULL WHERE key = ?").bind(`${result.month}|${result.filial}`),
+  ]);
   return { ...result, importedAt };
 }
 
@@ -204,6 +243,7 @@ export async function deleteFiscalLine(id: string): Promise<FiscalLine | null> {
     "UPDATE fiscal_summaries SET lines = lines - 1, accounting = accounting - ?, icms_base = icms_base - ?, icms = icms - ?, icms_exempt = icms_exempt - ?, icms_other = icms_other - ?, icms_complement = icms_complement - ?, ipi_base = ipi_base - ?, ipi = ipi - ? WHERE key = ?",
   ).bind(found.accounting, found.icmsBase, found.icms, found.icmsExempt, found.icmsOther, found.icmsComplement, found.ipiBase, found.ipi, summaryKey));
   statements.push(env.DB.prepare("UPDATE fiscal_periods SET rows = CASE WHEN rows > 0 THEN rows - 1 ELSE 0 END WHERE month = ?").bind(month));
+  statements.push(env.DB.prepare("DELETE FROM agenda_steps WHERE key = ?").bind(`${month}|${found.filial}`));
   await env.DB.batch(statements);
   return found;
 }
@@ -224,6 +264,8 @@ export async function saveUnifiedImport(
   ).bind(record.chave, JSON.stringify(record), info.filename, uploadedAt));
   if (fiscalMonth) {
     // A SFT mensal é uma fotografia completa: substitui apenas a apuração daquele mês.
+    statements.push(env.DB.prepare("DELETE FROM agenda_periods WHERE month = ?").bind(fiscalMonth));
+    statements.push(env.DB.prepare("DELETE FROM agenda_steps WHERE month = ?").bind(fiscalMonth));
     statements.push(env.DB.prepare("DELETE FROM fiscal_summaries WHERE month = ?").bind(fiscalMonth));
     statements.push(env.DB.prepare("DELETE FROM fiscal_line_chunks WHERE month = ?").bind(fiscalMonth));
     for (const row of fiscal) {
@@ -247,4 +289,33 @@ export async function saveUnifiedImport(
   ).bind(id, info.filename, uploadedAt, info.sourceRows, info.documents, info.inserted, info.updated, info.uploadedBy));
   await env.DB.batch(statements);
   return { id, filename: info.filename, uploadedAt, sourceRows: info.sourceRows, documents: info.documents, inserted: info.inserted, updated: info.updated };
+}
+
+export async function getNfeKeyCounts(): Promise<Record<string, number>> {
+  if (!env.DB) throw new Error("Banco de dados indisponível.");
+  const result = await env.DB.prepare("SELECT filial, COUNT(*) AS count FROM nfe_keys GROUP BY filial").all<{ filial: string; count: number }>();
+  return Object.fromEntries(result.results.map((row) => [row.filial, row.count]));
+}
+
+export async function saveNfeKeys(rows: NfeKeyRecord[], filename: string): Promise<void> {
+  if (!env.DB) throw new Error("Banco de dados indisponível.");
+  const updatedAt = new Date().toISOString();
+  for (let index = 0; index < rows.length; index += 100) {
+    await env.DB.batch(rows.slice(index, index + 100).map((row) => env.DB!.prepare(
+      "INSERT INTO nfe_keys (key, filial, serie, numero, chave, source_filename, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET chave=excluded.chave, source_filename=excluded.source_filename, updated_at=excluded.updated_at",
+    ).bind(row.key, row.filial, row.serie, row.numero, row.chave, filename, updatedAt)));
+  }
+}
+
+export async function findNfeKeys(ids: string[]): Promise<Map<string, string>> {
+  if (!env.DB) throw new Error("Banco de dados indisponível.");
+  const found = new Map<string, string>();
+  for (let index = 0; index < ids.length; index += 100) {
+    const chunk = ids.slice(index, index + 100);
+    const placeholders = chunk.map(() => "?").join(", ");
+    const result = await env.DB.prepare(`SELECT key, chave FROM nfe_keys WHERE key IN (${placeholders})`)
+      .bind(...chunk).all<{ key: string; chave: string }>();
+    for (const row of result.results) found.set(row.key, row.chave);
+  }
+  return found;
 }

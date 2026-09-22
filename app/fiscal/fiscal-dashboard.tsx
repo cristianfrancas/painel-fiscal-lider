@@ -6,6 +6,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { brl, integer, monthLabel } from "@/lib/dashboard";
 import type { FiscalBalance, FiscalPeriod, SpedResult } from "@/lib/data-store";
 import type { FiscalSummary } from "@/lib/parse-unified-sft";
+import type { AgendaStep } from "@/lib/fiscal-agenda";
 import { FiscalLinesPanel } from "./fiscal-lines-panel";
 import { SpedPanel } from "./sped-panel";
 
@@ -14,6 +15,7 @@ type Props = {
   periods: FiscalPeriod[];
   balances: FiscalBalance[];
   spedResults: SpedResult[];
+  agendaSteps: AgendaStep[];
   branches: Record<string, string>;
   storageAvailable: boolean;
   userEmail: string;
@@ -48,11 +50,12 @@ function moneyCells(values: number[]) {
   return values.map((value, index) => <td key={index} className="whitespace-nowrap p-3 text-right tabular-nums">{currency(value)}</td>);
 }
 
-export function FiscalDashboard({ summaries, periods, balances, spedResults, branches, storageAvailable, userEmail, isOwner, signOutPath }: Props) {
+export function FiscalDashboard({ summaries, periods, balances, spedResults, agendaSteps, branches, storageAvailable, userEmail, isOwner, signOutPath }: Props) {
   const [month, setMonth] = useState(periods[0]?.month ?? "");
   const [filial, setFilial] = useState("all");
   const [balanceList, setBalanceList] = useState(balances);
   const [spedList, setSpedList] = useState(spedResults);
+  const [guideSteps, setGuideSteps] = useState(agendaSteps);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState<string | null>(null);
   const [feedback, setFeedback] = useState("");
@@ -119,6 +122,7 @@ export function FiscalDashboard({ summaries, periods, balances, spedResults, bra
       const result = await response.json() as { ok?: boolean; amount?: number; error?: string };
       if (!response.ok || !result.ok || result.amount === undefined) throw new Error(result.error ?? "Não foi possível salvar.");
       setBalanceList((items) => [...items.filter((item) => !(item.month === month && item.filial === code)), { month, filial: code, amount: result.amount! }]);
+      setGuideSteps((items) => items.filter((item) => !(item.month === month && item.filial === code)));
       setDrafts((items) => { const copy = { ...items }; delete copy[code]; return copy; });
       setFeedback(`Saldo anterior de ${branches[code]} salvo para ${monthLabel(month)}.`);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Não foi possível salvar."); }
@@ -139,7 +143,7 @@ export function FiscalDashboard({ summaries, periods, balances, spedResults, bra
   return <div className="min-h-screen bg-[var(--background)]">
     <header className="site-header"><div className="site-container flex min-h-[76px] flex-wrap items-center justify-between gap-4 py-3">
       <div className="flex items-center gap-3"><div className="brand-logo"><img src="/lider-logo.png" alt="Líder Construção a seco" /></div><h1 className="brand-title">Apuração Fiscal</h1></div>
-      <div className="flex flex-wrap items-center gap-3"><span className="header-date">{userEmail}</span><a href="/" className="admin-link">Cancelamentos</a><a href="/fiscal" className="admin-link" aria-current="page">Apuração Fiscal</a>{isOwner && <a href="/admin" className="admin-link"><LockKeyhole size={15} /> Administração</a>}{isOwner ? <a href={signOutPath} target="_top" className="admin-link">Sair</a> : <button type="button" className="admin-link" onClick={() => void signOutViewer()} disabled={signingOut}>{signingOut ? "Saindo…" : "Sair"}</button>}</div>
+      <div className="flex flex-wrap items-center gap-3"><span className="header-date">{userEmail}</span><a href="/" className="admin-link">Cancelamentos</a><a href="/fiscal" className="admin-link" aria-current="page">Apuração Fiscal</a><a href="/toolbox" className="admin-link">TOOLBOX</a>{isOwner && <a href="/admin" className="admin-link"><LockKeyhole size={15} /> Administração</a>}{isOwner ? <a href={signOutPath} target="_top" className="admin-link">Sair</a> : <button type="button" className="admin-link" onClick={() => void signOutViewer()} disabled={signingOut}>{signingOut ? "Saindo…" : "Sair"}</button>}</div>
     </div></header>
     <main className="site-container pb-16 pt-7">
       <Tabs defaultValue="apuracao" className="gap-5">
@@ -165,7 +169,7 @@ export function FiscalDashboard({ summaries, periods, balances, spedResults, bra
               </Fragment>)}</tbody></table></div></section>
             <FiscalLinesPanel key={month} month={month} branches={branches} branchCodes={branchCodes} cfops={cfops} isOwner={isOwner} />
           </TabsContent>
-          <TabsContent value="sped" className="space-y-5"><SpedPanel month={month} rows={branchRows.map((row) => ({ code: row.code, name: row.name, result: row.resultado }))} results={spedList} isOwner={isOwner} onImported={(result) => setSpedList((items) => [...items.filter((item) => !(item.month === result.month && item.filial === result.filial)), result])} /></TabsContent>
+          <TabsContent value="sped" className="space-y-5"><SpedPanel key={month} month={month} rows={branchRows.map((row) => ({ code: row.code, name: row.name, result: row.resultado }))} results={spedList} guideSteps={guideSteps} isOwner={isOwner} onGuideConfirmed={(code) => setGuideSteps((items) => [...items.filter((item) => !(item.month === month && item.filial === code)), { month, filial: code, apuracaoAt: new Date().toISOString(), guideAt: new Date().toISOString(), financeAt: null }])} onImported={(result) => { setSpedList((items) => [...items.filter((item) => !(item.month === result.month && item.filial === result.filial)), result]); setGuideSteps((items) => items.map((item) => item.month === result.month && item.filial === result.filial ? { ...item, guideAt: null, financeAt: null } : item)); }} /></TabsContent>
         </>}
       </Tabs>
     </main>

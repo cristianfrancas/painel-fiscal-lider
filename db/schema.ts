@@ -101,3 +101,28 @@ export const spedResults = sqliteTable("sped_results", {
   importedAt: text("imported_at").notNull(),
   importedBy: text("imported_by").notNull(),
 }, (table) => [index("idx_sped_results_month").on(table.month, table.filial)]);
+
+export const agendaPeriods = sqliteTable("agenda_periods", {
+  month: text("month").primaryKey(),
+  closedAt: text("closed_at").notNull(),
+  closedBy: text("closed_by").notNull(),
+});
+
+export const agendaSteps = sqliteTable("agenda_steps", {
+  key: text("key").primaryKey(),
+  month: text("month").notNull(),
+  filial: text("filial").notNull(),
+  apuracaoAt: text("apuracao_at"),
+  guideAt: text("guide_at"),
+  financeAt: text("finance_at"),
+}, (table) => [index("idx_agenda_steps_month").on(table.month, table.filial)]);
+
+export const nfeKeys = sqliteTable("nfe_keys", {
+  key: text("key").primaryKey(),
+  filial: text("filial").notNull(),
+  serie: text("serie").notNull(),
+  numero: text("numero").notNull(),
+  chave: text("chave").notNull(),
+  sourceFilename: text("source_filename").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});

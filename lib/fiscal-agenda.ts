@@ -1,0 +1,68 @@
+import type { FiscalBalance, FiscalPeriod, SpedResult } from "@/lib/data-store";
+import type { FiscalSummary } from "@/lib/parse-unified-sft";
+
+export type AgendaPeriod = { month: string; closedAt: string; closedBy: string };
+export type AgendaStep = { month: string; filial: string; apuracaoAt: string | null; guideAt: string | null; financeAt: string | null };
+
+export const branchStates: Record<string, string> = {
+  "0101": "PR", "0102": "RS", "0103": "SC", "0104": "PR", "0105": "SC",
+  "0107": "PR", "0108": "PR", "0110": "SP", "0111": "SC",
+};
+
+function isoDay(date: Date): string { return date.toISOString().slice(0, 10); }
+
+export function todayInBrazil(now = new Date()): string {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit",
+  }).formatToParts(now);
+  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  return `${values.year}-${values.month}-${values.day}`;
+}
+
+export function agendaDates(month: string, state: string): { monthEnd: string; cancelUntil: string; readyOn: string; icmsDue: string; spedDue: string } {
+  const [year, selectedMonth] = month.split("-").map(Number);
+  const end = new Date(Date.UTC(year, selectedMonth, 0));
+  const windowDays = state === "PR" || state === "RS" ? 7 : 1;
+  const cancelUntil = new Date(end.getTime() + windowDays * 86_400_000);
+  const readyOn = new Date(cancelUntil.getTime() + 86_400_000);
+  return {
+    monthEnd: isoDay(end), cancelUntil: isoDay(cancelUntil), readyOn: isoDay(readyOn),
+    icmsDue: isoDay(new Date(Date.UTC(year, selectedMonth, 12))),
+    spedDue: isoDay(new Date(Date.UTC(year, selectedMonth, 20))),
+  };
+}
+
+export function fiscalResult(month: string, filial: string, summaries: FiscalSummary[], balances: FiscalBalance[]): number | null {
+  const rows = summaries.filter((item) => item.month === month && item.filial === filial);
+  const balance = balances.find((item) => item.month === month && item.filial === filial);
+  if (!rows.length || !balance) return null;
+  const total = (direction: "Entradas" | "Saídas", field: "icms" | "icmsComplement") =>
+    rows.filter((item) => item.direction === direction).reduce((sum, item) => sum + item[field], 0);
+  return balance.amount + total("Entradas", "icms") - total("Saídas", "icms") - total("Entradas", "icmsComplement");
+}
+
+export type AgendaRow = {
+  filial: string; name: string; state: string; result: number | null;
+  spedMatches: boolean; spedUploaded: boolean; periodClosed: boolean;
+  ready: boolean; apuracaoDone: boolean; guideDone: boolean; financeDone: boolean;
+  dates: ReturnType<typeof agendaDates>;
+};
+
+export function agendaRows(month: string, branches: Record<string, string>, periods: FiscalPeriod[], summaries: FiscalSummary[], balances: FiscalBalance[], spedResults: SpedResult[], closures: AgendaPeriod[], steps: AgendaStep[], today = todayInBrazil()): AgendaRow[] {
+  const period = periods.find((item) => item.month === month);
+  const periodClosed = Boolean(closures.find((item) => item.month === month));
+  return Object.entries(branches).sort(([a], [b]) => a.localeCompare(b)).map(([filial, name]) => {
+    const state = branchStates[filial] ?? "";
+    const dates = agendaDates(month, state);
+    const result = fiscalResult(month, filial, summaries, balances);
+    const sped = spedResults.find((item) => item.month === month && item.filial === filial);
+    const spedMatches = Boolean(sped && result !== null && result === sped.credit - sped.payable);
+    const step = steps.find((item) => item.month === month && item.filial === filial);
+    const ready = Boolean(period && periodClosed && today >= dates.readyOn && result !== null);
+    const apuracaoDone = ready && Boolean(step?.apuracaoAt);
+    const guideDone = apuracaoDone && spedMatches && result !== null && result < 0 && Boolean(step?.guideAt);
+    const financeDone = guideDone && Boolean(step?.financeAt);
+    return { filial, name, state, result, spedMatches, spedUploaded: Boolean(sped), periodClosed,
+      ready, apuracaoDone, guideDone, financeDone, dates };
+  });
+}
