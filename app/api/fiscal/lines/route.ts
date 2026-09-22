@@ -1,16 +1,13 @@
 import { getChatGPTUser } from "@/app/chatgpt-auth";
 import { isOwner } from "@/lib/access";
 import { branches, deleteFiscalLine, getFiscalLinePage } from "@/lib/data-store";
+import { getFiscalActor } from "@/lib/fiscal-access";
 
 export const dynamic = "force-dynamic";
 
-async function owner(): Promise<boolean> {
-  const user = await getChatGPTUser();
-  return Boolean(user && isOwner(user.email));
-}
-
 export async function GET(request: Request): Promise<Response> {
-  if (!await owner()) return Response.json({ error: "Acesso não autorizado." }, { status: 403 });
+  const actor = await getFiscalActor();
+  if (!actor || actor.mustChangePassword) return Response.json({ error: "Acesso não autorizado." }, { status: 403 });
   const url = new URL(request.url);
   const month = url.searchParams.get("month") ?? "";
   const filial = url.searchParams.get("filial") ?? "";

@@ -2,7 +2,7 @@ import { getChatGPTUser } from "@/app/chatgpt-auth";
 import { isOwner } from "@/lib/access";
 import {
   createViewerAccount, listViewerAccounts, normalizeUsername, resetViewerPassword,
-  setViewerActive, validPassword, validUsername,
+  setViewerActive, setViewerFiscalAccess, validPassword, validUsername,
 } from "@/lib/viewer-auth";
 
 export const dynamic = "force-dynamic";
@@ -48,7 +48,7 @@ export async function PATCH(request: Request): Promise<Response> {
   const denied = await authorize(request);
   if (denied) return denied;
   try {
-    const body = await request.json() as { username?: unknown; action?: unknown; password?: unknown; active?: unknown };
+    const body = await request.json() as { username?: unknown; action?: unknown; password?: unknown; active?: unknown; fiscalAccess?: unknown };
     const username = typeof body.username === "string" ? normalizeUsername(body.username) : "";
     if (!validUsername(username)) return Response.json({ error: "Usuário inválido." }, { status: 400 });
     if (!(await listViewerAccounts()).some((account) => account.username === username)) {
@@ -61,6 +61,8 @@ export async function PATCH(request: Request): Promise<Response> {
       await resetViewerPassword(username, body.password);
     } else if (body.action === "set_active" && typeof body.active === "boolean") {
       await setViewerActive(username, body.active);
+    } else if (body.action === "set_fiscal_access" && typeof body.fiscalAccess === "boolean") {
+      await setViewerFiscalAccess(username, body.fiscalAccess);
     } else {
       return Response.json({ error: "Ação inválida." }, { status: 400 });
     }

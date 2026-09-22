@@ -20,6 +20,7 @@ type AccountRow = {
 export type ViewerAccount = {
   username: string;
   active: boolean;
+  fiscalAccess: boolean;
   mustChangePassword: boolean;
   createdAt: string;
   lastLoginAt: string | null;
@@ -27,6 +28,7 @@ export type ViewerAccount = {
 
 export type ViewerSession = {
   username: string;
+  fiscalAccess: boolean;
   mustChangePassword: boolean;
 };
 
@@ -112,9 +114,9 @@ export async function getViewerSession(): Promise<ViewerSession | null> {
   if (!token || !env.DB) return null;
   try {
     const row = await env.DB.prepare(
-      "SELECT a.username, a.must_change_password AS mustChangePassword FROM viewer_sessions s JOIN viewer_accounts a ON a.username = s.username WHERE s.token_hash = ? AND s.expires_at > ? AND a.active = 1 LIMIT 1",
-    ).bind(await tokenHash(token), new Date().toISOString()).first<{ username: string; mustChangePassword: number }>();
-    return row ? { username: row.username, mustChangePassword: Boolean(row.mustChangePassword) } : null;
+      "SELECT a.username, a.fiscal_access AS fiscalAccess, a.must_change_password AS mustChangePassword FROM viewer_sessions s JOIN viewer_accounts a ON a.username = s.username WHERE s.token_hash = ? AND s.expires_at > ? AND a.active = 1 LIMIT 1",
+    ).bind(await tokenHash(token), new Date().toISOString()).first<{ username: string; fiscalAccess: number; mustChangePassword: number }>();
+    return row ? { username: row.username, fiscalAccess: Boolean(row.fiscalAccess), mustChangePassword: Boolean(row.mustChangePassword) } : null;
   } catch (error) {
     console.error("Falha ao verificar a sessão de consulta:", error);
     return null;
@@ -124,9 +126,9 @@ export async function getViewerSession(): Promise<ViewerSession | null> {
 export async function listViewerAccounts(): Promise<ViewerAccount[]> {
   if (!env.DB) throw new Error("Banco de dados indisponível.");
   const result = await env.DB.prepare(
-    "SELECT username, active, must_change_password AS mustChangePassword, created_at AS createdAt, last_login_at AS lastLoginAt FROM viewer_accounts ORDER BY username",
-  ).all<{ username: string; active: number; mustChangePassword: number; createdAt: string; lastLoginAt: string | null }>();
-  return result.results.map((row) => ({ ...row, active: Boolean(row.active), mustChangePassword: Boolean(row.mustChangePassword) }));
+    "SELECT username, active, fiscal_access AS fiscalAccess, must_change_password AS mustChangePassword, created_at AS createdAt, last_login_at AS lastLoginAt FROM viewer_accounts ORDER BY username",
+  ).all<{ username: string; active: number; fiscalAccess: number; mustChangePassword: number; createdAt: string; lastLoginAt: string | null }>();
+  return result.results.map((row) => ({ ...row, active: Boolean(row.active), fiscalAccess: Boolean(row.fiscalAccess), mustChangePassword: Boolean(row.mustChangePassword) }));
 }
 
 export async function createViewerAccount(username: string, password: string): Promise<void> {
@@ -145,6 +147,12 @@ export async function setViewerActive(username: string, active: boolean): Promis
       .bind(active ? 1 : 0, now, username),
     env.DB.prepare("DELETE FROM viewer_sessions WHERE username = ?").bind(username),
   ]);
+}
+
+export async function setViewerFiscalAccess(username: string, fiscalAccess: boolean): Promise<void> {
+  if (!env.DB) throw new Error("Banco de dados indisponível.");
+  await env.DB.prepare("UPDATE viewer_accounts SET fiscal_access = ?, updated_at = ? WHERE username = ?")
+    .bind(fiscalAccess ? 1 : 0, new Date().toISOString(), username).run();
 }
 
 export async function resetViewerPassword(username: string, password: string): Promise<void> {

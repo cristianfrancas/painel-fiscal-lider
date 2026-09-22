@@ -108,11 +108,12 @@ function csvNfeKey(value: string): string {
   return /^\d{44}$/.test(value) ? `"=""${value}"""` : csvField(value);
 }
 
-export function PublicDashboard({ data, records, storageAvailable, isOwner, userEmail, signOutPath }: {
+export function PublicDashboard({ data, records, storageAvailable, isOwner, canAccessFiscal, userEmail, signOutPath }: {
   data: PublicData;
   records: QueryRecord[];
   storageAvailable: boolean;
   isOwner: boolean;
+  canAccessFiscal: boolean;
   userEmail: string;
   signOutPath: string;
 }) {
@@ -244,7 +245,7 @@ export function PublicDashboard({ data, records, storageAvailable, isOwner, user
           </div>
           <div className="flex items-center gap-3">
             <span className="header-date">{userEmail} · Dados até {dateLabel(data.lastDataDate)}</span>
-            {isOwner && <a href="/fiscal" className="admin-link">Apuração Fiscal</a>}
+            {canAccessFiscal && <a href="/fiscal" className="admin-link">Apuração Fiscal</a>}
             {isOwner && <a href="/admin" className="admin-link"><LockKeyhole size={15} /> Administração</a>}
             {!isOwner && <a href="/trocar-senha" className="admin-link">Trocar senha</a>}
             {isOwner ? <a href={signOutPath} target="_top" className="admin-link">Sair</a> : <button type="button" className="admin-link" onClick={() => void signOutViewer()} disabled={signingOut}>{signingOut ? "Saindo…" : "Sair"}</button>}

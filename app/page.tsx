@@ -32,5 +32,6 @@ export default async function Home() {
     itensDetalhe: record.itensDetalhe,
   }));
   return <PublicDashboard data={data} records={queryRecords} storageAvailable={storageAvailable}
-    isOwner={owner} userEmail={owner ? chatGPTUser!.email : viewer!.username} signOutPath={owner ? chatGPTSignOutPath("/") : ""} />;
+    isOwner={owner} canAccessFiscal={owner || Boolean(viewer?.fiscalAccess)}
+    userEmail={owner ? chatGPTUser!.email : viewer!.username} signOutPath={owner ? chatGPTSignOutPath("/") : ""} />;
 }

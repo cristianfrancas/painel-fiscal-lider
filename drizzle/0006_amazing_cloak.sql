@@ -1,0 +1,1 @@
+ALTER TABLE `viewer_accounts` ADD `fiscal_access` integer DEFAULT 0 NOT NULL;
