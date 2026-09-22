@@ -117,6 +117,19 @@ export const agendaSteps = sqliteTable("agenda_steps", {
   financeAt: text("finance_at"),
 }, (table) => [index("idx_agenda_steps_month").on(table.month, table.filial)]);
 
+export const agendaAttachments = sqliteTable("agenda_attachments", {
+  key: text("key").primaryKey(),
+  month: text("month").notNull(),
+  filial: text("filial").notNull(),
+  kind: text("kind").notNull(),
+  objectKey: text("object_key").notNull(),
+  filename: text("filename").notNull(),
+  mimeType: text("mime_type").notNull(),
+  size: integer("size").notNull(),
+  uploadedAt: text("uploaded_at").notNull(),
+  uploadedBy: text("uploaded_by").notNull(),
+}, (table) => [index("idx_agenda_attachments_month").on(table.month, table.filial)]);
+
 export const nfeKeys = sqliteTable("nfe_keys", {
   key: text("key").primaryKey(),
   filial: text("filial").notNull(),

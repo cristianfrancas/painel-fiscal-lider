@@ -1,18 +1,19 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Check, Download, FileText, LockKeyhole, Upload } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { monthLabel } from "@/lib/dashboard";
 import type { FiscalBalance, FiscalPeriod, SpedResult } from "@/lib/data-store";
 import type { FiscalSummary } from "@/lib/parse-unified-sft";
-import { agendaRows, todayInBrazil, type AgendaPeriod, type AgendaStep } from "@/lib/fiscal-agenda";
+import { agendaRows, currentAgendaAttachment, todayInBrazil, type AgendaAttachment, type AgendaPeriod, type AgendaStep } from "@/lib/fiscal-agenda";
 
 type Props = {
   branches: Record<string, string>;
   fiscal: { summaries: FiscalSummary[]; periods: FiscalPeriod[]; balances: FiscalBalance[]; spedResults: SpedResult[]; storageAvailable: boolean };
-  agenda: { closures: AgendaPeriod[]; steps: AgendaStep[]; storageAvailable: boolean };
+  agenda: { closures: AgendaPeriod[]; steps: AgendaStep[]; attachments: AgendaAttachment[]; storageAvailable: boolean };
   keyCounts: Record<string, number> | null;
   isOwner: boolean;
   userEmail: string;
@@ -37,7 +38,10 @@ export function ToolboxDashboard({ branches, fiscal, agenda, keyCounts, isOwner,
   const rows = useMemo(() => month ? agendaRows(month, branches, fiscal.periods, fiscal.summaries, fiscal.balances, fiscal.spedResults, agenda.closures, agenda.steps, today) : [],
     [month, branches, fiscal.periods, fiscal.summaries, fiscal.balances, fiscal.spedResults, agenda.closures, agenda.steps, today]);
   const closed = agenda.closures.find((item) => item.month === month);
-  const finished = rows.filter((row) => row.apuracaoDone && row.spedMatches && (row.result !== null && row.result >= 0 || row.guideDone && row.financeDone)).length;
+  const finished = rows.filter((row) => {
+    const step = agenda.steps.find((item) => item.month === month && item.filial === row.filial);
+    return row.apuracaoDone && row.spedMatches && (row.result !== null && row.result >= 0 || row.guideDone && row.financeDone && Boolean(currentAgendaAttachment(agenda.attachments, step, "guide")) && Boolean(currentAgendaAttachment(agenda.attachments, step, "finance")));
+  }).length;
 
   async function change(action: string, filial?: string) {
     if (action === "close_sft" && !window.confirm(`Confirma que a SFT de ${monthLabel(month)} contém o mês completo?`)) return;
@@ -49,6 +53,21 @@ export function ToolboxDashboard({ branches, fiscal, agenda, keyCounts, isOwner,
       setMessage({ ok: true, text: action === "close_sft" ? "Fechamento da SFT confirmado." : action === "complete_apuracao" ? "Apuração concluída para a filial." : "Envio ao financeiro marcado como concluído." });
       router.refresh();
     } catch (error) { setMessage({ ok: false, text: error instanceof Error ? error.message : "Não foi possível atualizar a tarefa." }); }
+    finally { setPending(""); }
+  }
+
+  async function uploadAttachment(filial: string, kind: "guide" | "finance", file: File | null) {
+    if (!file) return;
+    setPending(`upload|${filial}|${kind}`); setMessage(null);
+    try {
+      const form = new FormData();
+      form.set("month", month); form.set("filial", filial); form.set("kind", kind); form.set("file", file);
+      const response = await fetch("/api/toolbox/agenda/attachment", { method: "POST", body: form, credentials: "same-origin" });
+      const data = await response.json() as { ok?: boolean; error?: string };
+      if (!response.ok || !data.ok) throw new Error(data.error ?? "Não foi possível anexar o arquivo.");
+      setMessage({ ok: true, text: kind === "guide" ? `Guia da filial ${filial} anexada.` : `Imagem do financeiro da filial ${filial} anexada. O PDF completo já pode ser baixado.` });
+      router.refresh();
+    } catch (error) { setMessage({ ok: false, text: error instanceof Error ? error.message : "Não foi possível anexar o arquivo." }); }
     finally { setPending(""); }
   }
 
@@ -64,7 +83,7 @@ export function ToolboxDashboard({ branches, fiscal, agenda, keyCounts, isOwner,
   return <div className="min-h-screen bg-[var(--background)]">
     <header className="site-header"><div className="site-container flex min-h-[76px] flex-wrap items-center justify-between gap-4 py-3">
       <div className="flex items-center gap-3"><div className="brand-logo"><img src="/lider-logo.png" alt="Líder Construção a seco" /></div><h1 className="brand-title">TOOLBOX</h1></div>
-      <div className="flex flex-wrap items-center gap-3"><span className="header-date">{userEmail}</span><a href="/" className="admin-link">Cancelamentos</a><a href="/fiscal" className="admin-link">Apuração Fiscal</a><a href="/toolbox" className="admin-link" aria-current="page">TOOLBOX</a>{isOwner && <a href="/admin" className="admin-link"><LockKeyhole size={15} /> Administração</a>}{isOwner ? <a href={signOutPath} target="_top" className="admin-link">Sair</a> : <button type="button" className="admin-link" disabled={signingOut} onClick={() => void signOutViewer()}>{signingOut ? "Saindo…" : "Sair"}</button>}</div>
+      <div className="flex flex-wrap items-center gap-3"><span className="header-date">{userEmail}</span><Link href="/" className="admin-link">Cancelamentos</Link><Link href="/fiscal" className="admin-link">Apuração Fiscal</Link><Link href="/toolbox" className="admin-link" aria-current="page">TOOLBOX</Link>{isOwner && <Link href="/admin" className="admin-link"><LockKeyhole size={15} /> Administração</Link>}{isOwner ? <a href={signOutPath} target="_top" className="admin-link">Sair</a> : <button type="button" className="admin-link" disabled={signingOut} onClick={() => void signOutViewer()}>{signingOut ? "Saindo…" : "Sair"}</button>}</div>
     </div></header>
     <main className="site-container pb-16 pt-7">
       <Tabs defaultValue="agenda" className="gap-5">
@@ -76,11 +95,14 @@ export function ToolboxDashboard({ branches, fiscal, agenda, keyCounts, isOwner,
             <section className="surface-card"><div className="toolbox-period"><div><label className="filter-label" htmlFor="agenda-month">Mês de apuração</label><select id="agenda-month" className="clear-input" value={month} onChange={(event) => { setMonth(event.target.value); setMessage(null); }}>{fiscal.periods.map((period) => <option key={period.month} value={period.month}>{monthLabel(period.month)}</option>)}</select></div><div><strong>{finished} de {rows.length} filiais concluídas</strong><p className="toolbox-muted">ICMS: dia 12 · entrega do SPED: dia 20 do mês seguinte.</p></div></div></section>
             {message && <p className={message.ok ? "upload-success" : "upload-error"} role={message.ok ? "status" : "alert"}>{message.text}</p>}
             <section className="surface-card"><div className="surface-heading"><div><p className="section-eyebrow">FECHAMENTO DA SFT</p><h3>{closed ? "Mês fechado" : "Confirme o mês completo"}</h3><p className="toolbox-muted mt-2">{closed ? `Confirmado em ${new Date(closed.closedAt).toLocaleString("pt-BR")}.` : "Após o último dia do mês, confirme que a SFT enviada contém todo o período. Um novo envio da SFT reabre o fechamento e as tarefas desse mês."}</p></div>{isOwner && !closed && <button type="button" className="primary-button" disabled={Boolean(pending) || today <= rows[0]?.dates.monthEnd} onClick={() => void change("close_sft")}>Confirmar SFT fechada</button>}</div></section>
-            <section className="surface-card"><div className="surface-heading"><div><p className="section-eyebrow">POR FILIAL</p><h3>Apuração, SPED e guia</h3><p className="toolbox-muted mt-2">Janela de cancelamento definida para esta rotina: 7 dias em PR e RS; 1 dia em SC e SP, contados do fim do mês.</p></div></div>
-              <div className="admin-table-scroll"><table className="toolbox-table"><thead><tr><th>Filial</th><th>Cancelamento</th><th>1 · Apuração</th><th>2 · SPED</th><th>3 · Documento de arrecadação</th><th>4 · Financeiro</th><th>ICMS</th><th>Entrega SPED</th></tr></thead><tbody>{rows.map((row) => {
+            <section className="surface-card"><div className="surface-heading"><div><p className="section-eyebrow">POR FILIAL</p><h3>Apuração, SPED e guia</h3><p className="toolbox-muted mt-2">Janela de cancelamento definida para esta rotina: 7 dias em PR e RS; 1 dia em SC e SP, contados do fim do mês. Após confirmar a guia, anexe o arquivo da guia e a imagem do lançamento financeiro. O PDF da filial reunirá esses anexos e os valores de ICMS de entradas e saídas.</p></div></div>
+              <div className="admin-table-scroll"><table className="toolbox-table"><thead><tr><th>Filial</th><th>Cancelamento</th><th>1 · Apuração</th><th>2 · SPED</th><th>3 · Documento de arrecadação</th><th>4 · Financeiro</th><th>PDF da filial</th><th>ICMS</th><th>Entrega SPED</th></tr></thead><tbody>{rows.map((row) => {
                 const credit = row.result !== null && row.result >= 0;
-                const processDone = row.apuracaoDone && row.spedMatches && (credit || row.guideDone && row.financeDone);
-                return <tr key={row.filial}><td><strong>{row.filial} · {row.name}</strong><small>{row.state} · {processDone ? "Processo concluído" : "Em andamento"}</small></td><td>Até {dateLabel(row.dates.cancelUntil)}<small>Libera em {dateLabel(row.dates.readyOn)}</small></td><td>{row.apuracaoDone ? <span className="toolbox-done"><Check size={15} /> Concluída</span> : row.ready && isOwner ? <button className="toolbox-action" disabled={Boolean(pending)} onClick={() => void change("complete_apuracao", row.filial)}>Marcar concluída</button> : <span className="toolbox-wait">{!row.periodClosed ? "Aguarda fechamento" : today < row.dates.readyOn ? `Libera em ${dateLabel(row.dates.readyOn)}` : row.result === null ? "Faltam dados ou saldo" : "Pendente"}</span>}</td><td>{row.spedMatches ? <span className="toolbox-done"><Check size={15} /> Confere</span> : row.spedUploaded ? <span className="toolbox-alert">Divergente</span> : <span className="toolbox-wait">Aguardando arquivo</span>}</td><td>{credit && row.apuracaoDone && row.spedMatches ? <span className="toolbox-done">Dispensado · saldo credor</span> : row.guideDone ? <span className="toolbox-done"><Check size={15} /> Confirmado</span> : row.apuracaoDone && row.spedMatches ? <a className="toolbox-action" href="/fiscal">Gerar e confirmar guia</a> : <span className="toolbox-wait">Aguardando conferência</span>}</td><td>{credit && row.apuracaoDone && row.spedMatches ? <span className="toolbox-done">Dispensado</span> : row.financeDone ? <span className="toolbox-done"><Check size={15} /> Enviada</span> : row.guideDone && isOwner ? <button className="toolbox-action" disabled={Boolean(pending)} onClick={() => void change("complete_finance", row.filial)}>Marcar enviada</button> : <span className="toolbox-wait">Aguardando guia</span>}</td><td><strong>{dateLabel(row.dates.icmsDue)}</strong><small className={row.result !== null && row.result < 0 && !row.financeDone && today > row.dates.icmsDue ? "toolbox-alert" : ""}>{credit ? "Sem valor a recolher" : deadlineLabel(row.dates.icmsDue, row.financeDone, today)}</small></td><td><strong>{dateLabel(row.dates.spedDue)}</strong><small className={!row.spedMatches && today > row.dates.spedDue ? "toolbox-alert" : ""}>{deadlineLabel(row.dates.spedDue, row.spedMatches, today)}</small></td></tr>;
+                const step = agenda.steps.find((item) => item.month === month && item.filial === row.filial);
+                const guide = currentAgendaAttachment(agenda.attachments, step, "guide");
+                const finance = currentAgendaAttachment(agenda.attachments, step, "finance");
+                const processDone = row.apuracaoDone && row.spedMatches && (credit || row.guideDone && row.financeDone && Boolean(guide && finance));
+                return <tr key={row.filial}><td><strong>{row.filial} · {row.name}</strong><small>{row.state} · {processDone ? "Processo concluído" : "Em andamento"}</small></td><td>Até {dateLabel(row.dates.cancelUntil)}<small>Libera em {dateLabel(row.dates.readyOn)}</small></td><td>{row.apuracaoDone ? <span className="toolbox-done"><Check size={15} /> Concluída</span> : row.ready && isOwner ? <button className="toolbox-action" disabled={Boolean(pending)} onClick={() => void change("complete_apuracao", row.filial)}>Marcar concluída</button> : <span className="toolbox-wait">{!row.periodClosed ? "Aguarda fechamento" : today < row.dates.readyOn ? `Libera em ${dateLabel(row.dates.readyOn)}` : row.result === null ? "Faltam dados ou saldo" : "Pendente"}</span>}</td><td>{row.spedMatches ? <span className="toolbox-done"><Check size={15} /> Confere</span> : row.spedUploaded ? <span className="toolbox-alert">Divergente</span> : <span className="toolbox-wait">Aguardando arquivo</span>}</td><td>{credit && row.apuracaoDone && row.spedMatches ? <span className="toolbox-done">Dispensado · saldo credor</span> : row.guideDone ? <div className="space-y-1"><span className="toolbox-done"><Check size={15} /> Confirmado</span>{guide && <small title={guide.filename}>Guia: {guide.filename}</small>}{isOwner && <label className="toolbox-action inline-flex cursor-pointer items-center gap-1"><Upload size={14} /> {guide ? "Substituir guia" : "Anexar guia"}<input className="sr-only" type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" aria-label={`Anexar guia ${row.name}`} disabled={Boolean(pending)} onChange={(event) => { const file = event.target.files?.[0] ?? null; event.target.value = ""; void uploadAttachment(row.filial, "guide", file); }} /></label>}{!guide && !isOwner && <small>Aguardando anexo da guia</small>}</div> : row.apuracaoDone && row.spedMatches ? <a className="toolbox-action" href="/fiscal">Gerar e confirmar guia</a> : <span className="toolbox-wait">Aguardando conferência</span>}</td><td>{credit && row.apuracaoDone && row.spedMatches ? <span className="toolbox-done">Dispensado</span> : row.guideDone ? <div className="space-y-1">{row.financeDone && <span className="toolbox-done"><Check size={15} /> Enviada</span>}{finance && <small title={finance.filename}>Lançamento: {finance.filename}</small>}{guide && isOwner && <label className="toolbox-action inline-flex cursor-pointer items-center gap-1"><Upload size={14} /> {finance ? "Substituir imagem" : "Anexar imagem"}<input className="sr-only" type="file" accept=".png,.jpg,.jpeg,image/png,image/jpeg" aria-label={`Anexar lançamento financeiro ${row.name}`} disabled={Boolean(pending)} onChange={(event) => { const file = event.target.files?.[0] ?? null; event.target.value = ""; void uploadAttachment(row.filial, "finance", file); }} /></label>}{finance && !row.financeDone && isOwner && <button className="toolbox-action" disabled={Boolean(pending)} onClick={() => void change("complete_finance", row.filial)}>Marcar enviada</button>}{!finance && !isOwner && <span className="toolbox-wait">Aguardando imagem</span>}</div> : <span className="toolbox-wait">Aguardando guia</span>}</td><td>{guide && finance ? <a className="toolbox-action inline-flex items-center gap-1" href={`/api/toolbox/agenda/report?month=${encodeURIComponent(month)}&filial=${encodeURIComponent(row.filial)}`}><Download size={14} /> Baixar PDF</a> : <span className="toolbox-wait">Aguardando anexos</span>}</td><td><strong>{dateLabel(row.dates.icmsDue)}</strong><small className={row.result !== null && row.result < 0 && !row.financeDone && today > row.dates.icmsDue ? "toolbox-alert" : ""}>{credit ? "Sem valor a recolher" : deadlineLabel(row.dates.icmsDue, row.financeDone, today)}</small></td><td><strong>{dateLabel(row.dates.spedDue)}</strong><small className={!row.spedMatches && today > row.dates.spedDue ? "toolbox-alert" : ""}>{deadlineLabel(row.dates.spedDue, row.spedMatches, today)}</small></td></tr>;
               })}</tbody></table></div>
             </section>
           </>}

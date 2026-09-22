@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import seed from "@/data/seed.json";
 import type { Cancellation } from "@/lib/dashboard";
 import type { FiscalLine, FiscalSummary } from "@/lib/parse-unified-sft";
-import type { AgendaPeriod, AgendaStep } from "@/lib/fiscal-agenda";
+import type { AgendaAttachment, AgendaAttachmentKind, AgendaPeriod, AgendaStep } from "@/lib/fiscal-agenda";
 import type { NfeKeyRecord } from "@/lib/nfe-keys";
 
 export const branches = seed.branches as Record<string, string>;
@@ -110,18 +110,37 @@ export type FiscalBalance = { month: string; filial: string; amount: number };
 export type SpedResult = { month: string; filial: string; payable: number; credit: number; cnpj: string; filename: string; importedAt: string };
 export type FiscalLinePage = { rows: FiscalLine[]; total: number; page: number; pageSize: number; pages: number; available: boolean };
 
-export async function getAgendaData(): Promise<{ closures: AgendaPeriod[]; steps: AgendaStep[]; storageAvailable: boolean }> {
-  if (!env.DB) return { closures: [], steps: [], storageAvailable: false };
+export type StoredAgendaAttachment = AgendaAttachment & { objectKey: string; uploadedBy: string };
+
+export async function getAgendaData(): Promise<{ closures: AgendaPeriod[]; steps: AgendaStep[]; attachments: AgendaAttachment[]; storageAvailable: boolean }> {
+  if (!env.DB) return { closures: [], steps: [], attachments: [], storageAvailable: false };
   try {
-    const [closureRows, stepRows] = await Promise.all([
+    const [closureRows, stepRows, attachmentRows] = await Promise.all([
       env.DB.prepare("SELECT month, closed_at AS closedAt, closed_by AS closedBy FROM agenda_periods ORDER BY month DESC").all<AgendaPeriod>(),
       env.DB.prepare("SELECT month, filial, apuracao_at AS apuracaoAt, guide_at AS guideAt, finance_at AS financeAt FROM agenda_steps ORDER BY month DESC, filial").all<AgendaStep>(),
+      env.DB.prepare("SELECT month, filial, kind, filename, mime_type AS mimeType, size, uploaded_at AS uploadedAt FROM agenda_attachments ORDER BY month DESC, filial").all<AgendaAttachment>(),
     ]);
-    return { closures: closureRows.results, steps: stepRows.results, storageAvailable: true };
+    return { closures: closureRows.results, steps: stepRows.results, attachments: attachmentRows.results, storageAvailable: true };
   } catch (error) {
     console.error("Não foi possível ler a agenda fiscal:", error);
-    return { closures: [], steps: [], storageAvailable: false };
+    return { closures: [], steps: [], attachments: [], storageAvailable: false };
   }
+}
+
+export async function getAgendaAttachment(month: string, filial: string, kind: AgendaAttachmentKind): Promise<StoredAgendaAttachment | null> {
+  if (!env.DB) throw new Error("Banco de dados indisponível.");
+  return env.DB.prepare("SELECT month, filial, kind, object_key AS objectKey, filename, mime_type AS mimeType, size, uploaded_at AS uploadedAt, uploaded_by AS uploadedBy FROM agenda_attachments WHERE key = ?")
+    .bind(`${month}|${filial}|${kind}`).first<StoredAgendaAttachment>();
+}
+
+export async function saveAgendaAttachment(attachment: StoredAgendaAttachment): Promise<void> {
+  if (!env.DB) throw new Error("Banco de dados indisponível.");
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO agenda_attachments (key, month, filial, kind, object_key, filename, mime_type, size, uploaded_at, uploaded_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET object_key=excluded.object_key, filename=excluded.filename, mime_type=excluded.mime_type, size=excluded.size, uploaded_at=excluded.uploaded_at, uploaded_by=excluded.uploaded_by")
+      .bind(`${attachment.month}|${attachment.filial}|${attachment.kind}`, attachment.month, attachment.filial, attachment.kind, attachment.objectKey, attachment.filename, attachment.mimeType, attachment.size, attachment.uploadedAt, attachment.uploadedBy),
+    env.DB.prepare("UPDATE agenda_steps SET finance_at = NULL WHERE key = ?")
+      .bind(`${attachment.month}|${attachment.filial}`),
+  ]);
 }
 
 export async function closeAgendaPeriod(month: string, user: string): Promise<void> {

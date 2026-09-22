@@ -3,6 +3,19 @@ import type { FiscalSummary } from "@/lib/parse-unified-sft";
 
 export type AgendaPeriod = { month: string; closedAt: string; closedBy: string };
 export type AgendaStep = { month: string; filial: string; apuracaoAt: string | null; guideAt: string | null; financeAt: string | null };
+export type AgendaAttachmentKind = "guide" | "finance";
+export type AgendaAttachment = {
+  month: string; filial: string; kind: AgendaAttachmentKind;
+  filename: string; mimeType: string; size: number; uploadedAt: string;
+};
+
+export function currentAgendaAttachment(attachments: AgendaAttachment[], step: AgendaStep | undefined, kind: AgendaAttachmentKind): AgendaAttachment | undefined {
+  if (!step?.guideAt) return undefined;
+  const guide = attachments.find((item) => item.month === step.month && item.filial === step.filial && item.kind === "guide" && item.uploadedAt >= step.guideAt!);
+  if (kind === "guide") return guide;
+  if (!guide) return undefined;
+  return attachments.find((item) => item.month === step.month && item.filial === step.filial && item.kind === "finance" && item.uploadedAt >= guide.uploadedAt);
+}
 
 export const branchStates: Record<string, string> = {
   "0101": "PR", "0102": "RS", "0103": "SC", "0104": "PR", "0105": "SC",

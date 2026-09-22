@@ -1,7 +1,7 @@
 import { getChatGPTUser } from "@/app/chatgpt-auth";
 import { isOwner } from "@/lib/access";
 import { branches, closeAgendaPeriod, completeAgendaStep, getAgendaData, getFiscalData } from "@/lib/data-store";
-import { agendaDates, agendaRows, branchStates, todayInBrazil } from "@/lib/fiscal-agenda";
+import { agendaDates, agendaRows, branchStates, currentAgendaAttachment, todayInBrazil } from "@/lib/fiscal-agenda";
 
 export const dynamic = "force-dynamic";
 
@@ -40,6 +40,10 @@ export async function POST(request: Request): Promise<Response> {
       if (!row.guideDone) await completeAgendaStep(month, filial, "guide");
     } else {
       if (!row.guideDone) return Response.json({ error: "Confirme primeiro o documento de arrecadação." }, { status: 409 });
+      const step = agenda.steps.find((item) => item.month === month && item.filial === filial);
+      if (!currentAgendaAttachment(agenda.attachments, step, "guide") || !currentAgendaAttachment(agenda.attachments, step, "finance")) {
+        return Response.json({ error: "Anexe a guia e a imagem do lançamento financeiro antes de concluir." }, { status: 409 });
+      }
       if (!row.financeDone) await completeAgendaStep(month, filial, "finance");
     }
     return Response.json({ ok: true });

@@ -281,12 +281,12 @@ body {
 .toolbox-period { display: flex; flex-wrap: wrap; align-items: end; gap: 18px; }
 .toolbox-period > div:first-child { min-width: 210px; }
 .toolbox-period strong { font-size: 18px; }
-.toolbox-table { min-width: 1500px; width: 100%; border-collapse: collapse; }
+.toolbox-table { min-width: 1700px; width: 100%; border-collapse: collapse; }
 .toolbox-table thead { background: var(--muted); }
 .toolbox-table th { padding: 12px; text-align: left; font-size: 13px; }
 .toolbox-table td { padding: 14px 12px; border-bottom: 1px solid var(--border); vertical-align: top; font-size: 14px; }
 .toolbox-table td:first-child { min-width: 175px; }
-.toolbox-table td small { display: block; margin-top: 5px; color: var(--muted-foreground); font-size: 12px; line-height: 1.4; }
+.toolbox-table td small { display: block; margin-top: 5px; color: var(--muted-foreground); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
 .toolbox-done { display: inline-flex; align-items: center; gap: 5px; color: #0b8562; font-weight: 700; }
 .toolbox-wait { color: var(--muted-foreground); }
 .toolbox-alert { color: #c22e38 !important; font-weight: 700; }
