@@ -89,3 +89,15 @@ export const fiscalLineChunks = sqliteTable("fiscal_line_chunks", {
   lineCount: integer("line_count").notNull(),
   payload: text("payload").notNull(),
 }, (table) => [index("idx_fiscal_line_chunks_month").on(table.month, table.chunkIndex)]);
+
+export const spedResults = sqliteTable("sped_results", {
+  key: text("key").primaryKey(),
+  month: text("month").notNull(),
+  filial: text("filial").notNull(),
+  payable: integer("payable").notNull(),
+  credit: integer("credit").notNull(),
+  cnpj: text("cnpj").notNull(),
+  filename: text("filename").notNull(),
+  importedAt: text("imported_at").notNull(),
+  importedBy: text("imported_by").notNull(),
+}, (table) => [index("idx_sped_results_month").on(table.month, table.filial)]);

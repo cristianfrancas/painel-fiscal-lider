@@ -2,15 +2,18 @@
 
 import { Fragment, useMemo, useState } from "react";
 import { FileDown, LockKeyhole, Save } from "lucide-react";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { brl, integer, monthLabel } from "@/lib/dashboard";
-import type { FiscalBalance, FiscalPeriod } from "@/lib/data-store";
+import type { FiscalBalance, FiscalPeriod, SpedResult } from "@/lib/data-store";
 import type { FiscalSummary } from "@/lib/parse-unified-sft";
 import { FiscalLinesPanel } from "./fiscal-lines-panel";
+import { SpedPanel } from "./sped-panel";
 
 type Props = {
   summaries: FiscalSummary[];
   periods: FiscalPeriod[];
   balances: FiscalBalance[];
+  spedResults: SpedResult[];
   branches: Record<string, string>;
   storageAvailable: boolean;
   userEmail: string;
@@ -45,10 +48,11 @@ function moneyCells(values: number[]) {
   return values.map((value, index) => <td key={index} className="whitespace-nowrap p-3 text-right tabular-nums">{currency(value)}</td>);
 }
 
-export function FiscalDashboard({ summaries, periods, balances, branches, storageAvailable, userEmail, isOwner, signOutPath }: Props) {
+export function FiscalDashboard({ summaries, periods, balances, spedResults, branches, storageAvailable, userEmail, isOwner, signOutPath }: Props) {
   const [month, setMonth] = useState(periods[0]?.month ?? "");
   const [filial, setFilial] = useState("all");
   const [balanceList, setBalanceList] = useState(balances);
+  const [spedList, setSpedList] = useState(spedResults);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState<string | null>(null);
   const [feedback, setFeedback] = useState("");
@@ -67,8 +71,11 @@ export function FiscalDashboard({ summaries, periods, balances, branches, storag
     const icmsEntrada = sum(entradas, "icms");
     const icmsSaida = sum(saidas, "icms");
     const difal = sum(entradas, "icmsComplement");
+    const result = saldo === undefined ? null : saldo + icmsEntrada - icmsSaida - difal;
+    const sped = spedList.find((item) => item.month === month && item.filial === code);
+    const spedValue = sped ? sped.credit - sped.payable : null;
     return { code, name: branches[code] ?? code, entradas: sum(entradas, "accounting"), saidas: sum(saidas, "accounting"), icmsEntrada, icmsSaida, difal, saldo,
-      resultado: saldo === undefined ? null : saldo + icmsEntrada - icmsSaida - difal };
+      resultado: result, spedValue, spedMatches: result !== null && spedValue !== null && result === spedValue };
   });
   const details = monthRows.filter((item) => filial === "all" || item.filial === filial);
   const detailBranches = branchCodes.filter((code) => filial === "all" || filial === code).map((code) => ({
@@ -86,7 +93,10 @@ export function FiscalDashboard({ summaries, periods, balances, branches, storag
     saldo: total.saldo + (row.saldo ?? 0),
     resultado: total.resultado + (row.resultado ?? 0),
     pending: total.pending + (row.resultado === null ? 1 : 0),
-  }), { entradas: 0, saidas: 0, icmsEntrada: 0, icmsSaida: 0, difal: 0, saldo: 0, resultado: 0, pending: 0 });
+    sped: total.sped + (row.spedValue ?? 0),
+    spedPending: total.spedPending + (row.spedValue === null ? 1 : 0),
+    spedDivergent: total.spedDivergent + (row.resultado !== null && row.spedValue !== null && !row.spedMatches ? 1 : 0),
+  }), { entradas: 0, saidas: 0, icmsEntrada: 0, icmsSaida: 0, difal: 0, saldo: 0, resultado: 0, pending: 0, sped: 0, spedPending: 0, spedDivergent: 0 });
 
   async function signOutViewer() {
     setSigningOut(true);
@@ -131,18 +141,20 @@ export function FiscalDashboard({ summaries, periods, balances, branches, storag
       <div className="flex items-center gap-3"><div className="brand-logo"><img src="/lider-logo.png" alt="Líder Construção a seco" /></div><h1 className="brand-title">Apuração Fiscal</h1></div>
       <div className="flex flex-wrap items-center gap-3"><span className="header-date">{userEmail}</span><a href="/" className="admin-link">Cancelamentos</a><a href="/fiscal" className="admin-link" aria-current="page">Apuração Fiscal</a>{isOwner && <a href="/admin" className="admin-link"><LockKeyhole size={15} /> Administração</a>}{isOwner ? <a href={signOutPath} target="_top" className="admin-link">Sair</a> : <button type="button" className="admin-link" onClick={() => void signOutViewer()} disabled={signingOut}>{signingOut ? "Saindo…" : "Sair"}</button>}</div>
     </div></header>
-    <main className="site-container space-y-5 pb-16 pt-7">
-      <div className="flex flex-wrap items-end justify-between gap-4"><div><p className="section-eyebrow">ACESSO AUTORIZADO</p><h2 className="page-title">Apuração Fiscal</h2><p className="surface-note">Resumo mensal por filial e código fiscal, conforme o modelo da planilha.</p></div></div>
-      {!storageAvailable && <p className="storage-warning" role="alert">A base da apuração está indisponível. Tente novamente mais tarde.</p>}
-      {storageAvailable && !periods.length && <section className="surface-card"><h3>Nenhum mês apurado</h3><p>{isOwner ? "Envie uma SFT mensal em Administração. As linhas sem data de cancelamento e fora da série R formarão a apuração." : "Aguarde a importação da apuração pelo administrador."}</p>{isOwner && <a className="primary-button mt-4 inline-flex" href="/admin">Adicionar SFT</a>}</section>}
-      {periods.length > 0 && <>
-        <section className="surface-card"><div className="flex flex-wrap items-end gap-4"><div><label className="filter-label" htmlFor="fiscal-month">Mês de entrada</label><select id="fiscal-month" value={month} onChange={(event) => { setMonth(event.target.value); setFilial("all"); setFeedback(""); setError(""); }} className="clear-input"><option value="">Selecione</option>{periods.map((item) => <option key={item.month} value={item.month}>{monthLabel(item.month)}</option>)}</select></div><div><label className="filter-label" htmlFor="fiscal-branch">Filial</label><select id="fiscal-branch" value={filial} onChange={(event) => setFilial(event.target.value)} className="clear-input"><option value="all">Todas as filiais</option>{branchCodes.map((code) => <option key={code} value={code}>{code} · {branches[code]}</option>)}</select></div><p className="surface-note">{period ? `${integer.format(period.rows)} linhas · ${period.filename} · enviado em ${new Date(period.importedAt).toLocaleString("pt-BR")}` : ""}</p></div></section>
-        {feedback && <p className="upload-success" role="status">{feedback}</p>}{error && <p className="upload-error" role="alert">{error}</p>}
-        <section className="surface-card"><div className="surface-heading"><div><p className="section-eyebrow">ICMS POR FILIAL</p><h3>Créditos, débitos e saldo</h3></div></div><p className="surface-note mb-4">Saldo calculado = saldo anterior + ICMS das entradas − ICMS das saídas − Vlr ICMS Com das entradas (DIFAL no modelo). Resultado positivo: a recuperar; negativo: a recolher. Informe o saldo anterior de cada filial; ele não vem na SFT.</p>
-          <div className="mb-5 grid gap-3 rounded-xl border border-[#9fb4d0] bg-[#eaf1fa] p-4 text-[#15253e] sm:grid-cols-[1fr_auto] sm:items-center dark:border-[#496584] dark:bg-[#243a58] dark:text-white"><div><p className="section-eyebrow">RESULTADO CONSOLIDADO · TODAS AS FILIAIS</p><p className="mt-1 text-sm">Soma do saldo anterior e dos créditos, menos débitos e DIFAL de todas as filiais.</p></div><div className="text-left sm:text-right">{consolidated.pending ? <><strong className="text-xl">Pendente</strong><small className="block">Informe o saldo anterior de {integer.format(consolidated.pending)} filial(is)</small></> : <><strong className="text-2xl">{currency(consolidated.resultado)}</strong><small className="block">{consolidated.resultado >= 0 ? "ICMS a recuperar" : "ICMS a recolher"}</small></>}</div></div>
-          <div className="admin-table-scroll"><table className="w-full min-w-[1080px] text-sm"><thead><tr className="border-b text-left"><th className="p-3">Filial</th><th className="p-3 text-right">Entradas</th><th className="p-3 text-right">Saídas</th><th className="p-3 text-right">ICMS entradas</th><th className="p-3 text-right">ICMS saídas</th><th className="p-3 text-right">DIFAL</th><th className="p-3">Saldo anterior (R$)</th><th className="p-3 text-right">Resultado</th></tr></thead><tbody>{branchRows.filter((row) => filial === "all" || row.code === filial).map((row) => <tr key={row.code} className="border-b"><td className="p-3 font-semibold">{row.code} · {row.name}</td><td className="p-3 text-right">{currency(row.entradas)}</td><td className="p-3 text-right">{currency(row.saidas)}</td><td className="p-3 text-right">{currency(row.icmsEntrada)}</td><td className="p-3 text-right">{currency(row.icmsSaida)}</td><td className="p-3 text-right">{currency(row.difal)}</td><td className="p-3">{isOwner ? <div className="flex items-center gap-2"><input aria-label={`Saldo anterior ${row.name}`} className="clear-input w-28" value={drafts[row.code] ?? (row.saldo === undefined ? "" : inputAmount(row.saldo))} onChange={(event) => setDrafts((items) => ({ ...items, [row.code]: event.target.value }))} placeholder="0,00" inputMode="decimal" /><button type="button" className="text-button" onClick={() => void saveBalance(row.code)} disabled={saving !== null} title="Salvar saldo anterior"><Save size={17} /></button></div> : (row.saldo === undefined ? "Não informado" : currency(row.saldo))}</td><td className="p-3 text-right font-semibold">{row.resultado === null ? "Pendente" : <><span>{currency(row.resultado)}</span><small className="block font-normal">{row.resultado >= 0 ? "A recuperar" : "A recolher"}</small></>}</td></tr>)}</tbody></table></div>
-        </section>
-        <section className="surface-card"><div className="surface-heading"><div><p className="section-eyebrow">DETALHAMENTO</p><h3>Entradas e saídas por filial e CFOP</h3></div><button type="button" onClick={exportDetails} className="primary-button" disabled={!details.length}><FileDown size={16} /> Exportar CSV</button></div><div className="admin-table-scroll"><table className="w-full min-w-[1220px] text-sm"><thead><tr className="border-b bg-[#dcecf9] text-left text-[#15253e] dark:bg-[#294563] dark:text-white">{["Filial", "Cod. Fiscal2", "Cod. Fiscal", "Linhas", "Vlr Contábil", "Base ICMS", "Valor ICMS", "Vlr Isen ICM", "Vlr Out ICMS", "Vlr ICMS Com", "Vlr Base IPI", "Valor IPI"].map((label, index) => <th key={label} className={`p-3 ${index >= 3 ? "text-right" : ""}`}>{label}</th>)}</tr></thead><tbody>{detailBranches.map((branch) => <Fragment key={branch.code}>
+    <main className="site-container pb-16 pt-7">
+      <Tabs defaultValue="apuracao" className="gap-5">
+        <div className="flex flex-wrap items-end justify-between gap-4"><div><p className="section-eyebrow">ACESSO AUTORIZADO</p><h2 className="page-title">Apuração Fiscal</h2><p className="surface-note">Resumo mensal, detalhamento e conferência com o SPED.</p></div><TabsList variant="line" className="public-tabs"><TabsTrigger value="apuracao">Apuração</TabsTrigger><TabsTrigger value="sped">SPED</TabsTrigger></TabsList></div>
+        {!storageAvailable && <p className="storage-warning" role="alert">A base da apuração está indisponível. Tente novamente mais tarde.</p>}
+        {storageAvailable && !periods.length && <section className="surface-card"><h3>Nenhum mês apurado</h3><p>{isOwner ? "Envie uma SFT mensal em Administração. As linhas sem data de cancelamento e fora da série R formarão a apuração." : "Aguarde a importação da apuração pelo administrador."}</p>{isOwner && <a className="primary-button mt-4 inline-flex" href="/admin">Adicionar SFT</a>}</section>}
+        {periods.length > 0 && <>
+          <section className="surface-card"><div className="flex flex-wrap items-end gap-4"><div><label className="filter-label" htmlFor="fiscal-month">Mês de entrada</label><select id="fiscal-month" value={month} onChange={(event) => { setMonth(event.target.value); setFilial("all"); setFeedback(""); setError(""); }} className="clear-input"><option value="">Selecione</option>{periods.map((item) => <option key={item.month} value={item.month}>{monthLabel(item.month)}</option>)}</select></div><div><label className="filter-label" htmlFor="fiscal-branch">Filial</label><select id="fiscal-branch" value={filial} onChange={(event) => setFilial(event.target.value)} className="clear-input"><option value="all">Todas as filiais</option>{branchCodes.map((code) => <option key={code} value={code}>{code} · {branches[code]}</option>)}</select></div><p className="surface-note">{period ? `${integer.format(period.rows)} linhas · ${period.filename} · enviado em ${new Date(period.importedAt).toLocaleString("pt-BR")}` : ""}</p></div></section>
+          <TabsContent value="apuracao" className="space-y-5">
+            {feedback && <p className="upload-success" role="status">{feedback}</p>}{error && <p className="upload-error" role="alert">{error}</p>}
+            <section className="surface-card"><div className="surface-heading"><div><p className="section-eyebrow">ICMS POR FILIAL</p><h3>Créditos, débitos e saldo</h3></div></div><p className="surface-note mb-4">Saldo calculado = saldo anterior + ICMS das entradas − ICMS das saídas − Vlr ICMS Com das entradas (DIFAL no modelo). Resultado positivo: a recuperar; negativo: a recolher. Informe o saldo anterior de cada filial; ele não vem na SFT.</p>
+              <div className="mb-5 grid gap-4 rounded-xl border border-[#9fb4d0] bg-[#eaf1fa] p-4 text-[#15253e] md:grid-cols-[1fr_auto_auto] md:items-center dark:border-[#496584] dark:bg-[#243a58] dark:text-white"><div><p className="section-eyebrow">RESULTADO CONSOLIDADO · TODAS AS FILIAIS</p><p className="mt-1 text-sm">Comparação do cálculo da SFT com os valores dos registros E110 enviados.</p></div><div className="md:border-l md:border-[#9fb4d0] md:pl-5 dark:md:border-[#496584]"><small className="block font-semibold uppercase">Apuração</small>{consolidated.pending ? <><strong className="text-xl">Pendente</strong><small className="block">{integer.format(consolidated.pending)} saldo(s) anterior(es)</small></> : <><strong className="text-2xl">{currency(consolidated.resultado)}</strong><small className="block">{consolidated.resultado >= 0 ? "ICMS a recuperar" : "ICMS a recolher"}</small></>}</div><div className="md:min-w-44 md:border-l md:border-[#9fb4d0] md:pl-5 dark:md:border-[#496584]"><small className="block font-semibold uppercase">SPED</small>{consolidated.spedPending ? <><strong className="text-xl">Pendente</strong><small className="block">Faltam {integer.format(consolidated.spedPending)} arquivo(s)</small></> : <><strong className="text-2xl">{currency(consolidated.sped)}</strong><small className={`block font-semibold ${consolidated.spedDivergent ? "text-red-600 dark:text-red-300" : "text-emerald-700 dark:text-emerald-300"}`}>{consolidated.spedDivergent ? `${integer.format(consolidated.spedDivergent)} filial(is) divergente(s)` : "Valores conferem"}</small></>}</div></div>
+              <div className="admin-table-scroll"><table className="w-full min-w-[1320px] text-sm"><thead><tr className="border-b text-left"><th className="p-3">Filial</th><th className="p-3 text-right">Entradas</th><th className="p-3 text-right">Saídas</th><th className="p-3 text-right">ICMS entradas</th><th className="p-3 text-right">ICMS saídas</th><th className="p-3 text-right">DIFAL</th><th className="p-3">Saldo anterior (R$)</th><th className="p-3 text-right">Resultado</th><th className="p-3 text-right">SPED</th><th className="p-3">Conferência</th></tr></thead><tbody>{branchRows.filter((row) => filial === "all" || row.code === filial).map((row) => <tr key={row.code} className="border-b"><td className="p-3 font-semibold">{row.code} · {row.name}</td><td className="p-3 text-right">{currency(row.entradas)}</td><td className="p-3 text-right">{currency(row.saidas)}</td><td className="p-3 text-right">{currency(row.icmsEntrada)}</td><td className="p-3 text-right">{currency(row.icmsSaida)}</td><td className="p-3 text-right">{currency(row.difal)}</td><td className="p-3">{isOwner ? <div className="flex items-center gap-2"><input aria-label={`Saldo anterior ${row.name}`} className="clear-input w-28" value={drafts[row.code] ?? (row.saldo === undefined ? "" : inputAmount(row.saldo))} onChange={(event) => setDrafts((items) => ({ ...items, [row.code]: event.target.value }))} placeholder="0,00" inputMode="decimal" /><button type="button" className="text-button" onClick={() => void saveBalance(row.code)} disabled={saving !== null} title="Salvar saldo anterior"><Save size={17} /></button></div> : (row.saldo === undefined ? "Não informado" : currency(row.saldo))}</td><td className="p-3 text-right font-semibold">{row.resultado === null ? "Pendente" : <><span>{currency(row.resultado)}</span><small className="block font-normal">{row.resultado >= 0 ? "A recuperar" : "A recolher"}</small></>}</td><td className="p-3 text-right font-semibold">{row.spedValue === null ? "—" : currency(row.spedValue)}</td><td className="p-3">{row.spedValue === null ? <span className="surface-note">Aguardando SPED</span> : row.resultado === null ? <span className="surface-note">Informe o saldo</span> : row.spedMatches ? <span className="font-semibold text-emerald-700 dark:text-emerald-300">Confere</span> : <span className="font-semibold text-red-600 dark:text-red-300">Divergente</span>}</td></tr>)}</tbody></table></div>
+            </section>
+            <section className="surface-card"><div className="surface-heading"><div><p className="section-eyebrow">DETALHAMENTO</p><h3>Entradas e saídas por filial e CFOP</h3></div><button type="button" onClick={exportDetails} className="primary-button" disabled={!details.length}><FileDown size={16} /> Exportar CSV</button></div><div className="admin-table-scroll"><table className="w-full min-w-[1220px] text-sm"><thead><tr className="border-b bg-[#dcecf9] text-left text-[#15253e] dark:bg-[#294563] dark:text-white">{["Filial", "Cod. Fiscal2", "Cod. Fiscal", "Linhas", "Vlr Contábil", "Base ICMS", "Valor ICMS", "Vlr Isen ICM", "Vlr Out ICMS", "Vlr ICMS Com", "Vlr Base IPI", "Valor IPI"].map((label, index) => <th key={label} className={`p-3 ${index >= 3 ? "text-right" : ""}`}>{label}</th>)}</tr></thead><tbody>{detailBranches.map((branch) => <Fragment key={branch.code}>
             <tr className="bg-[#18365f] text-white"><th colSpan={12} className="p-3 text-left text-sm font-bold">{branch.code} · {branch.name}</th></tr>
             {([ ["Entradas", branch.entradas], ["Saídas", branch.saidas] ] as const).map(([direction, rows]) => {
               const total = fiscalTotals(rows);
@@ -150,9 +162,12 @@ export function FiscalDashboard({ summaries, periods, balances, branches, storag
                 <tr className="border-y border-amber-300 bg-amber-100 font-bold text-[#15253e] dark:bg-amber-300"><td className="p-3"></td><td className="p-3" colSpan={2}>{direction} Total</td><td className="p-3 text-right tabular-nums">{integer.format(total.lines)}</td>{moneyCells([total.accounting, total.icmsBase, total.icms, total.icmsExempt, total.icmsOther, total.icmsComplement, total.ipiBase, total.ipi])}</tr>
               </Fragment>;
             })}
-          </Fragment>)}</tbody></table></div></section>
-        <FiscalLinesPanel key={month} month={month} branches={branches} branchCodes={branchCodes} cfops={cfops} isOwner={isOwner} />
-      </>}
+              </Fragment>)}</tbody></table></div></section>
+            <FiscalLinesPanel key={month} month={month} branches={branches} branchCodes={branchCodes} cfops={cfops} isOwner={isOwner} />
+          </TabsContent>
+          <TabsContent value="sped" className="space-y-5"><SpedPanel month={month} rows={branchRows.map((row) => ({ code: row.code, name: row.name, result: row.resultado }))} results={spedList} isOwner={isOwner} onImported={(result) => setSpedList((items) => [...items.filter((item) => !(item.month === result.month && item.filial === result.filial)), result])} /></TabsContent>
+        </>}
+      </Tabs>
     </main>
   </div>;
 }

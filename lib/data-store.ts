@@ -105,25 +105,28 @@ export async function saveImport(
 
 export type FiscalPeriod = { month: string; filename: string; importedAt: string; rows: number };
 export type FiscalBalance = { month: string; filial: string; amount: number };
+export type SpedResult = { month: string; filial: string; payable: number; credit: number; cnpj: string; filename: string; importedAt: string };
 export type FiscalLinePage = { rows: FiscalLine[]; total: number; page: number; pageSize: number; pages: number; available: boolean };
 
 export async function getFiscalData(): Promise<{
   summaries: FiscalSummary[];
   periods: FiscalPeriod[];
   balances: FiscalBalance[];
+  spedResults: SpedResult[];
   storageAvailable: boolean;
 }> {
-  if (!env.DB) return { summaries: [], periods: [], balances: [], storageAvailable: false };
+  if (!env.DB) return { summaries: [], periods: [], balances: [], spedResults: [], storageAvailable: false };
   try {
-    const [summaryRows, periodRows, balanceRows] = await Promise.all([
+    const [summaryRows, periodRows, balanceRows, spedRows] = await Promise.all([
       env.DB.prepare("SELECT month, filial, direction, cfop, lines, accounting, icms_base AS icmsBase, icms, icms_exempt AS icmsExempt, icms_other AS icmsOther, icms_complement AS icmsComplement, ipi_base AS ipiBase, ipi FROM fiscal_summaries ORDER BY month DESC, filial, direction, cfop").all<FiscalSummary>(),
       env.DB.prepare("SELECT month, filename, imported_at AS importedAt, rows FROM fiscal_periods ORDER BY month DESC").all<FiscalPeriod>(),
       env.DB.prepare("SELECT month, filial, amount FROM fiscal_balances").all<FiscalBalance>(),
+      env.DB.prepare("SELECT month, filial, payable, credit, cnpj, filename, imported_at AS importedAt FROM sped_results ORDER BY month DESC, filial").all<SpedResult>(),
     ]);
-    return { summaries: summaryRows.results, periods: periodRows.results, balances: balanceRows.results, storageAvailable: true };
+    return { summaries: summaryRows.results, periods: periodRows.results, balances: balanceRows.results, spedResults: spedRows.results, storageAvailable: true };
   } catch (error) {
     console.error("Não foi possível ler a apuração fiscal:", error);
-    return { summaries: [], periods: [], balances: [], storageAvailable: false };
+    return { summaries: [], periods: [], balances: [], spedResults: [], storageAvailable: false };
   }
 }
 
@@ -132,6 +135,15 @@ export async function saveFiscalBalance(month: string, filial: string, amount: n
   await env.DB.prepare(
     "INSERT INTO fiscal_balances (key, month, filial, amount, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET amount=excluded.amount, updated_at=excluded.updated_at, updated_by=excluded.updated_by",
   ).bind(`${month}|${filial}`, month, filial, amount, new Date().toISOString(), user).run();
+}
+
+export async function saveSpedResult(result: Omit<SpedResult, "importedAt">, user: string): Promise<SpedResult> {
+  if (!env.DB) throw new Error("Banco de dados indisponível.");
+  const importedAt = new Date().toISOString();
+  await env.DB.prepare(
+    "INSERT INTO sped_results (key, month, filial, payable, credit, cnpj, filename, imported_at, imported_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET payable=excluded.payable, credit=excluded.credit, cnpj=excluded.cnpj, filename=excluded.filename, imported_at=excluded.imported_at, imported_by=excluded.imported_by",
+  ).bind(`${result.month}|${result.filial}`, result.month, result.filial, result.payable, result.credit, result.cnpj, result.filename, importedAt, user).run();
+  return { ...result, importedAt };
 }
 
 export async function getFiscalLinePage(filters: {
