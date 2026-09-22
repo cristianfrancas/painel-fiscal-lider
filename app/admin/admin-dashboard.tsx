@@ -20,6 +20,9 @@ type Props = {
   signOutPath: string;
 };
 
+const maxUploadMegabytes = 30;
+const maxUploadBytes = maxUploadMegabytes * 1024 * 1024;
+
 function Detail({ item }: { item: Cancellation }) {
   const fields = [
     ["Filial", item.filialExibicao], ["Documento fiscal", item.documento],
@@ -146,7 +149,14 @@ export function AdminDashboard({ records, branches, history, viewers, storageAva
   }
 
   function fileChanged(event: ChangeEvent<HTMLInputElement>) {
-    setFile(event.target.files?.[0] ?? null);
+    const selectedFile = event.target.files?.[0] ?? null;
+    if (selectedFile && selectedFile.size > maxUploadBytes) {
+      setFile(null);
+      event.target.value = "";
+      setFeedback({ ok: false, text: `O arquivo excede ${maxUploadMegabytes} MB.` });
+      return;
+    }
+    setFile(selectedFile);
     setFeedback(null);
   }
 
@@ -209,7 +219,7 @@ export function AdminDashboard({ records, branches, history, viewers, storageAva
         <Tabs value={activeTab} onValueChange={setActiveTab} className="gap-5">
           <TabsList variant="line" className="public-tabs"><TabsTrigger value="enviar">Adicionar SFT</TabsTrigger><TabsTrigger value="base">Base Geral</TabsTrigger><TabsTrigger value="drilldown">Drilldown</TabsTrigger><TabsTrigger value="acessos">Acessos</TabsTrigger></TabsList>
           <TabsContent value="enviar" className="space-y-5">
-            <section className="surface-card admin-upload-card"><div className="upload-icon"><FileUp size={28} /></div><div><p className="section-eyebrow">UM ARQUIVO · DUAS ÁREAS</p><h3>Enviar SFT única</h3><p>As linhas com Data Cancel preenchida atualizam Cancelamentos. As linhas sem essa data formam a Apuração Fiscal, exceto série R. Cancelamentos são atualizados por NF, sem duplicação. Para a apuração, envie a SFT completa de um único mês de entrada: um novo envio substitui somente os totais fiscais desse mês, preservando os saldos anteriores informados manualmente.</p></div><div className="upload-controls"><input id="sft-file" type="file" accept=".csv,text/csv" onChange={fileChanged} disabled={!storageAvailable || uploading} /><button onClick={upload} disabled={!file || !storageAvailable || uploading} className="primary-button">{uploading ? "Importando…" : "Importar CSV"}</button></div>{feedback && <p className={feedback.ok ? "upload-success" : "upload-error"} role="status">{feedback.text}</p>}</section>
+            <section className="surface-card admin-upload-card"><div className="upload-icon"><FileUp size={28} /></div><div><p className="section-eyebrow">UM ARQUIVO · DUAS ÁREAS</p><h3>Enviar SFT única</h3><p>As linhas com Data Cancel preenchida atualizam Cancelamentos. As linhas sem essa data formam a Apuração Fiscal, exceto série R. Cancelamentos são atualizados por NF, sem duplicação. Para a apuração, envie a SFT completa de um único mês de entrada: um novo envio substitui somente os totais fiscais desse mês, preservando os saldos anteriores informados manualmente. Tamanho máximo: {maxUploadMegabytes} MB.</p></div><div className="upload-controls"><input id="sft-file" type="file" accept=".csv,text/csv" onChange={fileChanged} disabled={!storageAvailable || uploading} /><button onClick={upload} disabled={!file || !storageAvailable || uploading} className="primary-button">{uploading ? "Importando…" : "Importar CSV"}</button></div>{feedback && <p className={feedback.ok ? "upload-success" : "upload-error"} role="status">{feedback.text}</p>}</section>
             <section className="surface-card"><div className="surface-heading"><div><p className="section-eyebrow">HISTÓRICO</p><h3>Últimos envios</h3></div></div>{history.length ? <div className="admin-table-scroll"><Table><TableHeader><TableRow><TableHead>Arquivo</TableHead><TableHead>Data</TableHead><TableHead className="text-right">Linhas</TableHead><TableHead className="text-right">NFs</TableHead><TableHead className="text-right">Novas</TableHead><TableHead className="text-right">Atualizadas</TableHead></TableRow></TableHeader><TableBody>{history.map((item) => <TableRow key={item.id}><TableCell className="font-medium">{item.filename}</TableCell><TableCell>{new Date(item.uploadedAt).toLocaleString("pt-BR")}</TableCell><TableCell className="text-right">{integer.format(item.sourceRows)}</TableCell><TableCell className="text-right">{integer.format(item.documents)}</TableCell><TableCell className="text-right">{integer.format(item.inserted)}</TableCell><TableCell className="text-right">{integer.format(item.updated)}</TableCell></TableRow>)}</TableBody></Table></div> : <p className="empty-note">Ainda não há envios feitos pelo site.</p>}</section>
             <section className="surface-card clear-card">
               <div><p className="section-eyebrow">RECOMEÇAR A BASE</p><h3>Limpar todos os cancelamentos</h3><p>Remove a base atual e o histórico de envios para receber uma SFT com todo o período. As contas de consulta continuam cadastradas. Esta ação não pode ser desfeita pelo painel.</p></div>

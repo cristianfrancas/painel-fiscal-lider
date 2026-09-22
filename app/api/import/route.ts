@@ -5,7 +5,9 @@ import { isOwner } from "@/lib/access";
 
 export const dynamic = "force-dynamic";
 
-const maxBytes = 15 * 1024 * 1024;
+const maxMegabytes = 30;
+const maxBytes = maxMegabytes * 1024 * 1024;
+const multipartOverheadAllowance = 64 * 1024;
 
 export async function POST(request: Request): Promise<Response> {
   const user = await getChatGPTUser();
@@ -22,8 +24,8 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json({ error: "Envie um arquivo CSV da SFT." }, { status: 400 });
   }
   const length = Number(request.headers.get("content-length") ?? 0);
-  if (length > maxBytes + 20_000) {
-    return Response.json({ error: "O arquivo excede 15 MB." }, { status: 413 });
+  if (length > maxBytes + multipartOverheadAllowance) {
+    return Response.json({ error: `O arquivo excede ${maxMegabytes} MB.` }, { status: 413 });
   }
   try {
     const body = await request.formData();
@@ -32,7 +34,7 @@ export async function POST(request: Request): Promise<Response> {
       return Response.json({ error: "Selecione o CSV original da SFT." }, { status: 400 });
     }
     if (file.size === 0 || file.size > maxBytes) {
-      return Response.json({ error: "O CSV deve ter entre 1 byte e 15 MB." }, { status: 400 });
+      return Response.json({ error: `O CSV deve ter entre 1 byte e ${maxMegabytes} MB.` }, { status: 413 });
     }
     const { records, storageAvailable } = await getMergedRecords();
     if (!storageAvailable) {
