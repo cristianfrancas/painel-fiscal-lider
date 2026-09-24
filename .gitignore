@@ -44,4 +44,5 @@ tsconfig.tsbuildinfo
 /.agents/
 /.codex/
 /outputs/
+/output/
 /work/

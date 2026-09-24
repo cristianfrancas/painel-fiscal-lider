@@ -1,7 +1,6 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Check, Download, FileText, LockKeyhole, Upload } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -83,7 +82,7 @@ export function ToolboxDashboard({ branches, fiscal, agenda, keyCounts, isOwner,
   return <div className="min-h-screen bg-[var(--background)]">
     <header className="site-header"><div className="site-container flex min-h-[76px] flex-wrap items-center justify-between gap-4 py-3">
       <div className="flex items-center gap-3"><div className="brand-logo"><img src="/lider-logo.png" alt="Líder Construção a seco" /></div><h1 className="brand-title">TOOLBOX</h1></div>
-      <div className="flex flex-wrap items-center gap-3"><span className="header-date">{userEmail}</span><Link href="/" className="admin-link">Cancelamentos</Link><Link href="/fiscal" className="admin-link">Apuração Fiscal</Link><Link href="/toolbox" className="admin-link" aria-current="page">TOOLBOX</Link>{isOwner && <Link href="/admin" className="admin-link"><LockKeyhole size={15} /> Administração</Link>}{isOwner ? <a href={signOutPath} target="_top" className="admin-link">Sair</a> : <button type="button" className="admin-link" disabled={signingOut} onClick={() => void signOutViewer()}>{signingOut ? "Saindo…" : "Sair"}</button>}</div>
+      <div className="flex flex-wrap items-center gap-3"><span className="header-date">{userEmail}</span><a href="/" className="admin-link">Cancelamentos</a><a href="/fiscal" className="admin-link">Apuração Fiscal</a><a href="/toolbox" className="admin-link" aria-current="page">TOOLBOX</a>{isOwner && <a href="/admin" className="admin-link"><LockKeyhole size={15} /> Administração</a>}{isOwner ? <a href={signOutPath} target="_top" className="admin-link">Sair</a> : <button type="button" className="admin-link" disabled={signingOut} onClick={() => void signOutViewer()}>{signingOut ? "Saindo…" : "Sair"}</button>}</div>
     </div></header>
     <main className="site-container pb-16 pt-7">
       <Tabs defaultValue="agenda" className="gap-5">
