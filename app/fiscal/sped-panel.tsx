@@ -4,7 +4,7 @@ import { useState, type ChangeEvent } from "react";
 import { AlertTriangle, CheckCircle2, ExternalLink, FileText, Upload } from "lucide-react";
 import { brl, monthLabel } from "@/lib/dashboard";
 import type { SpedResult } from "@/lib/data-store";
-import { branchStates, type AgendaStep } from "@/lib/fiscal-agenda";
+import { branchStateRegistrations, branchStates, type AgendaStep } from "@/lib/fiscal-agenda";
 
 export type FiscalComparisonRow = { code: string; name: string; result: number | null };
 
@@ -83,7 +83,7 @@ export function SpedPanel({ month, rows, results, guideSteps, isOwner, onImporte
 
   return <section className="surface-card">
     <div className="surface-heading"><div><p className="section-eyebrow">CONFERÊNCIA SPED</p><h3>Arquivos por filial · {monthLabel(month)}</h3><p className="toolbox-muted mt-1">O site lê o ICMS a recolher e o saldo credor do registro E110. Aceita arquivos com ou sem extensão .txt.</p></div><span className="admin-badge"><FileText size={15} /> {isOwner ? "Envio pelo administrador" : "Somente consulta"}</span></div>
-    <div className="admin-table-scroll mt-4"><table className="w-full min-w-[1250px] text-sm"><thead><tr className="border-b bg-[#dcecf9] text-left text-[#15253e] dark:bg-[#294563] dark:text-white"><th className="p-3">Filial</th><th className="p-3">UF</th><th className="p-3 text-right">Apuração</th><th className="p-3 text-right">SPED</th><th className="p-3">Arquivo</th><th className="p-3">Conferência e guia</th>{isOwner && <th className="p-3">Adicionar SPED</th>}</tr></thead><tbody>{rows.map((row) => {
+    <div className="admin-table-scroll mt-4"><table className="w-full min-w-[1400px] text-sm"><thead><tr className="border-b bg-[#dcecf9] text-left text-[#15253e] dark:bg-[#294563] dark:text-white"><th className="p-3">Filial</th><th className="p-3">UF</th><th className="p-3 whitespace-nowrap">Inscrição estadual</th><th className="p-3 text-right">Apuração</th><th className="p-3 text-right">SPED</th><th className="p-3">Arquivo</th><th className="p-3">Conferência e guia</th>{isOwner && <th className="p-3">Adicionar SPED</th>}</tr></thead><tbody>{rows.map((row) => {
       const sped = results.find((item) => item.month === month && item.filial === row.code);
       const spedValue = sped ? sped.credit - sped.payable : null;
       const matches = row.result !== null && spedValue !== null && row.result === spedValue;
@@ -92,7 +92,7 @@ export function SpedPanel({ month, rows, results, guideSteps, isOwner, onImporte
       const portal = paymentPortals[state];
       const step = guideSteps.find((item) => item.month === month && item.filial === row.code);
       return <tr key={row.code} className="border-b align-top">
-        <td className="p-3 font-semibold">{row.code} · {row.name}</td><td className="p-3">{state || "—"}</td>
+        <td className="p-3 font-semibold">{row.code} · {row.name}</td><td className="p-3">{state || "—"}</td><td className="p-3 whitespace-nowrap tabular-nums">{branchStateRegistrations[row.code] ?? "—"}</td>
         <td className="p-3 text-right">{row.result === null ? "Pendente" : <><strong>{money(row.result)}</strong><small className="block">{resultLabel(row.result)}</small></>}</td>
         <td className="p-3 text-right">{spedValue === null ? "—" : <><strong>{money(spedValue)}</strong><small className="block">{resultLabel(spedValue)}</small></>}</td>
         <td className="p-3">{sped ? <><span className="block max-w-56 truncate" title={sped.filename}>{sped.filename}</span><small className="block">CNPJ {sped.cnpj} · {new Date(sped.importedAt).toLocaleString("pt-BR")}</small></> : "Não enviado"}</td>

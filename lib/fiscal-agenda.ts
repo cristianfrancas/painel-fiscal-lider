@@ -22,6 +22,13 @@ export const branchStates: Record<string, string> = {
   "0107": "PR", "0108": "PR", "0110": "SP", "0111": "SC",
 };
 
+// Inscrições estaduais de FILIAIS.xlsx, vinculadas pelo sufixo do CNPJ de cada filial.
+export const branchStateRegistrations: Record<string, string> = {
+  "0101": "9094553404", "0102": "0963911600", "0103": "261881523",
+  "0104": "9097516674", "0105": "262123770", "0107": "9103563051",
+  "0108": "9103809905", "0110": "158179101115", "0111": "264196368",
+};
+
 function isoDay(date: Date): string { return date.toISOString().slice(0, 10); }
 
 export function todayInBrazil(now = new Date()): string {
