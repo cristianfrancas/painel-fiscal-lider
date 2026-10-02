@@ -3,7 +3,7 @@ import { getChatGPTUser } from "@/app/chatgpt-auth";
 import { isOwner } from "@/lib/access";
 import { branches, findNfeKeys, getAgendaAttachment, getAgendaData, getSpedResult } from "@/lib/data-store";
 import { branchStateRegistrations, branchStates, currentAgendaAttachment } from "@/lib/fiscal-agenda";
-import { fillSpedKeys, finishSpedCorrection, missingSpedKeyIds } from "@/lib/fill-sped-keys";
+import { fillSpedKeys, finishSpedCorrection, missingSpedKeyIds, removeUnkeyedCanceledNfes } from "@/lib/fill-sped-keys";
 import { parseSped } from "@/lib/parse-sped";
 import { e116Due, readSpedGuide } from "@/lib/sped-guide";
 
@@ -49,8 +49,9 @@ export async function POST(request: Request): Promise<Response> {
       revenueCode = guide.revenueCode;
       guideDue = guide.guideDue;
     }
-    const keys = await findNfeKeys(missingSpedKeyIds(bytes, filial));
-    const filled = fillSpedKeys(bytes, filial, keys);
+    const cleaned = removeUnkeyedCanceledNfes(bytes);
+    const keys = await findNfeKeys(missingSpedKeyIds(cleaned.output, filial));
+    const filled = fillSpedKeys(cleaned.output, filial, keys);
     const due = parsed.payable > 0 ? e116Due(month, state) : null;
     const result = finishSpedCorrection(filled.output, month, revenueCode, due, parsed.payable);
     const originalName = stored.filename.replace(/[^a-zA-Z0-9._-]/g, "_").replace(/\.txt$/i, "");
@@ -62,6 +63,8 @@ export async function POST(request: Request): Promise<Response> {
       "x-sped-missing": String(filled.missing),
       "x-sped-filled": String(filled.filled),
       "x-sped-unmatched": String(filled.unmatched),
+      "x-sped-canceled-removed": String(cleaned.removed),
+      "x-sped-removed-lines": String(cleaned.removedLines),
       "x-sped-e116": String(result.e116),
       "x-sped-e116-due": due ?? "",
       "x-sped-guide-due": guideDue ?? "",

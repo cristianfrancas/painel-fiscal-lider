@@ -98,6 +98,81 @@ function editBytes(bytes: Uint8Array, patches: Patch[]): Uint8Array {
   return output;
 }
 
+// C100 é de nível 2; os registros C1xx seguintes são seus filhos até o próximo documento/bloco.
+// A exclusão atua apenas na cópia corrigida, nunca no TXT original armazenado.
+export function removeUnkeyedCanceledNfes(bytes: Uint8Array): { output: Uint8Array; removed: number; removedLines: number } {
+  const decoder = new TextDecoder("windows-1252");
+  const encoder = new TextEncoder();
+  const lines = [...spedLines(bytes)].map((segment) => {
+    const line: Line = { ...segment, contentEnd: segment.end > segment.start && bytes[segment.end - 1] === 13 ? segment.end - 1 : segment.end };
+    return { ...line, reg: record(bytes, line), after: segment.end < bytes.length ? segment.end + 1 : segment.end };
+  });
+  const c001 = lines.findIndex((line) => line.reg === "C001");
+  const c990 = lines.findIndex((line) => line.reg === "C990");
+  if (c001 < 0 || c990 <= c001) throw new Error("O SPED não contém um bloco C completo.");
+  const removals: Patch[] = [];
+  let removed = 0;
+  let removedLines = 0;
+  for (let i = c001 + 1; i < c990; i += 1) {
+    const line = lines[i];
+    if (line.reg !== "C100") continue;
+    const fields = decoder.decode(bytes.subarray(line.start, line.contentEnd)).split("|");
+    if (fields.length < 10 || fields[5] !== "55" || fields[6] !== "02" || fields[9]?.trim()) continue;
+    let next = i + 1;
+    while (next < c990 && /^C1\d{2}$/.test(lines[next].reg) && lines[next].reg !== "C100") next += 1;
+    if (next < c990 && !lines[next].reg) throw new Error("O SPED contém uma linha inválida após uma NF-e cancelada; revise o TXT original.");
+    removals.push({ start: line.start, end: lines[next - 1].after, data: new Uint8Array() });
+    removed += 1;
+    removedLines += next - i;
+    i = next - 1;
+  }
+  if (!removed) return { output: bytes, removed, removedLines };
+
+  const withoutInvoices = editBytes(bytes, removals);
+  const remaining = [...spedLines(withoutInvoices)].map((segment) => {
+    const line: Line = { ...segment, contentEnd: segment.end > segment.start && withoutInvoices[segment.end - 1] === 13 ? segment.end - 1 : segment.end };
+    return { ...line, reg: record(withoutInvoices, line), after: segment.end < withoutInvoices.length ? segment.end + 1 : segment.end };
+  });
+  const findOne = (reg: string) => {
+    const matches = remaining.filter((line) => line.reg === reg);
+    if (matches.length !== 1) throw new Error(`O SPED não contém um único registro ${reg} para recalcular os totalizadores.`);
+    return matches[0];
+  };
+  const opening = findOne("C001");
+  const closing = findOne("C990");
+  const openingNine = findOne("9001");
+  const closingNine = findOne("9990");
+  const closingFile = findOne("9999");
+  const summaryRows = remaining.filter((line) => line.reg === "9900");
+  if (!summaryRows.length) throw new Error("O SPED não contém registros 9900 para recalcular os totalizadores.");
+  const counts = new Map<string, number>();
+  for (const line of remaining) if (line.reg) counts.set(line.reg, (counts.get(line.reg) ?? 0) + 1);
+  const zeroRows = summaryRows.filter((line) => {
+    const target = lineText(withoutInvoices, line).split("|")[2] ?? "";
+    return target !== "9900" && !(counts.get(target) ?? 0);
+  });
+  const summaryCount = summaryRows.length - zeroRows.length;
+  if (!summaryRows.some((line) => lineText(withoutInvoices, line).split("|")[2] === "9900")) throw new Error("O SPED não contém o totalizador 9900 do próprio registro.");
+  const patches: Patch[] = zeroRows.map((line) => ({ start: line.start, end: line.after, data: new Uint8Array() }));
+  const zeroStarts = new Set(zeroRows.map((line) => line.start));
+  for (const line of summaryRows) {
+    if (zeroStarts.has(line.start)) continue;
+    const fields = lineText(withoutInvoices, line).split("|");
+    const target = fields[2] ?? "";
+    const count = target === "9900" ? summaryCount : (counts.get(target) ?? 0);
+    if (!target || count === 0) throw new Error("O SPED contém um totalizador 9900 inválido.");
+    if (fields[3] !== String(count)) patches.push({ start: line.start, end: line.contentEnd, data: encoder.encode(`|9900|${target}|${count}|`) });
+  }
+  const cBlock = remaining.filter((line) => line.start >= opening.start && line.start <= closing.start).length;
+  const nineBlock = remaining.filter((line) => line.reg && line.start >= openingNine.start && line.start <= closingNine.start).length;
+  if (!nineBlock || openingNine.start >= closingNine.start) throw new Error("O SPED não contém um bloco 9 completo.");
+  if (cBlock === 2 && lineText(withoutInvoices, opening).split("|")[2] !== "1") patches.push({ start: opening.start, end: opening.contentEnd, data: encoder.encode("|C001|1|") });
+  patches.push({ start: closing.start, end: closing.contentEnd, data: encoder.encode(`|C990|${cBlock}|`) });
+  patches.push({ start: closingNine.start, end: closingNine.contentEnd, data: encoder.encode(`|9990|${nineBlock - zeroRows.length + 1}|`) });
+  patches.push({ start: closingFile.start, end: closingFile.contentEnd, data: encoder.encode(`|9999|${remaining.filter((line) => line.reg).length - zeroRows.length}|`) });
+  return { output: editBytes(withoutInvoices, patches), removed, removedLines };
+}
+
 export function finishSpedCorrection(bytes: Uint8Array, month: string, revenueCode: string | null, due: string | null, expectedPayable: number): { output: Uint8Array; e116: boolean } {
   const encoder = new TextEncoder();
   const patches: Patch[] = [];
