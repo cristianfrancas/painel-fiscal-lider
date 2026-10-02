@@ -39,7 +39,7 @@ export async function GET(request: Request): Promise<Response> {
     });
     return new Response(pdf as BodyInit, { headers: {
       "content-type": "application/pdf",
-      "content-disposition": `attachment; filename="ICMS_${month.replace("-", "")}_${filial}.pdf"`,
+      "content-disposition": `attachment; filename="Detalhamento_ICMS_${month.replace("-", "")}_${filial}.pdf"`,
       "cache-control": "private, no-store",
       "x-content-type-options": "nosniff",
     } });

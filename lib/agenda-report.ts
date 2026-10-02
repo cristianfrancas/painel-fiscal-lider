@@ -11,7 +11,7 @@ type ReportInput = {
 };
 
 const money = (value: number) => `R$ ${(value / 100).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-const plain = (value: string) => value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^\x20-\x7e]/g, "?");
+const plain = (value: string) => value.normalize("NFC").replace(/[^\x20-\x7e\u00c0-\u00ff]/g, "?");
 
 export async function createAgendaReport(input: ReportInput): Promise<Uint8Array> {
   const pdf = await PDFDocument.create();
@@ -42,7 +42,7 @@ export async function createAgendaReport(input: ReportInput): Promise<Uint8Array
   };
 
   draw("LIDER | AGENDA FISCAL", margin, 11, bold, blue); y -= 30;
-  draw("Dossie de ICMS por filial", margin, 20, bold); y -= 25;
+  draw("Detalhamento de ICMS por filial", margin, 20, bold); y -= 25;
   draw(`${input.filial} - ${input.branchName} (${input.state})`, margin, 12, bold); y -= 17;
   draw(`Competencia: ${input.month.slice(5, 7)}/${input.month.slice(0, 4)}   |   Gerado em: ${new Date().toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}`, margin, 9, normal, gray); y -= 20;
   rule();
@@ -83,8 +83,8 @@ export async function createAgendaReport(input: ReportInput): Promise<Uint8Array
   space(75);
   draw("ANEXOS", margin, 11, bold, blue); y -= 20;
   draw(`Guia: ${input.guide.metadata.filename}`, margin, 8, normal, gray); y -= 15;
-  draw(`Lancamento financeiro: ${input.finance.metadata.filename}`, margin, 8, normal, gray); y -= 20;
-  draw("As paginas seguintes contem a guia e o comprovante visual do lancamento financeiro.", margin, 8, normal, gray);
+  draw(`LANÇAMENTO FINANCEIRO: ${input.finance.metadata.filename}`, margin, 8, normal, gray); y -= 20;
+  draw("As páginas seguintes contêm a guia e o comprovante visual do lançamento financeiro.", margin, 8, normal, gray);
 
   if (input.guide.metadata.mimeType === "application/pdf") {
     const source = await PDFDocument.load(input.guide.bytes);
@@ -93,7 +93,7 @@ export async function createAgendaReport(input: ReportInput): Promise<Uint8Array
   } else {
     await addImagePage(pdf, input.guide.bytes, input.guide.metadata.mimeType, "GUIA DE ARRECADACAO", normal, bold);
   }
-  await addImagePage(pdf, input.finance.bytes, input.finance.metadata.mimeType, "LANCAMENTO FINANCEIRO", normal, bold);
+  await addImagePage(pdf, input.finance.bytes, input.finance.metadata.mimeType, "LANÇAMENTO FINANCEIRO", normal, bold);
   return pdf.save();
 }
 
