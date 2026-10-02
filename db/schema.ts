@@ -118,6 +118,7 @@ export const agendaSteps = sqliteTable("agenda_steps", {
   apuracaoAt: text("apuracao_at"),
   guideAt: text("guide_at"),
   financeAt: text("finance_at"),
+  receiptVerifiedAt: text("receipt_verified_at"),
 }, (table) => [index("idx_agenda_steps_month").on(table.month, table.filial)]);
 
 export const agendaAttachments = sqliteTable("agenda_attachments", {

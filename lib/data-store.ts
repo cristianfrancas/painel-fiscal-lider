@@ -117,7 +117,7 @@ export async function getAgendaData(): Promise<{ closures: AgendaPeriod[]; steps
   try {
     const [closureRows, stepRows, attachmentRows] = await Promise.all([
       env.DB.prepare("SELECT month, closed_at AS closedAt, closed_by AS closedBy, scsp_closed_at AS scspClosedAt, prrs_closed_at AS prrsClosedAt FROM agenda_periods ORDER BY month DESC").all<AgendaPeriod>(),
-      env.DB.prepare("SELECT month, filial, apuracao_at AS apuracaoAt, guide_at AS guideAt, finance_at AS financeAt FROM agenda_steps ORDER BY month DESC, filial").all<AgendaStep>(),
+      env.DB.prepare("SELECT month, filial, apuracao_at AS apuracaoAt, guide_at AS guideAt, finance_at AS financeAt, receipt_verified_at AS receiptVerifiedAt FROM agenda_steps ORDER BY month DESC, filial").all<AgendaStep>(),
       env.DB.prepare("SELECT month, filial, kind, filename, mime_type AS mimeType, size, uploaded_at AS uploadedAt FROM agenda_attachments ORDER BY month DESC, filial").all<AgendaAttachment>(),
     ]);
     return { closures: closureRows.results, steps: stepRows.results, attachments: attachmentRows.results, storageAvailable: true };
@@ -154,14 +154,14 @@ export async function closeAgendaGroup(month: string, group: AgendaGroup, user: 
     .bind(month, existing?.closedAt ?? now, existing?.closedBy ?? user, scspClosedAt, prrsClosedAt).run();
 }
 
-export async function completeAgendaStep(month: string, filial: string, step: "apuracao" | "guide" | "finance"): Promise<void> {
+export async function completeAgendaStep(month: string, filial: string, step: "apuracao" | "guide" | "finance" | "receipt"): Promise<void> {
   if (!env.DB) throw new Error("Banco de dados indisponível.");
   const now = new Date().toISOString();
   if (step === "apuracao") {
     await env.DB.prepare("INSERT INTO agenda_steps (key, month, filial, apuracao_at) VALUES (?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET apuracao_at = excluded.apuracao_at")
       .bind(`${month}|${filial}`, month, filial, now).run();
   } else {
-    const column = step === "guide" ? "guide_at" : "finance_at";
+    const column = step === "guide" ? "guide_at" : step === "finance" ? "finance_at" : "receipt_verified_at";
     await env.DB.prepare(`UPDATE agenda_steps SET ${column} = ? WHERE key = ?`)
       .bind(now, `${month}|${filial}`).run();
   }

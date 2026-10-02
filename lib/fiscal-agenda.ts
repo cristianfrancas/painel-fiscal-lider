@@ -6,7 +6,7 @@ export type AgendaPeriod = {
   month: string; closedAt: string; closedBy: string;
   scspClosedAt: string | null; prrsClosedAt: string | null;
 };
-export type AgendaStep = { month: string; filial: string; apuracaoAt: string | null; guideAt: string | null; financeAt: string | null };
+export type AgendaStep = { month: string; filial: string; apuracaoAt: string | null; guideAt: string | null; financeAt: string | null; receiptVerifiedAt: string | null };
 export type AgendaAttachmentKind = "guide" | "finance";
 export type AgendaAttachment = {
   month: string; filial: string; kind: AgendaAttachmentKind;
@@ -19,6 +19,19 @@ export function currentAgendaAttachment(attachments: AgendaAttachment[], step: A
   if (kind === "guide") return guide;
   if (!guide) return undefined;
   return attachments.find((item) => item.month === step.month && item.filial === step.filial && item.kind === "finance" && item.uploadedAt >= guide.uploadedAt);
+}
+
+export function agendaReceiptVerified(step: AgendaStep | undefined, sped: SpedResult | undefined): boolean {
+  if (!step?.receiptVerifiedAt || !step.apuracaoAt || !sped) return false;
+  const latestPrerequisite = [step.apuracaoAt, sped.importedAt, step.guideAt, step.financeAt]
+    .filter((value): value is string => Boolean(value)).sort().at(-1)!;
+  return step.receiptVerifiedAt >= latestPrerequisite;
+}
+
+export function agendaReadyForReceipt(row: AgendaRow, attachments: AgendaAttachment[], step: AgendaStep | undefined): boolean {
+  if (!row.apuracaoDone || !row.spedMatches || row.result === null) return false;
+  if (row.result >= 0) return true;
+  return row.guideDone && row.financeDone && Boolean(currentAgendaAttachment(attachments, step, "guide")) && Boolean(currentAgendaAttachment(attachments, step, "finance"));
 }
 
 export const branchStates: Record<string, string> = {

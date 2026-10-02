@@ -281,12 +281,14 @@ body {
 .toolbox-period { display: flex; flex-wrap: wrap; align-items: end; gap: 18px; }
 .toolbox-period > div:first-child { min-width: 210px; }
 .toolbox-period strong { font-size: 18px; }
-.toolbox-table { min-width: 1700px; width: 100%; border-collapse: collapse; }
+.toolbox-table { min-width: 1920px; width: 100%; border-collapse: collapse; }
 .toolbox-table thead { background: var(--muted); }
 .toolbox-table th { padding: 12px; text-align: left; font-size: 13px; }
 .toolbox-table td { padding: 14px 12px; border-bottom: 1px solid var(--border); vertical-align: top; font-size: 14px; }
 .toolbox-table td:first-child { min-width: 175px; }
 .toolbox-table td small { display: block; margin-top: 5px; color: var(--muted-foreground); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
+.toolbox-table tr.toolbox-movement-complete { background: #e1f5e8; }
+.toolbox-table tr.toolbox-movement-complete td, .toolbox-table tr.toolbox-movement-complete td small { color: #145b36; }
 .toolbox-done { display: inline-flex; align-items: center; gap: 5px; color: #0b8562; font-weight: 700; }
 .toolbox-wait { color: var(--muted-foreground); }
 .toolbox-alert { color: #c22e38 !important; font-weight: 700; }
@@ -298,7 +300,7 @@ body {
 .toolbox-form > div { flex: 1 1 210px; }
 .toolbox-form input[type=file] { max-width: 100%; min-height: 42px; padding: 7px; border: 1px solid var(--input); border-radius: 8px; background: var(--card); color: var(--foreground); font-size: 14px; }
 .toolbox-form .primary-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 42px; }
-@media (prefers-color-scheme: dark) { .toolbox-done { color: #69d2ac; } .toolbox-action { color: #a5caff; } .toolbox-alert { color: #ff8389 !important; } }
+@media (prefers-color-scheme: dark) { .toolbox-done { color: #69d2ac; } .toolbox-action { color: #a5caff; } .toolbox-alert { color: #ff8389 !important; } .toolbox-table tr.toolbox-movement-complete { background: #153d31; } .toolbox-table tr.toolbox-movement-complete td, .toolbox-table tr.toolbox-movement-complete td small { color: #d3f8e3; } }
 @media (max-width: 1040px) {
   .metric-grid, .insight-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .chart-grid { grid-template-columns: 1fr; }
