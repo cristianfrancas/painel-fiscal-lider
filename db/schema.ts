@@ -106,6 +106,8 @@ export const agendaPeriods = sqliteTable("agenda_periods", {
   month: text("month").primaryKey(),
   closedAt: text("closed_at").notNull(),
   closedBy: text("closed_by").notNull(),
+  scspClosedAt: text("scsp_closed_at"),
+  prrsClosedAt: text("prrs_closed_at"),
 });
 
 export const agendaSteps = sqliteTable("agenda_steps", {

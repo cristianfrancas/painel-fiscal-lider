@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import seed from "@/data/seed.json";
 import type { Cancellation } from "@/lib/dashboard";
 import type { FiscalLine, FiscalSummary } from "@/lib/parse-unified-sft";
-import type { AgendaAttachment, AgendaAttachmentKind, AgendaPeriod, AgendaStep } from "@/lib/fiscal-agenda";
+import { agendaGroupClosedAt, agendaGroupForState, branchStates, type AgendaAttachment, type AgendaAttachmentKind, type AgendaGroup, type AgendaPeriod, type AgendaStep } from "@/lib/fiscal-agenda";
 import type { NfeKeyRecord } from "@/lib/nfe-keys";
 
 export const branches = seed.branches as Record<string, string>;
@@ -116,7 +116,7 @@ export async function getAgendaData(): Promise<{ closures: AgendaPeriod[]; steps
   if (!env.DB) return { closures: [], steps: [], attachments: [], storageAvailable: false };
   try {
     const [closureRows, stepRows, attachmentRows] = await Promise.all([
-      env.DB.prepare("SELECT month, closed_at AS closedAt, closed_by AS closedBy FROM agenda_periods ORDER BY month DESC").all<AgendaPeriod>(),
+      env.DB.prepare("SELECT month, closed_at AS closedAt, closed_by AS closedBy, scsp_closed_at AS scspClosedAt, prrs_closed_at AS prrsClosedAt FROM agenda_periods ORDER BY month DESC").all<AgendaPeriod>(),
       env.DB.prepare("SELECT month, filial, apuracao_at AS apuracaoAt, guide_at AS guideAt, finance_at AS financeAt FROM agenda_steps ORDER BY month DESC, filial").all<AgendaStep>(),
       env.DB.prepare("SELECT month, filial, kind, filename, mime_type AS mimeType, size, uploaded_at AS uploadedAt FROM agenda_attachments ORDER BY month DESC, filial").all<AgendaAttachment>(),
     ]);
@@ -143,10 +143,15 @@ export async function saveAgendaAttachment(attachment: StoredAgendaAttachment): 
   ]);
 }
 
-export async function closeAgendaPeriod(month: string, user: string): Promise<void> {
+export async function closeAgendaGroup(month: string, group: AgendaGroup, user: string): Promise<void> {
   if (!env.DB) throw new Error("Banco de dados indisponível.");
-  await env.DB.prepare("INSERT INTO agenda_periods (month, closed_at, closed_by) VALUES (?, ?, ?) ON CONFLICT(month) DO NOTHING")
-    .bind(month, new Date().toISOString(), user).run();
+  const existing = await env.DB.prepare("SELECT month, closed_at AS closedAt, closed_by AS closedBy, scsp_closed_at AS scspClosedAt, prrs_closed_at AS prrsClosedAt FROM agenda_periods WHERE month = ?")
+    .bind(month).first<AgendaPeriod>();
+  const now = new Date().toISOString();
+  const scspClosedAt = (existing && agendaGroupClosedAt(month, "SC_SP", [existing])) || (group === "SC_SP" ? now : null);
+  const prrsClosedAt = (existing && agendaGroupClosedAt(month, "PR_RS", [existing])) || (group === "PR_RS" ? now : null);
+  await env.DB.prepare("INSERT INTO agenda_periods (month, closed_at, closed_by, scsp_closed_at, prrs_closed_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(month) DO UPDATE SET scsp_closed_at = COALESCE(agenda_periods.scsp_closed_at, excluded.scsp_closed_at), prrs_closed_at = COALESCE(agenda_periods.prrs_closed_at, excluded.prrs_closed_at)")
+    .bind(month, existing?.closedAt ?? now, existing?.closedBy ?? user, scspClosedAt, prrsClosedAt).run();
 }
 
 export async function completeAgendaStep(month: string, filial: string, step: "apuracao" | "guide" | "finance"): Promise<void> {
@@ -274,40 +279,63 @@ export async function saveUnifiedImport(
   fiscalMonth: string | null,
   fiscalRows: number,
   info: Omit<ImportLog, "id" | "uploadedAt"> & { uploadedBy: string },
-): Promise<ImportLog> {
+): Promise<ImportLog & { preservedBranches: string[] }> {
   if (!env.DB) throw new Error("Banco de dados indisponível.");
   const uploadedAt = new Date().toISOString();
   const id = crypto.randomUUID();
+  let preservedBranches: string[] = [];
   const statements = records.map((record) => env.DB!.prepare(
     "INSERT INTO uploaded_documents (key, payload, source_filename, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET payload=excluded.payload, source_filename=excluded.source_filename, updated_at=excluded.updated_at",
   ).bind(record.chave, JSON.stringify(record), info.filename, uploadedAt));
   if (fiscalMonth) {
-    // A SFT mensal é uma fotografia completa: substitui apenas a apuração daquele mês.
-    statements.push(env.DB.prepare("DELETE FROM agenda_periods WHERE month = ?").bind(fiscalMonth));
-    statements.push(env.DB.prepare("DELETE FROM agenda_steps WHERE month = ?").bind(fiscalMonth));
-    statements.push(env.DB.prepare("DELETE FROM fiscal_summaries WHERE month = ?").bind(fiscalMonth));
-    statements.push(env.DB.prepare("DELETE FROM fiscal_line_chunks WHERE month = ?").bind(fiscalMonth));
-    for (const row of fiscal) {
+    const month = fiscalMonth;
+    const closure = await env.DB.prepare("SELECT month, closed_at AS closedAt, closed_by AS closedBy, scsp_closed_at AS scspClosedAt, prrs_closed_at AS prrsClosedAt FROM agenda_periods WHERE month = ?")
+      .bind(month).first<AgendaPeriod>();
+    const branchCodes = Object.keys(branches);
+    const closedCodes = branchCodes.filter((filial) =>
+      closure && agendaGroupClosedAt(month, agendaGroupForState(branchStates[filial] ?? ""), [closure]));
+    preservedBranches = closedCodes;
+    // Reenvios do mesmo mês atualizam só filiais abertas; a SFT do mês seguinte cria outra apuração.
+    if (closedCodes.length < branchCodes.length) {
+      const closedSet = new Set(closedCodes);
+      const openClause = closedCodes.length ? ` AND filial NOT IN (${closedCodes.map(() => "?").join(", ")})` : "";
+      const openBindings = [month, ...closedCodes];
+      statements.push(env.DB.prepare(`DELETE FROM agenda_steps WHERE month = ?${openClause}`).bind(...openBindings));
+      statements.push(env.DB.prepare(`DELETE FROM fiscal_summaries WHERE month = ?${openClause}`).bind(...openBindings));
+      statements.push(env.DB.prepare("DELETE FROM fiscal_line_chunks WHERE month = ?").bind(month));
+      for (const row of fiscal.filter((item) => item.month === month && !closedSet.has(item.filial))) {
+        statements.push(env.DB.prepare(
+          "INSERT INTO fiscal_summaries (key, month, filial, direction, cfop, lines, accounting, icms_base, icms, icms_exempt, icms_other, icms_complement, ipi_base, ipi) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        ).bind(`${row.month}|${row.filial}|${row.direction}|${row.cfop}`, row.month, row.filial, row.direction, row.cfop, row.lines, row.accounting, row.icmsBase, row.icms, row.icmsExempt, row.icmsOther, row.icmsComplement, row.ipiBase, row.ipi));
+      }
+      let monthLines = fiscalLines.filter((line) => line.month === month && !closedSet.has(line.filial));
+      if (closedCodes.length) {
+        const oldChunks = await env.DB.prepare("SELECT payload FROM fiscal_line_chunks WHERE month = ? ORDER BY chunk_index")
+          .bind(month).all<{ payload: string }>();
+        const preserved: FiscalLine[] = [];
+        for (const oldChunk of oldChunks.results) {
+          const lines = JSON.parse(oldChunk.payload) as FiscalLine[];
+          preserved.push(...lines.filter((line) => closedSet.has(line.filial)));
+        }
+        monthLines = [...preserved, ...monthLines];
+      }
+      for (let index = 0; index < monthLines.length; index += 150) {
+        const chunk = monthLines.slice(index, index + 150);
+        const chunkIndex = Math.floor(index / 150);
+        statements.push(env.DB.prepare(
+          "INSERT INTO fiscal_line_chunks (key, month, chunk_index, line_count, payload) VALUES (?, ?, ?, ?, ?)",
+        ).bind(`${month}|${chunkIndex}`, month, chunkIndex, chunk.length, JSON.stringify(chunk)));
+      }
       statements.push(env.DB.prepare(
-        "INSERT INTO fiscal_summaries (key, month, filial, direction, cfop, lines, accounting, icms_base, icms, icms_exempt, icms_other, icms_complement, ipi_base, ipi) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-      ).bind(`${row.month}|${row.filial}|${row.direction}|${row.cfop}`, row.month, row.filial, row.direction, row.cfop, row.lines, row.accounting, row.icmsBase, row.icms, row.icmsExempt, row.icmsOther, row.icmsComplement, row.ipiBase, row.ipi));
+        "INSERT INTO fiscal_periods (month, filename, imported_at, rows) VALUES (?, ?, ?, ?) ON CONFLICT(month) DO UPDATE SET filename=excluded.filename, imported_at=excluded.imported_at, rows=excluded.rows",
+      ).bind(month, info.filename, uploadedAt, closedCodes.length ? monthLines.length : fiscalRows));
     }
-    for (let index = 0; index < fiscalLines.length; index += 150) {
-      const chunk = fiscalLines.slice(index, index + 150);
-      const chunkIndex = Math.floor(index / 150);
-      statements.push(env.DB.prepare(
-        "INSERT INTO fiscal_line_chunks (key, month, chunk_index, line_count, payload) VALUES (?, ?, ?, ?, ?)",
-      ).bind(`${fiscalMonth}|${chunkIndex}`, fiscalMonth, chunkIndex, chunk.length, JSON.stringify(chunk)));
-    }
-    statements.push(env.DB.prepare(
-      "INSERT INTO fiscal_periods (month, filename, imported_at, rows) VALUES (?, ?, ?, ?) ON CONFLICT(month) DO UPDATE SET filename=excluded.filename, imported_at=excluded.imported_at, rows=excluded.rows",
-    ).bind(fiscalMonth, info.filename, uploadedAt, fiscalRows));
   }
   statements.push(env.DB.prepare(
     "INSERT INTO imports (id, filename, uploaded_at, source_rows, documents, inserted, updated, uploaded_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
   ).bind(id, info.filename, uploadedAt, info.sourceRows, info.documents, info.inserted, info.updated, info.uploadedBy));
   await env.DB.batch(statements);
-  return { id, filename: info.filename, uploadedAt, sourceRows: info.sourceRows, documents: info.documents, inserted: info.inserted, updated: info.updated };
+  return { id, filename: info.filename, uploadedAt, sourceRows: info.sourceRows, documents: info.documents, inserted: info.inserted, updated: info.updated, preservedBranches };
 }
 
 export async function getNfeKeyCounts(): Promise<Record<string, number>> {

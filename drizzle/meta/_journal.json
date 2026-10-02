@@ -71,6 +71,13 @@
       "when": 1790113657228,
       "tag": "0009_giant_firestar",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1790943849784,
+      "tag": "0010_messy_oracle",
+      "breakpoints": true
     }
   ]
 }

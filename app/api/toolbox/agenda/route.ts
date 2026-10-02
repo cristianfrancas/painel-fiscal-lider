@@ -1,7 +1,7 @@
 import { getChatGPTUser } from "@/app/chatgpt-auth";
 import { isOwner } from "@/lib/access";
-import { branches, closeAgendaPeriod, completeAgendaStep, getAgendaData, getFiscalData } from "@/lib/data-store";
-import { agendaDates, agendaRows, branchStates, currentAgendaAttachment, todayInBrazil } from "@/lib/fiscal-agenda";
+import { branches, closeAgendaGroup, completeAgendaStep, getAgendaData, getFiscalData } from "@/lib/data-store";
+import { agendaDates, agendaRows, branchStates, currentAgendaAttachment, todayInBrazil, type AgendaGroup } from "@/lib/fiscal-agenda";
 
 export const dynamic = "force-dynamic";
 
@@ -14,8 +14,8 @@ export async function POST(request: Request): Promise<Response> {
   if (origin && origin !== new URL(request.url).origin) return Response.json({ error: "Origem não permitida." }, { status: 403 });
   if (!request.headers.get("content-type")?.includes("application/json")) return Response.json({ error: "Envie os dados da tarefa." }, { status: 415 });
   try {
-    const body = await request.json() as { action?: Action; month?: string; filial?: string };
-    const { action, month, filial } = body;
+    const body = await request.json() as { action?: Action; month?: string; filial?: string; group?: AgendaGroup };
+    const { action, month, filial, group } = body;
     if (!month || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month) || !["close_sft", "complete_apuracao", "confirm_guide", "complete_finance"].includes(action ?? "")) {
       return Response.json({ error: "Tarefa ou mês inválido." }, { status: 400 });
     }
@@ -23,8 +23,10 @@ export async function POST(request: Request): Promise<Response> {
     if (!fiscal.storageAvailable || !agenda.storageAvailable) return Response.json({ error: "Agenda indisponível. Tente novamente." }, { status: 503 });
     if (!fiscal.periods.some((item) => item.month === month)) return Response.json({ error: "Importe a SFT deste mês primeiro." }, { status: 409 });
     if (action === "close_sft") {
-      if (todayInBrazil() <= agendaDates(month, "PR").monthEnd) return Response.json({ error: "Confirme o fechamento após o último dia do mês de apuração." }, { status: 409 });
-      await closeAgendaPeriod(month, user.email);
+      if (group !== "SC_SP" && group !== "PR_RS") return Response.json({ error: "Grupo de filiais inválido." }, { status: 400 });
+      const readyOn = agendaDates(month, group === "SC_SP" ? "SC" : "PR").readyOn;
+      if (todayInBrazil() < readyOn) return Response.json({ error: `Este fechamento só pode ser confirmado a partir de ${readyOn.slice(8, 10)}/${readyOn.slice(5, 7)}/${readyOn.slice(0, 4)}.` }, { status: 409 });
+      await closeAgendaGroup(month, group, user.email);
       return Response.json({ ok: true });
     }
     if (!filial || !branches[filial] || !branchStates[filial]) return Response.json({ error: "Filial inválida." }, { status: 400 });

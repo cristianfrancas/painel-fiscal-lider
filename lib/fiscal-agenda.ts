@@ -1,7 +1,11 @@
 import type { FiscalBalance, FiscalPeriod, SpedResult } from "@/lib/data-store";
 import type { FiscalSummary } from "@/lib/parse-unified-sft";
 
-export type AgendaPeriod = { month: string; closedAt: string; closedBy: string };
+export type AgendaGroup = "SC_SP" | "PR_RS";
+export type AgendaPeriod = {
+  month: string; closedAt: string; closedBy: string;
+  scspClosedAt: string | null; prrsClosedAt: string | null;
+};
 export type AgendaStep = { month: string; filial: string; apuracaoAt: string | null; guideAt: string | null; financeAt: string | null };
 export type AgendaAttachmentKind = "guide" | "finance";
 export type AgendaAttachment = {
@@ -39,15 +43,30 @@ export function todayInBrazil(now = new Date()): string {
   return `${values.year}-${values.month}-${values.day}`;
 }
 
+export function agendaGroupForState(state: string): AgendaGroup {
+  return state === "SC" || state === "SP" ? "SC_SP" : "PR_RS";
+}
+
+export function agendaGroupClosedAt(month: string, group: AgendaGroup, closures: AgendaPeriod[]): string | null {
+  const closure = closures.find((item) => item.month === month);
+  if (!closure) return null;
+  const groupClosedAt = group === "SC_SP" ? closure.scspClosedAt : closure.prrsClosedAt;
+  if (groupClosedAt) return groupClosedAt;
+  if (closure.scspClosedAt || closure.prrsClosedAt) return null;
+  // Fechamentos antigos eram mensais; aproveite-os só para grupos cujo prazo já havia começado.
+  const state = group === "SC_SP" ? "SC" : "PR";
+  return todayInBrazil(new Date(closure.closedAt)) >= agendaDates(month, state).readyOn ? closure.closedAt : null;
+}
+
 export function agendaDates(month: string, state: string): { monthEnd: string; cancelUntil: string; readyOn: string; icmsDue: string; spedDue: string } {
   const [year, selectedMonth] = month.split("-").map(Number);
   const end = new Date(Date.UTC(year, selectedMonth, 0));
-  const windowDays = state === "PR" || state === "RS" ? 7 : 1;
+  const windowDays = agendaGroupForState(state) === "PR_RS" ? 7 : 1;
   const cancelUntil = new Date(end.getTime() + windowDays * 86_400_000);
   const readyOn = new Date(cancelUntil.getTime() + 86_400_000);
   return {
     monthEnd: isoDay(end), cancelUntil: isoDay(cancelUntil), readyOn: isoDay(readyOn),
-    icmsDue: isoDay(new Date(Date.UTC(year, selectedMonth, 12))),
+    icmsDue: isoDay(new Date(Date.UTC(year, selectedMonth, state === "SC" ? 10 : 12))),
     spedDue: isoDay(new Date(Date.UTC(year, selectedMonth, 20))),
   };
 }
@@ -70,10 +89,10 @@ export type AgendaRow = {
 
 export function agendaRows(month: string, branches: Record<string, string>, periods: FiscalPeriod[], summaries: FiscalSummary[], balances: FiscalBalance[], spedResults: SpedResult[], closures: AgendaPeriod[], steps: AgendaStep[], today = todayInBrazil()): AgendaRow[] {
   const period = periods.find((item) => item.month === month);
-  const periodClosed = Boolean(closures.find((item) => item.month === month));
   return Object.entries(branches).sort(([a], [b]) => a.localeCompare(b)).map(([filial, name]) => {
     const state = branchStates[filial] ?? "";
     const dates = agendaDates(month, state);
+    const periodClosed = Boolean(agendaGroupClosedAt(month, agendaGroupForState(state), closures));
     const result = fiscalResult(month, filial, summaries, balances);
     const sped = spedResults.find((item) => item.month === month && item.filial === filial);
     const spedMatches = Boolean(sped && result !== null && result === sped.credit - sped.payable);
