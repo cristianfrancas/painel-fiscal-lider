@@ -89,7 +89,7 @@ export function ToolboxDashboard({ branches, fiscal, agenda, keyCounts, isOwner,
     </div></header>
     <main className="site-container pb-16 pt-7">
       <Tabs defaultValue="agenda" className="gap-5">
-        <div className="flex flex-wrap items-end justify-between gap-4"><div><p className="section-eyebrow">ROTINA FISCAL</p><h2 className="page-title">TOOLBOX</h2><p className="toolbox-muted mt-1">Acompanhe o fechamento mensal e os arquivos de cada filial.</p></div><TabsList variant="line" className="public-tabs"><TabsTrigger value="agenda">Agenda Fiscal</TabsTrigger>{isOwner && <TabsTrigger value="chaves">Chaves SPED</TabsTrigger>}</TabsList></div>
+        <div className="flex flex-wrap items-end justify-between gap-4"><div><p className="section-eyebrow">ROTINA FISCAL</p><h2 className="page-title">TOOLBOX</h2><p className="toolbox-muted mt-1">Acompanhe o fechamento mensal e os arquivos de cada filial.</p></div><TabsList variant="line" className="public-tabs"><TabsTrigger value="agenda">Agenda Fiscal</TabsTrigger>{isOwner && <TabsTrigger value="chaves">Correção SPED</TabsTrigger>}</TabsList></div>
         <TabsContent value="agenda" className="space-y-5">
           {(!fiscal.storageAvailable || !agenda.storageAvailable) && <p className="storage-warning" role="alert">A agenda está indisponível. Tente novamente mais tarde.</p>}
           {!fiscal.periods.length && <section className="surface-card"><h3>Sem apuração mensal</h3><p className="toolbox-muted mt-2">{isOwner ? "Envie a SFT do mês em Administração para iniciar a Agenda Fiscal." : "Aguarde a SFT mensal do administrador."}</p></section>}
@@ -110,19 +110,18 @@ export function ToolboxDashboard({ branches, fiscal, agenda, keyCounts, isOwner,
           </>}
           <section className="toolbox-future-grid"><div className="surface-card"><p className="section-eyebrow">AGENDA FISCAL</p><h3>Parcelamentos</h3><p className="toolbox-muted mt-2">Função reservada para a próxima etapa.</p></div><div className="surface-card"><p className="section-eyebrow">AGENDA FISCAL</p><h3>Retidos Federais</h3><p className="toolbox-muted mt-2">Função reservada para a próxima etapa.</p></div></section>
         </TabsContent>
-        {isOwner && <TabsContent value="chaves"><ChavesPanel branches={branches} keyCounts={keyCounts} onImported={() => router.refresh()} /></TabsContent>}
+        {isOwner && <TabsContent value="chaves"><ChavesPanel branches={branches} fiscal={fiscal} agenda={agenda} keyCounts={keyCounts} onImported={() => router.refresh()} /></TabsContent>}
       </Tabs>
     </main>
   </div>;
 }
 
-function ChavesPanel({ branches, keyCounts, onImported }: { branches: Record<string, string>; keyCounts: Record<string, number> | null; onImported: () => void }) {
+function ChavesPanel({ branches, fiscal, agenda, keyCounts, onImported }: { branches: Record<string, string>; fiscal: Props["fiscal"]; agenda: Props["agenda"]; keyCounts: Record<string, number> | null; onImported: () => void }) {
   const [csv, setCsv] = useState<File | null>(null);
-  const [sped, setSped] = useState<File | null>(null);
-  const [filial, setFilial] = useState("0101");
+  const [month, setMonth] = useState(fiscal.periods[0]?.month ?? "");
   const [busy, setBusy] = useState("");
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
-  const [download, setDownload] = useState<{ url: string; filename: string } | null>(null);
+  const [download, setDownload] = useState<{ url: string; filename: string; filial: string; month: string; warning: string } | null>(null);
 
   async function uploadCsv() {
     if (!csv) return;
@@ -138,14 +137,12 @@ function ChavesPanel({ branches, keyCounts, onImported }: { branches: Record<str
     finally { setBusy(""); }
   }
 
-  async function correctSped() {
-    if (!sped) return;
-    setBusy("sped"); setFeedback(null);
+  async function correctSped(filial: string) {
+    setBusy(filial); setFeedback(null);
     if (download) URL.revokeObjectURL(download.url);
     setDownload(null);
     try {
-      const form = new FormData(); form.set("file", sped); form.set("filial", filial);
-      const response = await fetch("/api/toolbox/chaves/corrigir", { method: "POST", body: form, credentials: "same-origin" });
+      const response = await fetch("/api/toolbox/chaves/corrigir", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ month, filial }), credentials: "same-origin" });
       if (!response.ok) {
         const data = await response.json() as { error?: string };
         throw new Error(data.error ?? "Não foi possível analisar o SPED.");
@@ -153,16 +150,36 @@ function ChavesPanel({ branches, keyCounts, onImported }: { branches: Record<str
       const filled = Number(response.headers.get("x-sped-filled") ?? 0);
       const missing = Number(response.headers.get("x-sped-missing") ?? 0);
       const unmatched = Number(response.headers.get("x-sped-unmatched") ?? 0);
+      const e116Due = response.headers.get("x-sped-e116-due") ?? "";
+      const guideDue = response.headers.get("x-sped-guide-due") ?? "";
       const blob = await response.blob();
-      if (filled) setDownload({ url: URL.createObjectURL(blob), filename: `SPED_CHAVES_${sped.name.replace(/\.txt$/i, "")}.txt` });
-      setFeedback({ ok: filled > 0, text: `${filled} de ${missing} NF-e sem chave preenchidas. ${unmatched} sem correspondência no banco.${filled ? " O arquivo corrigido está pronto para baixar." : " Nenhum dado do arquivo foi alterado."}` });
+      const sped = fiscal.spedResults.find((item) => item.month === month && item.filial === filial);
+      const filename = `SPED_CORRIGIDO_${(sped?.filename ?? `${month}_${filial}`).replace(/[^a-zA-Z0-9._-]/g, "_").replace(/\.txt$/i, "")}.txt`;
+      const dueWarning = e116Due && guideDue && `${e116Due.slice(0, 2)}/${e116Due.slice(2, 4)}/${e116Due.slice(4)}` !== guideDue ? ` Atenção: o vencimento da guia é ${guideDue}; o E116 usa o dia fixo solicitado para ${filial}.` : "";
+      setDownload({ url: URL.createObjectURL(blob), filename, filial, month, warning: `${unmatched ? `${unmatched} chave(s) pendente(s). ` : ""}${dueWarning.trim()}` });
+      setFeedback({ ok: unmatched === 0 && !dueWarning, text: `${filled} de ${missing} NF-e sem chave preenchidas; ${unmatched} sem correspondência${unmatched ? " — o TXT ainda tem chaves pendentes" : ""}. Nome da empresa corrigido${e116Due ? " e E116 incluído" : ""}. Confira o TXT no PVA antes de transmitir.${dueWarning}` });
     } catch (error) { setFeedback({ ok: false, text: error instanceof Error ? error.message : "Não foi possível analisar o SPED." }); }
     finally { setBusy(""); }
   }
 
   return <div className="space-y-5">
-    <section className="surface-card"><div className="surface-heading"><div><p className="section-eyebrow">BANCO DE CHAVES</p><h3>Importar CSV geral</h3><p className="toolbox-muted mt-2">Colunas: Filial, NF, Série e Chave. O arquivo pode ter até 30 MB. Chaves já cadastradas são atualizadas pela combinação filial, série e número.</p></div><FileText size={25} className="text-[#4270ad]" /></div><div className="toolbox-form"><input type="file" aria-label="CSV geral de chaves" onChange={(event) => setCsv(event.target.files?.[0] ?? null)} disabled={Boolean(busy)} /><button type="button" className="primary-button" disabled={!csv || Boolean(busy)} onClick={() => void uploadCsv()}><Upload size={16} /> {busy === "csv" ? "Importando…" : "Importar CSV"}</button></div>{keyCounts && <p className="toolbox-muted mt-3">{Object.values(keyCounts).reduce((sum, count) => sum + count, 0).toLocaleString("pt-BR")} chaves cadastradas · {Object.entries(keyCounts).map(([code, count]) => `${branches[code] ?? code}: ${count}`).join(" · ")}</p>}</section>
-    <section className="surface-card"><div className="surface-heading"><div><p className="section-eyebrow">CORRIGIR SPED</p><h3>Preencher chaves faltantes</h3><p className="toolbox-muted mt-2">O site verifica os registros C100 de NF-e, ignora situação 02 e preserva o restante do TXT. O SPED original não é substituído.</p></div></div><div className="toolbox-form"><div><label className="filter-label" htmlFor="sped-key-branch">Filial do SPED</label><select id="sped-key-branch" className="clear-input" value={filial} onChange={(event) => { setFilial(event.target.value); if (download) URL.revokeObjectURL(download.url); setDownload(null); }}>{Object.entries(branches).map(([code, name]) => <option key={code} value={code}>{code} · {name}</option>)}</select></div><div><label className="filter-label" htmlFor="sped-key-file">Arquivo SPED</label><input id="sped-key-file" type="file" onChange={(event) => { setSped(event.target.files?.[0] ?? null); if (download) URL.revokeObjectURL(download.url); setDownload(null); }} disabled={Boolean(busy)} /></div><button type="button" className="primary-button" disabled={!sped || Boolean(busy)} onClick={() => void correctSped()}>{busy === "sped" ? "Analisando…" : "Analisar e preencher"}</button></div>{download && <a className="primary-button mt-4 inline-flex items-center gap-2" href={download.url} download={download.filename}><Download size={16} /> Baixar SPED corrigido</a>}</section>
+    <section className="surface-card">
+      <div className="surface-heading"><div><p className="section-eyebrow">BANCO DE CHAVES</p><h3>Importar SF2.csv</h3><p className="toolbox-muted mt-2">Use o relatório SF2 com as colunas Número, Série Docto., Filial e Chave NFe. Linhas sem chave são ignoradas. Um novo envio atualiza as chaves existentes e adiciona as novas.</p></div><FileText size={25} className="text-[#4270ad]" /></div>
+      <div className="toolbox-form"><input type="file" accept=".csv,text/csv" aria-label="Relatório SF2 de chaves" onChange={(event) => setCsv(event.target.files?.[0] ?? null)} disabled={Boolean(busy)} /><button type="button" className="primary-button" disabled={!csv || Boolean(busy)} onClick={() => void uploadCsv()}><Upload size={16} /> {busy === "csv" ? "Importando…" : "Importar CSV"}</button></div>
+      {keyCounts && <p className="toolbox-muted mt-3">{Object.values(keyCounts).reduce((sum, count) => sum + count, 0).toLocaleString("pt-BR")} chaves cadastradas · {Object.entries(keyCounts).map(([code, count]) => `${branches[code] ?? code}: ${count}`).join(" · ")}</p>}
+    </section>
+    <section className="surface-card">
+      <div className="surface-heading"><div><p className="section-eyebrow">POR FILIAL</p><h3>Corrigir SPED importado</h3><p className="toolbox-muted mt-2">Usa o TXT já enviado na Apuração Fiscal. A correção preenche chaves C100 de NF-e (exceto situação 02), ajusta o nome no registro 0000 e cria o E116 com código e valor da guia PDF da Agenda. O TXT original permanece intacto.</p></div></div>
+      <div className="toolbox-form"><div><label className="filter-label" htmlFor="correcao-month">Mês de apuração</label><select id="correcao-month" className="clear-input" value={month} onChange={(event) => { setMonth(event.target.value); setFeedback(null); if (download) URL.revokeObjectURL(download.url); setDownload(null); }}>{fiscal.periods.map((period) => <option key={period.month} value={period.month}>{monthLabel(period.month)}</option>)}</select></div></div>
+      {!month ? <p className="toolbox-muted mt-3">Envie primeiro a SFT do mês na Administração.</p> : <div className="admin-table-scroll mt-4"><table className="toolbox-table"><thead><tr><th>Filial</th><th>SPED da Apuração</th><th>Guia da Agenda</th><th>Chaves cadastradas</th><th>Correção</th></tr></thead><tbody>{Object.entries(branches).map(([filial, name]) => {
+        const sped = fiscal.spedResults.find((item) => item.month === month && item.filial === filial);
+        const step = agenda.steps.find((item) => item.month === month && item.filial === filial);
+        const guide = currentAgendaAttachment(agenda.attachments, step, "guide");
+        const hasGuide = sped?.payable === 0 || guide?.mimeType === "application/pdf";
+        const canCorrect = Boolean(sped?.objectKey && hasGuide);
+        return <tr key={filial}><td><strong>{filial} · {name}</strong></td><td>{sped ? <><span>{sped.filename}</span><small>{sped.objectKey ? "TXT disponível" : "Reenvie uma vez na Apuração"}</small></> : "Não enviado"}</td><td>{sped?.payable === 0 ? "Sem guia · saldo credor" : guide ? <><span>{guide.filename}</span><small>{guide.mimeType === "application/pdf" ? "PDF disponível" : "Para E116 automático, anexe PDF"}</small></> : "Aguardando guia confirmada"}</td><td>{(keyCounts?.[filial] ?? 0).toLocaleString("pt-BR")}</td><td><button type="button" className="primary-button" disabled={!canCorrect || Boolean(busy)} onClick={() => void correctSped(filial)}>{busy === filial ? "Corrigindo…" : "Corrigir"}</button>{download?.filial === filial && download.month === month && <><a className="toolbox-action mt-2 inline-flex items-center gap-1" href={download.url} download={download.filename}><Download size={15} /> Baixar TXT corrigido</a>{download.warning && <small className="toolbox-alert">{download.warning}</small>}</>}</td></tr>;
+      })}</tbody></table></div>}
+    </section>
     {feedback && <p className={feedback.ok ? "upload-success" : "upload-error"} role={feedback.ok ? "status" : "alert"}>{feedback.text}</p>}
   </div>;
 }

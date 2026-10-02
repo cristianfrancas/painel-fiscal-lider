@@ -107,7 +107,7 @@ export async function saveImport(
 
 export type FiscalPeriod = { month: string; filename: string; importedAt: string; rows: number };
 export type FiscalBalance = { month: string; filial: string; amount: number };
-export type SpedResult = { month: string; filial: string; payable: number; credit: number; cnpj: string; filename: string; importedAt: string };
+export type SpedResult = { month: string; filial: string; payable: number; credit: number; cnpj: string; filename: string; objectKey: string | null; importedAt: string };
 export type FiscalLinePage = { rows: FiscalLine[]; total: number; page: number; pageSize: number; pages: number; available: boolean };
 
 export type StoredAgendaAttachment = AgendaAttachment & { objectKey: string; uploadedBy: string };
@@ -180,7 +180,7 @@ export async function getFiscalData(): Promise<{
       env.DB.prepare("SELECT month, filial, direction, cfop, lines, accounting, icms_base AS icmsBase, icms, icms_exempt AS icmsExempt, icms_other AS icmsOther, icms_complement AS icmsComplement, ipi_base AS ipiBase, ipi FROM fiscal_summaries ORDER BY month DESC, filial, direction, cfop").all<FiscalSummary>(),
       env.DB.prepare("SELECT month, filename, imported_at AS importedAt, rows FROM fiscal_periods ORDER BY month DESC").all<FiscalPeriod>(),
       env.DB.prepare("SELECT month, filial, amount FROM fiscal_balances").all<FiscalBalance>(),
-      env.DB.prepare("SELECT month, filial, payable, credit, cnpj, filename, imported_at AS importedAt FROM sped_results ORDER BY month DESC, filial").all<SpedResult>(),
+      env.DB.prepare("SELECT month, filial, payable, credit, cnpj, filename, object_key AS objectKey, imported_at AS importedAt FROM sped_results ORDER BY month DESC, filial").all<SpedResult>(),
     ]);
     return { summaries: summaryRows.results, periods: periodRows.results, balances: balanceRows.results, spedResults: spedRows.results, storageAvailable: true };
   } catch (error) {
@@ -198,14 +198,21 @@ export async function saveFiscalBalance(month: string, filial: string, amount: n
   ]);
 }
 
-export async function saveSpedResult(result: Omit<SpedResult, "importedAt">, user: string): Promise<SpedResult> {
+export async function getSpedResult(month: string, filial: string): Promise<SpedResult | null> {
+  if (!env.DB) throw new Error("Banco de dados indisponível.");
+  return env.DB.prepare("SELECT month, filial, payable, credit, cnpj, filename, object_key AS objectKey, imported_at AS importedAt FROM sped_results WHERE key = ?")
+    .bind(`${month}|${filial}`).first<SpedResult>();
+}
+
+export async function saveSpedResult(result: Omit<SpedResult, "importedAt">, user: string, resetGuide = true): Promise<SpedResult> {
   if (!env.DB) throw new Error("Banco de dados indisponível.");
   const importedAt = new Date().toISOString();
-  await env.DB.batch([
-    env.DB.prepare("INSERT INTO sped_results (key, month, filial, payable, credit, cnpj, filename, imported_at, imported_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET payable=excluded.payable, credit=excluded.credit, cnpj=excluded.cnpj, filename=excluded.filename, imported_at=excluded.imported_at, imported_by=excluded.imported_by")
-      .bind(`${result.month}|${result.filial}`, result.month, result.filial, result.payable, result.credit, result.cnpj, result.filename, importedAt, user),
-    env.DB.prepare("UPDATE agenda_steps SET guide_at = NULL, finance_at = NULL WHERE key = ?").bind(`${result.month}|${result.filial}`),
-  ]);
+  const statements = [
+    env.DB.prepare("INSERT INTO sped_results (key, month, filial, payable, credit, cnpj, filename, object_key, imported_at, imported_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET payable=excluded.payable, credit=excluded.credit, cnpj=excluded.cnpj, filename=excluded.filename, object_key=excluded.object_key, imported_at=excluded.imported_at, imported_by=excluded.imported_by")
+      .bind(`${result.month}|${result.filial}`, result.month, result.filial, result.payable, result.credit, result.cnpj, result.filename, result.objectKey, importedAt, user),
+  ];
+  if (resetGuide) statements.push(env.DB.prepare("UPDATE agenda_steps SET guide_at = NULL, finance_at = NULL WHERE key = ?").bind(`${result.month}|${result.filial}`));
+  await env.DB.batch(statements);
   return { ...result, importedAt };
 }
 

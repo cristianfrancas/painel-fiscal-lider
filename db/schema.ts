@@ -98,6 +98,7 @@ export const spedResults = sqliteTable("sped_results", {
   credit: integer("credit").notNull(),
   cnpj: text("cnpj").notNull(),
   filename: text("filename").notNull(),
+  objectKey: text("object_key"),
   importedAt: text("imported_at").notNull(),
   importedBy: text("imported_by").notNull(),
 }, (table) => [index("idx_sped_results_month").on(table.month, table.filial)]);

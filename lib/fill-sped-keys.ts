@@ -60,3 +60,134 @@ export function fillSpedKeys(bytes: Uint8Array, filial: string, keys: Map<string
   for (const chunk of chunks) { output.set(chunk, cursor); cursor += chunk.length; }
   return { output, scanned, missing, filled, unmatched: missing - filled };
 }
+
+type Line = { start: number; end: number; contentEnd: number };
+type Patch = { start: number; end: number; data: Uint8Array };
+
+function record(bytes: Uint8Array, line: Line): string {
+  if (bytes[line.start] !== 124) return "";
+  let end = line.start + 1;
+  while (end < line.contentEnd && bytes[end] !== 124 && end - line.start <= 6) end += 1;
+  return bytes[end] === 124 ? String.fromCharCode(...bytes.subarray(line.start + 1, end)) : "";
+}
+
+function lineText(bytes: Uint8Array, line: Line): string {
+  return new TextDecoder("windows-1252").decode(bytes.subarray(line.start, line.contentEnd));
+}
+
+function amount(value: string): number {
+  if (!/^\d+(?:,\d{1,2})?$/.test(value)) throw new Error("Valor inválido no registro E110.");
+  return Math.round(Number(value.replace(",", ".")) * 100);
+}
+
+function encodedAmount(cents: number): string { return `${Math.floor(cents / 100)},${String(cents % 100).padStart(2, "0")}`; }
+
+function editBytes(bytes: Uint8Array, patches: Patch[]): Uint8Array {
+  patches.sort((a, b) => a.start - b.start || a.end - b.end);
+  const chunks: Uint8Array[] = [];
+  let previous = 0;
+  for (const patch of patches) {
+    if (patch.start < previous || patch.end < patch.start) throw new Error("As alterações do SPED se sobrepõem.");
+    chunks.push(bytes.subarray(previous, patch.start), patch.data);
+    previous = patch.end;
+  }
+  chunks.push(bytes.subarray(previous));
+  const output = new Uint8Array(chunks.reduce((sum, chunk) => sum + chunk.length, 0));
+  let cursor = 0;
+  for (const chunk of chunks) { output.set(chunk, cursor); cursor += chunk.length; }
+  return output;
+}
+
+export function finishSpedCorrection(bytes: Uint8Array, month: string, revenueCode: string | null, due: string | null, expectedPayable: number): { output: Uint8Array; e116: boolean } {
+  const encoder = new TextEncoder();
+  const patches: Patch[] = [];
+  let header: Line | null = null;
+  let e110: Line | null = null;
+  let e990: Line | null = null;
+  let nine9900: Line | null = null;
+  let nine9990: Line | null = null;
+  let nine9999: Line | null = null;
+  let e116: Line | null = null;
+  let e116Count = 0;
+  let firstNextE: Line | null = null;
+  let eCount = 0;
+  let nineCount = 0;
+  let totalCount = 0;
+  let inE = false;
+  let inNine = false;
+  const records9900: { line: Line; counted: string }[] = [];
+  for (const segment of spedLines(bytes)) {
+    const line: Line = { ...segment, contentEnd: segment.end > segment.start && bytes[segment.end - 1] === 13 ? segment.end - 1 : segment.end };
+    const reg = record(bytes, line);
+    if (!reg) continue;
+    totalCount += 1;
+    if (reg === "E001") inE = true;
+    if (inE) eCount += 1;
+    if (reg === "E990") inE = false;
+    if (reg === "9001") inNine = true;
+    if (inNine) nineCount += 1;
+    if (reg === "9990") inNine = false;
+    if (reg === "0000") header = line;
+    else if (reg === "E110") e110 = line;
+    else if (reg === "E116") { e116 = line; e116Count += 1; }
+    else if (reg === "E990") e990 = line;
+    else if (reg === "9900") records9900.push({ line, counted: lineText(bytes, line).split("|")[2] ?? "" });
+    else if (reg === "9990") nine9990 = line;
+    else if (reg === "9999") nine9999 = line;
+    if (e110 && !firstNextE && /^E[2-8]\d{2}$/.test(reg)) firstNextE = line;
+  }
+  if (!header || !e110 || !e990 || !nine9990 || !nine9999 || !records9900.length) throw new Error("O SPED não contém todos os registros de fechamento necessários para a correção.");
+  if (e116Count > 1) throw new Error("O SPED já possui vários registros E116; revise-o antes da correção automática.");
+  const headerFields = lineText(bytes, header).split("|");
+  if (headerFields[1] !== "0000") throw new Error("Registro 0000 inválido.");
+  let pipeCount = 0;
+  let nameStart = -1;
+  let nameEnd = -1;
+  for (let i = header.start; i < header.contentEnd; i += 1) {
+    if (bytes[i] !== 124) continue;
+    pipeCount += 1;
+    if (pipeCount === 6) nameStart = i + 1;
+    if (pipeCount === 7) { nameEnd = i; break; }
+  }
+  if (nameStart < 0 || nameEnd < 0) throw new Error("Nome da empresa ausente no registro 0000.");
+  patches.push({ start: nameStart, end: nameEnd, data: encoder.encode("MATERIAIS DE CONTRUCAO LIDER LTDA") });
+
+  const eFields = lineText(bytes, e110).split("|");
+  const payable = amount(eFields[13] ?? "");
+  const specialDebt = amount(eFields[15] ?? "");
+  if (payable !== expectedPayable) throw new Error("O valor E110 do SPED armazenado mudou desde a importação.");
+  if (specialDebt) throw new Error("Há débito especial no E110. O E116 requer revisão fiscal manual.");
+  if (payable > 0) {
+    if (!revenueCode || !due || !/^\d{8}$/.test(due) || !/^[0-9-]{2,12}$/.test(revenueCode)) throw new Error("Código de receita ou vencimento da guia inválido.");
+    const [year, mm] = month.split("-");
+    const value = `|E116|000|${encodedAmount(payable)}|${due}|${revenueCode}|||||${mm}${year}|`;
+    if (e116) {
+      const existing = lineText(bytes, e116).split("|");
+      if (existing[2] !== "000" || existing.slice(6, 10).some(Boolean)) throw new Error("O registro E116 existente contém outra obrigação ou dados de processo; revise-o manualmente.");
+      patches.push({ start: e116.start, end: e116.contentEnd, data: encoder.encode(value) });
+    }
+    else {
+      const target = firstNextE ?? e990;
+      const newline = bytes[header.end - 1] === 13 ? "\r\n" : "\n";
+      patches.push({ start: target.start, end: target.start, data: encoder.encode(value + newline) });
+      eCount += 1;
+      totalCount += 1;
+    }
+    nine9900 = records9900.find((item) => item.counted === "9900")?.line ?? null;
+    const countE116 = records9900.find((item) => item.counted === "E116")?.line;
+    if (!nine9900) throw new Error("Registro 9900 de fechamento ausente.");
+    if (countE116) patches.push({ start: countE116.start, end: countE116.contentEnd, data: encoder.encode("|9900|E116|1|") });
+    else {
+      const target = records9900.find((item) => item.counted > "E116")?.line ?? nine9990;
+      const newline = bytes[header.end - 1] === 13 ? "\r\n" : "\n";
+      patches.push({ start: target.start, end: target.start, data: encoder.encode(`|9900|E116|1|${newline}`) });
+      nineCount += 1;
+      totalCount += 1;
+      patches.push({ start: nine9900.start, end: nine9900.contentEnd, data: encoder.encode(`|9900|9900|${records9900.length + 1}|`) });
+    }
+    patches.push({ start: e990.start, end: e990.contentEnd, data: encoder.encode(`|E990|${eCount}|`) });
+    patches.push({ start: nine9990.start, end: nine9990.contentEnd, data: encoder.encode(`|9990|${nineCount}|`) });
+    patches.push({ start: nine9999.start, end: nine9999.contentEnd, data: encoder.encode(`|9999|${totalCount}|`) });
+  }
+  return { output: editBytes(bytes, patches), e116: payable > 0 };
+}

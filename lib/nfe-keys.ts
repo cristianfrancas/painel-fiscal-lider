@@ -62,26 +62,39 @@ export function parseNfeKeyCsv(bytes: ArrayBuffer, branches: Record<string, stri
   const first = input.split(/\r?\n/, 1)[0] ?? "";
   const delimiter = [";", ",", "\t"].sort((a, b) => first.split(b).length - first.split(a).length)[0];
   const iterator = rows(input, delimiter);
-  const header = iterator.next().value as string[] | undefined;
-  if (!header) throw new NfeKeyError("O CSV de chaves está vazio.");
+  let header: string[] | undefined;
+  let headerLine = 0;
+  for (let line = 1; line <= 20; line += 1) {
+    const candidate = iterator.next().value as string[] | undefined;
+    if (!candidate) break;
+    if (columnIndex(candidate, ["filial", "codfilial", "codigofilial", "empresa", "estabelecimento"]) >= 0 &&
+        columnIndex(candidate, ["chave", "chavenfe", "chaveacesso", "chavedeacesso", "chavedeacessonfe"]) >= 0) {
+      header = candidate;
+      headerLine = line;
+      break;
+    }
+  }
+  if (!header) throw new NfeKeyError("Não encontrei o cabeçalho com Filial e Chave NFe no CSV.");
   const filialColumn = columnIndex(header, ["filial", "codfilial", "codigofilial", "empresa", "estabelecimento"]);
   const numeroColumn = columnIndex(header, ["nf", "nnf", "numero", "numeronf", "numerodanf", "numerodanota", "numeronota", "notafiscal", "docfiscal", "documento"]);
-  const serieColumn = columnIndex(header, ["serie", "serienf"]);
+  const serieColumn = columnIndex(header, ["serie", "serienf", "seriedocto", "seriedocumento"]);
   const chaveColumn = columnIndex(header, ["chave", "chavenfe", "chaveacesso", "chavedeacesso", "chavedeacessonfe"]);
   if ([filialColumn, numeroColumn, serieColumn, chaveColumn].some((index) => index < 0)) {
     throw new NfeKeyError("O CSV precisa das colunas Filial, NF, Série e Chave. Envie o modelo para ajustarmos nomes diferentes.");
   }
   const names = new Map(Object.entries(branches).map(([code, name]) => [headerName(name), code]));
   const found = new Map<string, NfeKeyRecord>();
-  let line = 1;
+  let line = headerLine;
   for (const row of iterator) {
     line += 1;
+    const chave = (row[chaveColumn] ?? "").trim().replace(/^'|^="|"$/g, "");
+    // O relatório SF2 também contém notas sem chave; só as NF-e com chave alimentam o banco.
+    if (!chave) continue;
     const rawFilial = row[filialColumn]?.trim() ?? "";
     const candidateCode = rawFilial.match(/^(\d{3,4})(?:\D|$)/)?.[1].padStart(4, "0") ?? "";
     const filial = branches[rawFilial] ? rawFilial : branches[candidateCode] ? candidateCode : names.get(headerName(rawFilial)) ?? "";
     const serie = normalizeNumber(row[serieColumn] ?? "");
     const numero = normalizeNumber(row[numeroColumn] ?? "");
-    const chave = (row[chaveColumn] ?? "").trim().replace(/^'|^="|"$/g, "");
     if (!filial || !serie || !numero || !validNfeKey(chave)) throw new NfeKeyError(`Filial, NF, série ou chave inválida na linha ${line}.`);
     if (normalizeNumber(chave.slice(22, 25)) !== serie || normalizeNumber(chave.slice(25, 34)) !== numero) {
       throw new NfeKeyError(`A chave da linha ${line} não corresponde à série e ao número da NF.`);
