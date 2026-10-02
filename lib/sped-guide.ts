@@ -61,13 +61,11 @@ export async function readSpedGuide(bytes: Uint8Array, state: string, month: str
     principal = foundNumber(text, /Valor da Receita\s*\(R\$\)\s*([\d.,]+)/i, "o valor da receita");
     guideDue = text.match(/Vencimento Original\s*(\d{2}\/\d{2}\/\d{4})/i)?.[1] ?? null;
   } else if (state === "SC") {
-    revenueCode = foundNumber(text, /Receita\s+(\d{4})\s*-\s*ICMS Normal/i, "o código de receita");
+    revenueCode = "144910014";
     principal = foundNumber(text, /Principal\s*([\d.,]+)/i, "o valor principal");
-    guideDue = text.match(/Pagar este documento ate\s+\w+\/\d{4}\s+(\d{2}\/\d{2}\/\d{4})/i)?.[1] ?? null;
   } else if (state === "RS") {
-    revenueCode = foundNumber(text, /Codigo\s+(\d{3})\s+Destinatario/i, "o código de receita");
+    revenueCode = "0221";
     principal = foundNumber(text, /Total Valor R\$\s*([\d.,]+)/i, "o valor da guia");
-    guideDue = text.match(/Data Vencimento\s*(\d{2}\/\d{2}\/\d{4})/i)?.[1] ?? null;
   } else if (state === "SP") {
     revenueCode = foundNumber(text, /Codigo de Receita[^\d]*(\d{3}-\d)/i, "o código de receita");
     principal = foundNumber(text, /R\$\s*([\d.,]+)\s+09\s*-\s*Valor da Receita/i, "o valor da receita");
