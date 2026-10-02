@@ -1,4 +1,4 @@
-export type SpedGuide = { revenueCode: string; principal: number; guideDue: string | null };
+export type SpedGuide = { revenueCode: string; principal: number };
 
 function money(value: string): number {
   const normalized = value.replaceAll(".", "").replace(",", ".");
@@ -55,11 +55,9 @@ export async function readSpedGuide(bytes: Uint8Array, state: string, month: str
   }
   let revenueCode = "";
   let principal = "";
-  let guideDue: string | null = null;
   if (state === "PR") {
-    revenueCode = foundNumber(text, /(\d{4})\s*-\s*Regime Mensal de Apuracao/i, "o código de receita");
+    revenueCode = "1015";
     principal = foundNumber(text, /Valor da Receita\s*\(R\$\)\s*([\d.,]+)/i, "o valor da receita");
-    guideDue = text.match(/Vencimento Original\s*(\d{2}\/\d{2}\/\d{4})/i)?.[1] ?? null;
   } else if (state === "SC") {
     revenueCode = "144910014";
     principal = foundNumber(text, /Principal\s*([\d.,]+)/i, "o valor principal");
@@ -67,11 +65,10 @@ export async function readSpedGuide(bytes: Uint8Array, state: string, month: str
     revenueCode = "0221";
     principal = foundNumber(text, /Total Valor R\$\s*([\d.,]+)/i, "o valor da guia");
   } else if (state === "SP") {
-    revenueCode = foundNumber(text, /Codigo de Receita[^\d]*(\d{3}-\d)/i, "o código de receita");
+    revenueCode = "046-2";
     principal = foundNumber(text, /R\$\s*([\d.,]+)\s+09\s*-\s*Valor da Receita/i, "o valor da receita");
-    guideDue = text.match(/07\s*-\s*Data de Vencimento\s*(\d{2}\/\d{2}\/\d{4})/i)?.[1] ?? null;
   } else throw new Error("Estado da filial não reconhecido.");
-  return { revenueCode, principal: money(principal), guideDue };
+  return { revenueCode, principal: money(principal) };
 }
 
 export function e116Due(month: string, state: string): string {

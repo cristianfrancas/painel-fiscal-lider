@@ -31,7 +31,6 @@ export async function POST(request: Request): Promise<Response> {
       return Response.json({ error: "O TXT original não corresponde ao resumo importado. Reenvie o SPED." }, { status: 409 });
     }
     let revenueCode: string | null = null;
-    let guideDue: string | null = null;
     const state = branchStates[filial];
     if (parsed.payable > 0) {
       const [agenda, attachment] = await Promise.all([getAgendaData(), getAgendaAttachment(month, filial, "guide")]);
@@ -47,7 +46,6 @@ export async function POST(request: Request): Promise<Response> {
         return Response.json({ error: "O valor principal da guia não confere com o ICMS a recolher no E110. Revise a guia e a apuração." }, { status: 409 });
       }
       revenueCode = guide.revenueCode;
-      guideDue = guide.guideDue;
     }
     const cleaned = removeUnkeyedCanceledNfes(bytes);
     const keys = await findNfeKeys(missingSpedKeyIds(cleaned.output, filial));
@@ -67,7 +65,6 @@ export async function POST(request: Request): Promise<Response> {
       "x-sped-removed-lines": String(cleaned.removedLines),
       "x-sped-e116": String(result.e116),
       "x-sped-e116-due": due ?? "",
-      "x-sped-guide-due": guideDue ?? "",
     } });
   } catch (error) {
     if (error instanceof Error && /^(Registro |A data |CNPJ |Valor |O SPED |O período |O valor |O registro |Não consegui |A inscrição |O CNPJ |Para criar |Estado |Código |Nome |Há débito |As alterações )/.test(error.message)) {

@@ -152,13 +152,11 @@ function ChavesPanel({ branches, fiscal, agenda, keyCounts, onImported }: { bran
       const unmatched = Number(response.headers.get("x-sped-unmatched") ?? 0);
       const canceledRemoved = Number(response.headers.get("x-sped-canceled-removed") ?? 0);
       const e116Due = response.headers.get("x-sped-e116-due") ?? "";
-      const guideDue = response.headers.get("x-sped-guide-due") ?? "";
       const blob = await response.blob();
       const sped = fiscal.spedResults.find((item) => item.month === month && item.filial === filial);
       const filename = `SPED_CORRIGIDO_${(sped?.filename ?? `${month}_${filial}`).replace(/[^a-zA-Z0-9._-]/g, "_").replace(/\.txt$/i, "")}.txt`;
-      const dueWarning = e116Due && guideDue && `${e116Due.slice(0, 2)}/${e116Due.slice(2, 4)}/${e116Due.slice(4)}` !== guideDue ? ` Atenção: o vencimento da guia é ${guideDue}; o E116 usa o dia fixo solicitado para ${filial}.` : "";
-      setDownload({ url: URL.createObjectURL(blob), filename, filial, month, warning: `${unmatched ? `${unmatched} chave(s) pendente(s). ` : ""}${dueWarning.trim()}` });
-      setFeedback({ ok: unmatched === 0 && !dueWarning, text: `${canceledRemoved} NF-e sem chave na situação 02 removidas da cópia corrigida. ${filled} de ${missing} outras NF-e sem chave preenchidas; ${unmatched} sem correspondência${unmatched ? " — o TXT ainda tem chaves pendentes" : ""}. Nome da empresa corrigido${e116Due ? " e E116 incluído" : ""}. Confira a exclusão com o responsável fiscal e valide o TXT no PVA antes de transmitir.${dueWarning}` });
+      setDownload({ url: URL.createObjectURL(blob), filename, filial, month, warning: unmatched ? `${unmatched} chave(s) pendente(s).` : "" });
+      setFeedback({ ok: unmatched === 0, text: `${canceledRemoved} NF-e sem chave na situação 02 removidas da cópia corrigida. ${filled} de ${missing} outras NF-e sem chave preenchidas; ${unmatched} sem correspondência${unmatched ? " — o TXT ainda tem chaves pendentes" : ""}. Nome da empresa corrigido${e116Due ? " e E116 incluído" : ""}. Confira a exclusão com o responsável fiscal e valide o TXT no PVA antes de transmitir.` });
     } catch (error) { setFeedback({ ok: false, text: error instanceof Error ? error.message : "Não foi possível analisar o SPED." }); }
     finally { setBusy(""); }
   }
@@ -170,7 +168,7 @@ function ChavesPanel({ branches, fiscal, agenda, keyCounts, onImported }: { bran
       {keyCounts && <p className="toolbox-muted mt-3">{Object.values(keyCounts).reduce((sum, count) => sum + count, 0).toLocaleString("pt-BR")} chaves cadastradas · {Object.entries(keyCounts).map(([code, count]) => `${branches[code] ?? code}: ${count}`).join(" · ")}</p>}
     </section>
     <section className="surface-card">
-      <div className="surface-heading"><div><p className="section-eyebrow">POR FILIAL</p><h3>Corrigir SPED importado</h3><p className="toolbox-muted mt-2">Usa o TXT já enviado na Apuração Fiscal. Na cópia para download, remove NF-e C100 sem chave na situação 02 e seus registros dependentes, recalcula os totalizadores, preenche as demais chaves e ajusta o nome no registro 0000. No E116 de SC e RS, usa o código informado para cada estado e confere o valor com a guia PDF da Agenda; PR e SP seguem a regra atual. O TXT original permanece intacto. A exclusão deve ser conferida pelo responsável fiscal antes da transmissão.</p></div></div>
+      <div className="surface-heading"><div><p className="section-eyebrow">POR FILIAL</p><h3>Corrigir SPED importado</h3><p className="toolbox-muted mt-2">Usa o TXT já enviado na Apuração Fiscal. Na cópia para download, remove NF-e C100 sem chave na situação 02 e seus registros dependentes, recalcula os totalizadores, preenche as demais chaves e ajusta o nome no registro 0000. No E116, usa o código informado para cada estado e confere o valor com a guia PDF da Agenda. O TXT original permanece intacto. A exclusão deve ser conferida pelo responsável fiscal antes da transmissão.</p></div></div>
       <div className="toolbox-form"><div><label className="filter-label" htmlFor="correcao-month">Mês de apuração</label><select id="correcao-month" className="clear-input" value={month} onChange={(event) => { setMonth(event.target.value); setFeedback(null); if (download) URL.revokeObjectURL(download.url); setDownload(null); }}>{fiscal.periods.map((period) => <option key={period.month} value={period.month}>{monthLabel(period.month)}</option>)}</select></div></div>
       {!month ? <p className="toolbox-muted mt-3">Envie primeiro a SFT do mês na Administração.</p> : <div className="admin-table-scroll mt-4"><table className="toolbox-table"><thead><tr><th>Filial</th><th>SPED da Apuração</th><th>Guia da Agenda</th><th>Chaves cadastradas</th><th>Correção</th></tr></thead><tbody>{Object.entries(branches).map(([filial, name]) => {
         const sped = fiscal.spedResults.find((item) => item.month === month && item.filial === filial);
