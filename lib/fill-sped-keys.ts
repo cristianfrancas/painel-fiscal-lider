@@ -186,7 +186,8 @@ export function finishSpedCorrection(bytes: Uint8Array, month: string, revenueCo
       patches.push({ start: nine9900.start, end: nine9900.contentEnd, data: encoder.encode(`|9900|9900|${records9900.length + 1}|`) });
     }
     patches.push({ start: e990.start, end: e990.contentEnd, data: encoder.encode(`|E990|${eCount}|`) });
-    patches.push({ start: nine9990.start, end: nine9990.contentEnd, data: encoder.encode(`|9990|${nineCount}|`) });
+    // O 9999 também integra QTD_LIN_9, embora fique fora do bloco 9.
+    patches.push({ start: nine9990.start, end: nine9990.contentEnd, data: encoder.encode(`|9990|${nineCount + 1}|`) });
     patches.push({ start: nine9999.start, end: nine9999.contentEnd, data: encoder.encode(`|9999|${totalCount}|`) });
   }
   return { output: editBytes(bytes, patches), e116: payable > 0 };
