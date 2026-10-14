@@ -25,7 +25,7 @@ export async function POST(request: Request): Promise<Response> {
     const period = await env.DB.prepare("SELECT active_import_id AS importId, finalized_at AS finalizedAt FROM retidos_periods WHERE month = ?")
       .bind(month).first<{ importId: string; finalizedAt: string | null }>();
     if (!period?.finalizedAt) return Response.json({ error: "Finalize a apuração antes de anexar o ISS." }, { status: 409 });
-    const entry = await env.DB.prepare("SELECT key FROM retidos_entries WHERE import_id = ? AND invoice_key = ? AND tributo = 'ISS'")
+    const entry = await env.DB.prepare("SELECT key FROM retidos_entries WHERE import_id = ? AND invoice_key = ? AND tributo = 'ISS' AND iss_ignored_at IS NULL")
       .bind(period.importId, invoiceKey).first();
     if (!entry) return Response.json({ error: "Não encontrei o ISS desta nota na apuração." }, { status: 404 });
     const bytes = new Uint8Array(await file.arrayBuffer());

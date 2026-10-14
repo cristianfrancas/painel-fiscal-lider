@@ -2,7 +2,7 @@ import { getChatGPTUser } from "@/app/chatgpt-auth";
 import { isOwner } from "@/lib/access";
 import { branches } from "@/lib/data-store";
 import { parseSd1, Sd1Error } from "@/lib/retidos-sd1";
-import { completeRetidoIss, finalizeRetidos, markInssDctf, RetidosStoreError, saveRetidoCompany, saveSd1Import } from "@/lib/retidos-store";
+import { completeRetidoIss, finalizeRetidos, markInssDctf, RetidosStoreError, saveRetidoCompany, saveSd1Import, setRetidoIssIgnored } from "@/lib/retidos-store";
 
 export const dynamic = "force-dynamic";
 
@@ -64,6 +64,11 @@ export async function PATCH(request: Request): Promise<Response> {
       const city = body.city.trim().replace(/\s+/g, " ");
       if (city.length < 2 || city.length > 100) return Response.json({ error: "Informe a cidade do ISS (2 a 100 caracteres)." }, { status: 400 });
       await completeRetidoIss(body.month, body.invoiceKey, city);
+    } else if (body.action === "iss_ignore" || body.action === "iss_restore") {
+      if (typeof body.invoiceKey !== "string" || !body.invoiceKey.startsWith(`${body.month}|`) || body.invoiceKey.length > 300) {
+        return Response.json({ error: "Nota fiscal inválida." }, { status: 400 });
+      }
+      await setRetidoIssIgnored(body.month, body.invoiceKey, body.action === "iss_ignore", user.email);
     } else return Response.json({ error: "Ação inválida." }, { status: 400 });
     return Response.json({ ok: true }, { headers: noStore });
   } catch (error) {

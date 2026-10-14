@@ -31,7 +31,7 @@ export async function getRetidosData(): Promise<RetidosData> {
   try {
     const [periods, entries, guides, issGuides] = await Promise.all([
       env.DB.prepare("SELECT month, filename, imported_at AS importedAt, source_rows AS sourceRows, invoice_count AS invoiceCount, inss_rows AS inssRows, inss_amount AS inssAmount, finalized_at AS finalizedAt, inss_dctf_at AS inssDctfAt FROM retidos_periods ORDER BY month DESC").all<RetidosPeriod>(),
-      env.DB.prepare("SELECT e.invoice_key AS invoiceKey, e.month, e.filial, e.fornecedor, e.loja, e.documento, e.serie, e.data_emissao AS dataEmissao, e.data_digitacao AS dataDigitacao, e.tributo, e.codigo, e.amount, e.company_name AS companyName, e.iss_city AS issCity, e.iss_completed_at AS issCompletedAt FROM retidos_entries e JOIN retidos_periods p ON p.month = e.month AND p.active_import_id = e.import_id ORDER BY e.month DESC, e.filial, e.documento, e.tributo").all<RetidoEntry>(),
+      env.DB.prepare("SELECT e.invoice_key AS invoiceKey, e.month, e.filial, e.fornecedor, e.loja, e.documento, e.serie, e.data_emissao AS dataEmissao, e.data_digitacao AS dataDigitacao, e.tributo, e.codigo, e.amount, e.company_name AS companyName, e.iss_city AS issCity, e.iss_completed_at AS issCompletedAt, e.iss_ignored_at AS issIgnoredAt FROM retidos_entries e JOIN retidos_periods p ON p.month = e.month AND p.active_import_id = e.import_id ORDER BY e.month DESC, e.filial, e.documento, e.tributo").all<RetidoEntry>(),
       env.DB.prepare("SELECT month, filename, csrf_amount AS csrfAmount, irrf_amount AS irrfAmount, verified_at AS verifiedAt FROM retidos_guides ORDER BY month DESC").all<RetidosGuide>(),
       env.DB.prepare("SELECT month, invoice_key AS invoiceKey, filename, uploaded_at AS uploadedAt FROM retidos_iss_guides ORDER BY month DESC").all<RetidosIssGuide>(),
     ]);
@@ -106,8 +106,18 @@ export async function completeRetidoIss(month: string, invoiceKey: string, city:
   const guide = await env.DB.prepare("SELECT invoice_key FROM retidos_iss_guides WHERE month = ? AND invoice_key = ?")
     .bind(month, invoiceKey).first();
   if (!guide) throw new RetidosStoreError("Anexe a guia de ISS desta nota antes de concluí-la.");
-  const result = await env.DB.prepare("UPDATE retidos_entries SET iss_city = ?, iss_completed_at = COALESCE(iss_completed_at, ?) WHERE import_id = ? AND invoice_key = ? AND tributo = 'ISS'")
+  const result = await env.DB.prepare("UPDATE retidos_entries SET iss_city = ?, iss_completed_at = COALESCE(iss_completed_at, ?) WHERE import_id = ? AND invoice_key = ? AND tributo = 'ISS' AND iss_ignored_at IS NULL")
     .bind(city, new Date().toISOString(), period.activeImportId, invoiceKey).run();
+  if (!result.meta.changes) throw new RetidosStoreError("Linha de ISS não encontrada ou já ignorada nesta apuração.");
+}
+
+export async function setRetidoIssIgnored(month: string, invoiceKey: string, ignored: boolean, username: string): Promise<void> {
+  if (!env.DB) throw new Error("Banco de dados indisponível.");
+  const period = await env.DB.prepare("SELECT active_import_id AS activeImportId, finalized_at AS finalizedAt FROM retidos_periods WHERE month = ?")
+    .bind(month).first<{ activeImportId: string; finalizedAt: string | null }>();
+  if (!period?.finalizedAt) throw new RetidosStoreError("Finalize a apuração antes de alterar o ISS.");
+  const result = await env.DB.prepare("UPDATE retidos_entries SET iss_ignored_at = ?, iss_ignored_by = ?, iss_completed_at = NULL WHERE import_id = ? AND invoice_key = ? AND tributo = 'ISS'")
+    .bind(ignored ? new Date().toISOString() : null, ignored ? username : null, period.activeImportId, invoiceKey).run();
   if (!result.meta.changes) throw new RetidosStoreError("Linha de ISS não encontrada nesta apuração.");
 }
 

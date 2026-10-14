@@ -5,7 +5,7 @@ import { isOwner } from "@/lib/access";
 
 export const dynamic = "force-dynamic";
 
-type ReportEntry = { invoiceKey: string; filial: string; documento: string; serie: string; tributo: "ISS" | "IRRF" | "CSRF"; codigo: string; amount: number; companyName: string; issCity: string; issCompletedAt: string | null };
+type ReportEntry = { invoiceKey: string; filial: string; documento: string; serie: string; tributo: "ISS" | "IRRF" | "CSRF"; codigo: string; amount: number; companyName: string; issCity: string; issCompletedAt: string | null; issIgnoredAt: string | null };
 
 const ascii = (value: string) => value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^\x20-\x7e]/g, " ");
 const money = (cents: number) => new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(cents / 100);
@@ -22,14 +22,14 @@ export async function GET(request: Request): Promise<Response> {
     if (!period?.finalizedAt) return Response.json({ error: "Finalize a apuração antes de gerar o resumo." }, { status: 409 });
     if (period.inssAmount > 0 && !period.inssDctfAt) return Response.json({ error: "Marque a DCTF como entregue antes de gerar o PDF final." }, { status: 409 });
     const [entryRows, combined, issRows] = await Promise.all([
-      env.DB.prepare("SELECT invoice_key AS invoiceKey, filial, documento, serie, tributo, codigo, amount, company_name AS companyName, iss_city AS issCity, iss_completed_at AS issCompletedAt FROM retidos_entries WHERE import_id = ? AND tributo IN ('ISS', 'IRRF', 'CSRF') ORDER BY tributo, filial, documento")
+      env.DB.prepare("SELECT invoice_key AS invoiceKey, filial, documento, serie, tributo, codigo, amount, company_name AS companyName, iss_city AS issCity, iss_completed_at AS issCompletedAt, iss_ignored_at AS issIgnoredAt FROM retidos_entries WHERE import_id = ? AND tributo IN ('ISS', 'IRRF', 'CSRF') ORDER BY tributo, filial, documento")
         .bind(period.importId).all<ReportEntry>(),
       env.DB.prepare("SELECT object_key AS objectKey, csrf_amount AS csrfAmount, irrf_amount AS irrfAmount FROM retidos_guides WHERE month = ?")
         .bind(month).first<{ objectKey: string; csrfAmount: number; irrfAmount: number }>(),
       env.DB.prepare("SELECT invoice_key AS invoiceKey, object_key AS objectKey FROM retidos_iss_guides WHERE month = ?")
         .bind(month).all<{ invoiceKey: string; objectKey: string }>(),
     ]);
-    const entries = entryRows.results;
+    const entries = entryRows.results.filter((entry) => entry.tributo !== "ISS" || !entry.issIgnoredAt);
     const totals = { ISS: 0, IRRF: 0, CSRF: 0 };
     for (const entry of entries) totals[entry.tributo] += entry.amount;
     if ((totals.IRRF || totals.CSRF) && (!combined || combined.irrfAmount !== totals.IRRF || combined.csrfAmount !== totals.CSRF)) {

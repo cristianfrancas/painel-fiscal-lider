@@ -16,6 +16,7 @@ export type RetidoEntry = {
   companyName: string;
   issCity?: string;
   issCompletedAt?: string | null;
+  issIgnoredAt?: string | null;
 };
 
 export type ParsedSd1 = {

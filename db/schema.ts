@@ -178,6 +178,8 @@ export const retidosEntries = sqliteTable("retidos_entries", {
   companyName: text("company_name").notNull().default(""),
   issCity: text("iss_city").notNull().default(""),
   issCompletedAt: text("iss_completed_at"),
+  issIgnoredAt: text("iss_ignored_at"),
+  issIgnoredBy: text("iss_ignored_by"),
 }, (table) => [index("idx_retidos_entries_import").on(table.importId), index("idx_retidos_entries_invoice").on(table.importId, table.invoiceKey)]);
 
 export const retidosGuides = sqliteTable("retidos_guides", {
