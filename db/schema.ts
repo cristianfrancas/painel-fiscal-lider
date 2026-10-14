@@ -143,3 +143,35 @@ export const nfeKeys = sqliteTable("nfe_keys", {
   sourceFilename: text("source_filename").notNull(),
   updatedAt: text("updated_at").notNull(),
 });
+
+export const retidosPeriods = sqliteTable("retidos_periods", {
+  month: text("month").primaryKey(),
+  activeImportId: text("active_import_id").notNull(),
+  filename: text("filename").notNull(),
+  importedAt: text("imported_at").notNull(),
+  importedBy: text("imported_by").notNull(),
+  sourceRows: integer("source_rows").notNull(),
+  invoiceCount: integer("invoice_count").notNull(),
+  inssRows: integer("inss_rows").notNull(),
+  inssAmount: integer("inss_amount").notNull(),
+  finalizedAt: text("finalized_at"),
+  finalizedBy: text("finalized_by"),
+});
+
+export const retidosEntries = sqliteTable("retidos_entries", {
+  key: text("key").primaryKey(),
+  importId: text("import_id").notNull(),
+  month: text("month").notNull(),
+  invoiceKey: text("invoice_key").notNull(),
+  filial: text("filial").notNull(),
+  fornecedor: text("fornecedor").notNull(),
+  loja: text("loja").notNull(),
+  documento: text("documento").notNull(),
+  serie: text("serie").notNull(),
+  dataEmissao: text("data_emissao").notNull(),
+  dataDigitacao: text("data_digitacao").notNull(),
+  tributo: text("tributo").notNull(),
+  codigo: text("codigo").notNull(),
+  amount: integer("amount").notNull(),
+  companyName: text("company_name").notNull().default(""),
+}, (table) => [index("idx_retidos_entries_import").on(table.importId), index("idx_retidos_entries_invoice").on(table.importId, table.invoiceKey)]);
