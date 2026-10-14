@@ -14,7 +14,7 @@ export default async function ToolboxPage() {
     getFiscalData(), getAgendaData(), actor.owner ? getNfeKeyCounts().catch((error) => {
       console.error("Não foi possível ler o banco de chaves:", error);
       return null;
-    }) : Promise.resolve(null), actor.owner ? getRetidosData() : Promise.resolve({ periods: [], entries: [], storageAvailable: true }),
+    }) : Promise.resolve(null), actor.owner ? getRetidosData() : Promise.resolve({ periods: [], entries: [], guides: [], issGuides: [], storageAvailable: true }),
   ]);
   return <ToolboxDashboard branches={branches} fiscal={fiscal} agenda={agenda} keyCounts={keyCounts} retidos={retidos}
     isOwner={actor.owner} userEmail={actor.username} signOutPath={actor.signOutPath} />;

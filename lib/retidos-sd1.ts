@@ -14,6 +14,8 @@ export type RetidoEntry = {
   codigo: string;
   amount: number;
   companyName: string;
+  issCity?: string;
+  issCompletedAt?: string | null;
 };
 
 export type ParsedSd1 = {

@@ -10,27 +10,35 @@ export type RetidosPeriod = {
   inssRows: number;
   inssAmount: number;
   finalizedAt: string | null;
+  inssDctfAt: string | null;
 };
+
+export type RetidosGuide = { month: string; filename: string; csrfAmount: number; irrfAmount: number; verifiedAt: string };
+export type RetidosIssGuide = { month: string; invoiceKey: string; filename: string; uploadedAt: string };
 
 export type RetidosData = {
   periods: RetidosPeriod[];
   entries: RetidoEntry[];
+  guides: RetidosGuide[];
+  issGuides: RetidosIssGuide[];
   storageAvailable: boolean;
 };
 
 export class RetidosStoreError extends Error {}
 
 export async function getRetidosData(): Promise<RetidosData> {
-  if (!env.DB) return { periods: [], entries: [], storageAvailable: false };
+  if (!env.DB) return { periods: [], entries: [], guides: [], issGuides: [], storageAvailable: false };
   try {
-    const [periods, entries] = await Promise.all([
-      env.DB.prepare("SELECT month, filename, imported_at AS importedAt, source_rows AS sourceRows, invoice_count AS invoiceCount, inss_rows AS inssRows, inss_amount AS inssAmount, finalized_at AS finalizedAt FROM retidos_periods ORDER BY month DESC").all<RetidosPeriod>(),
-      env.DB.prepare("SELECT e.invoice_key AS invoiceKey, e.month, e.filial, e.fornecedor, e.loja, e.documento, e.serie, e.data_emissao AS dataEmissao, e.data_digitacao AS dataDigitacao, e.tributo, e.codigo, e.amount, e.company_name AS companyName FROM retidos_entries e JOIN retidos_periods p ON p.month = e.month AND p.active_import_id = e.import_id ORDER BY e.month DESC, e.filial, e.documento, e.tributo").all<RetidoEntry>(),
+    const [periods, entries, guides, issGuides] = await Promise.all([
+      env.DB.prepare("SELECT month, filename, imported_at AS importedAt, source_rows AS sourceRows, invoice_count AS invoiceCount, inss_rows AS inssRows, inss_amount AS inssAmount, finalized_at AS finalizedAt, inss_dctf_at AS inssDctfAt FROM retidos_periods ORDER BY month DESC").all<RetidosPeriod>(),
+      env.DB.prepare("SELECT e.invoice_key AS invoiceKey, e.month, e.filial, e.fornecedor, e.loja, e.documento, e.serie, e.data_emissao AS dataEmissao, e.data_digitacao AS dataDigitacao, e.tributo, e.codigo, e.amount, e.company_name AS companyName, e.iss_city AS issCity, e.iss_completed_at AS issCompletedAt FROM retidos_entries e JOIN retidos_periods p ON p.month = e.month AND p.active_import_id = e.import_id ORDER BY e.month DESC, e.filial, e.documento, e.tributo").all<RetidoEntry>(),
+      env.DB.prepare("SELECT month, filename, csrf_amount AS csrfAmount, irrf_amount AS irrfAmount, verified_at AS verifiedAt FROM retidos_guides ORDER BY month DESC").all<RetidosGuide>(),
+      env.DB.prepare("SELECT month, invoice_key AS invoiceKey, filename, uploaded_at AS uploadedAt FROM retidos_iss_guides ORDER BY month DESC").all<RetidosIssGuide>(),
     ]);
-    return { periods: periods.results, entries: entries.results, storageAvailable: true };
+    return { periods: periods.results, entries: entries.results, guides: guides.results, issGuides: issGuides.results, storageAvailable: true };
   } catch (error) {
     console.error("Falha ao ler Retidos Federais:", error);
-    return { periods: [], entries: [], storageAvailable: false };
+    return { periods: [], entries: [], guides: [], issGuides: [], storageAvailable: false };
   }
 }
 
@@ -79,4 +87,49 @@ export async function saveRetidoCompany(month: string, invoiceKey: string, compa
   const result = await env.DB.prepare("UPDATE retidos_entries SET company_name = ? WHERE import_id = ? AND invoice_key = ?")
     .bind(companyName, period.activeImportId, invoiceKey).run();
   if (!result.meta.changes) throw new RetidosStoreError("Nota fiscal não encontrada nesta apuração.");
+}
+
+export async function markInssDctf(month: string, username: string): Promise<void> {
+  if (!env.DB) throw new Error("Banco de dados indisponível.");
+  const period = await env.DB.prepare("SELECT finalized_at AS finalizedAt, inss_amount AS inssAmount FROM retidos_periods WHERE month = ?")
+    .bind(month).first<{ finalizedAt: string | null; inssAmount: number }>();
+  if (!period?.finalizedAt || period.inssAmount <= 0) throw new RetidosStoreError("Finalize a apuração com INSS antes de marcar a DCTF como entregue.");
+  await env.DB.prepare("UPDATE retidos_periods SET inss_dctf_at = COALESCE(inss_dctf_at, ?), inss_dctf_by = COALESCE(inss_dctf_by, ?) WHERE month = ?")
+    .bind(new Date().toISOString(), username, month).run();
+}
+
+export async function completeRetidoIss(month: string, invoiceKey: string, city: string): Promise<void> {
+  if (!env.DB) throw new Error("Banco de dados indisponível.");
+  const period = await env.DB.prepare("SELECT active_import_id AS activeImportId, finalized_at AS finalizedAt FROM retidos_periods WHERE month = ?")
+    .bind(month).first<{ activeImportId: string; finalizedAt: string | null }>();
+  if (!period?.finalizedAt) throw new RetidosStoreError("Finalize a apuração antes de concluir o ISS.");
+  const guide = await env.DB.prepare("SELECT invoice_key FROM retidos_iss_guides WHERE month = ? AND invoice_key = ?")
+    .bind(month, invoiceKey).first();
+  if (!guide) throw new RetidosStoreError("Anexe a guia de ISS desta nota antes de concluí-la.");
+  const result = await env.DB.prepare("UPDATE retidos_entries SET iss_city = ?, iss_completed_at = COALESCE(iss_completed_at, ?) WHERE import_id = ? AND invoice_key = ? AND tributo = 'ISS'")
+    .bind(city, new Date().toISOString(), period.activeImportId, invoiceKey).run();
+  if (!result.meta.changes) throw new RetidosStoreError("Linha de ISS não encontrada nesta apuração.");
+}
+
+export async function saveRetidoIssGuide(month: string, invoiceKey: string, objectKey: string, filename: string, username: string): Promise<string | null> {
+  if (!env.DB) throw new Error("Banco de dados indisponível.");
+  const previous = await env.DB.prepare("SELECT object_key AS objectKey FROM retidos_iss_guides WHERE invoice_key = ?")
+    .bind(invoiceKey).first<{ objectKey: string }>();
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO retidos_iss_guides (invoice_key, month, object_key, filename, uploaded_at, uploaded_by) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(invoice_key) DO UPDATE SET object_key=excluded.object_key, filename=excluded.filename, uploaded_at=excluded.uploaded_at, uploaded_by=excluded.uploaded_by")
+      .bind(invoiceKey, month, objectKey, filename, new Date().toISOString(), username),
+    env.DB.prepare("UPDATE retidos_entries SET iss_completed_at = NULL WHERE month = ? AND invoice_key = ? AND tributo = 'ISS'")
+      .bind(month, invoiceKey),
+  ]);
+  return previous?.objectKey ?? null;
+}
+
+export async function saveRetidosGuide(month: string, objectKey: string, filename: string, csrfAmount: number, irrfAmount: number, username: string): Promise<string | null> {
+  if (!env.DB) throw new Error("Banco de dados indisponível.");
+  const previous = await env.DB.prepare("SELECT object_key AS objectKey FROM retidos_guides WHERE month = ?")
+    .bind(month).first<{ objectKey: string }>();
+  const now = new Date().toISOString();
+  await env.DB.prepare("INSERT INTO retidos_guides (month, object_key, filename, csrf_amount, irrf_amount, verified_at, verified_by) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(month) DO UPDATE SET object_key=excluded.object_key, filename=excluded.filename, csrf_amount=excluded.csrf_amount, irrf_amount=excluded.irrf_amount, verified_at=excluded.verified_at, verified_by=excluded.verified_by")
+    .bind(month, objectKey, filename, csrfAmount, irrfAmount, now, username).run();
+  return previous?.objectKey ?? null;
 }

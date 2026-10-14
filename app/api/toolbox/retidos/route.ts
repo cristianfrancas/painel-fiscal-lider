@@ -2,7 +2,7 @@ import { getChatGPTUser } from "@/app/chatgpt-auth";
 import { isOwner } from "@/lib/access";
 import { branches } from "@/lib/data-store";
 import { parseSd1, Sd1Error } from "@/lib/retidos-sd1";
-import { finalizeRetidos, RetidosStoreError, saveRetidoCompany, saveSd1Import } from "@/lib/retidos-store";
+import { completeRetidoIss, finalizeRetidos, markInssDctf, RetidosStoreError, saveRetidoCompany, saveSd1Import } from "@/lib/retidos-store";
 
 export const dynamic = "force-dynamic";
 
@@ -44,7 +44,7 @@ export async function PATCH(request: Request): Promise<Response> {
   if (!request.headers.get("content-type")?.includes("application/json")) return Response.json({ error: "Envie os dados em JSON." }, { status: 415 });
   if (Number(request.headers.get("content-length") ?? 0) > 8_000) return Response.json({ error: "Dados excedem o limite." }, { status: 413 });
   try {
-    const body = await request.json() as { action?: string; month?: string; invoiceKey?: string; companyName?: string };
+    const body = await request.json() as { action?: string; month?: string; invoiceKey?: string; companyName?: string; city?: string };
     if (!body.month || !/^\d{4}-(0[1-9]|1[0-2])$/.test(body.month)) return Response.json({ error: "Mês inválido." }, { status: 400 });
     if (body.action === "finalize") {
       await finalizeRetidos(body.month, user.email);
@@ -55,6 +55,15 @@ export async function PATCH(request: Request): Promise<Response> {
       const companyName = body.companyName.trim().replace(/\s+/g, " ");
       if (companyName.length > 180) return Response.json({ error: "O nome da empresa deve ter até 180 caracteres." }, { status: 400 });
       await saveRetidoCompany(body.month, body.invoiceKey, companyName);
+    } else if (body.action === "inss_dctf") {
+      await markInssDctf(body.month, user.email);
+    } else if (body.action === "iss_complete") {
+      if (typeof body.invoiceKey !== "string" || !body.invoiceKey.startsWith(`${body.month}|`) || body.invoiceKey.length > 300 || typeof body.city !== "string") {
+        return Response.json({ error: "Nota fiscal ou cidade inválida." }, { status: 400 });
+      }
+      const city = body.city.trim().replace(/\s+/g, " ");
+      if (city.length < 2 || city.length > 100) return Response.json({ error: "Informe a cidade do ISS (2 a 100 caracteres)." }, { status: 400 });
+      await completeRetidoIss(body.month, body.invoiceKey, city);
     } else return Response.json({ error: "Ação inválida." }, { status: 400 });
     return Response.json({ ok: true }, { headers: noStore });
   } catch (error) {

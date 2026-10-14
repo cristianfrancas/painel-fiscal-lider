@@ -313,7 +313,15 @@ body {
 .retidos-totals > div { display: flex; flex-direction: column; gap: 5px; padding: 13px 15px; border: 1px solid var(--border); border-radius: 9px; background: var(--muted); }
 .retidos-totals small { color: var(--muted-foreground); font-size: 12px; }
 .retidos-totals strong { font-size: 18px; }
+.retidos-actions { display: grid; gap: 12px; }
+.retidos-action-card { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 15px; padding: 15px; border: 1px solid var(--border); border-radius: 9px; }
+.retidos-action-card p { max-width: 700px; font-size: 13px; }
+.retidos-iss-action { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 185px; }
+.retidos-iss-action .clear-input { min-width: 185px; }
+.retidos-table tr.retidos-verified { background: #e1f5e8; }
+.retidos-table tr.retidos-verified td { color: #145b36; }
 @media (prefers-color-scheme: dark) { .toolbox-done { color: #69d2ac; } .toolbox-action { color: #a5caff; } .toolbox-alert { color: #ff8389 !important; } .toolbox-table tr.toolbox-movement-complete { background: #153d31; } .toolbox-table tr.toolbox-movement-complete td, .toolbox-table tr.toolbox-movement-complete td small { color: #d3f8e3; } }
+@media (prefers-color-scheme: dark) { .retidos-table tr.retidos-verified { background: #153d31; } .retidos-table tr.retidos-verified td { color: #d3f8e3; } }
 @media (max-width: 1040px) {
   .metric-grid, .insight-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .chart-grid { grid-template-columns: 1fr; }

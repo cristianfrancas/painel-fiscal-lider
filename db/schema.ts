@@ -156,6 +156,8 @@ export const retidosPeriods = sqliteTable("retidos_periods", {
   inssAmount: integer("inss_amount").notNull(),
   finalizedAt: text("finalized_at"),
   finalizedBy: text("finalized_by"),
+  inssDctfAt: text("inss_dctf_at"),
+  inssDctfBy: text("inss_dctf_by"),
 });
 
 export const retidosEntries = sqliteTable("retidos_entries", {
@@ -174,4 +176,25 @@ export const retidosEntries = sqliteTable("retidos_entries", {
   codigo: text("codigo").notNull(),
   amount: integer("amount").notNull(),
   companyName: text("company_name").notNull().default(""),
+  issCity: text("iss_city").notNull().default(""),
+  issCompletedAt: text("iss_completed_at"),
 }, (table) => [index("idx_retidos_entries_import").on(table.importId), index("idx_retidos_entries_invoice").on(table.importId, table.invoiceKey)]);
+
+export const retidosGuides = sqliteTable("retidos_guides", {
+  month: text("month").primaryKey(),
+  objectKey: text("object_key").notNull(),
+  filename: text("filename").notNull(),
+  csrfAmount: integer("csrf_amount").notNull(),
+  irrfAmount: integer("irrf_amount").notNull(),
+  verifiedAt: text("verified_at").notNull(),
+  verifiedBy: text("verified_by").notNull(),
+});
+
+export const retidosIssGuides = sqliteTable("retidos_iss_guides", {
+  invoiceKey: text("invoice_key").primaryKey(),
+  month: text("month").notNull(),
+  objectKey: text("object_key").notNull(),
+  filename: text("filename").notNull(),
+  uploadedAt: text("uploaded_at").notNull(),
+  uploadedBy: text("uploaded_by").notNull(),
+}, (table) => [index("idx_retidos_iss_guides_month").on(table.month)]);
