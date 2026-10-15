@@ -200,3 +200,32 @@ export const retidosIssGuides = sqliteTable("retidos_iss_guides", {
   uploadedAt: text("uploaded_at").notNull(),
   uploadedBy: text("uploaded_by").notNull(),
 }, (table) => [index("idx_retidos_iss_guides_month").on(table.month)]);
+
+export const parcelamentos = sqliteTable("parcelamentos", {
+  id: text("id").primaryKey(),
+  month: text("month").notNull(),
+  agency: text("agency").notNull(),
+  branch: text("branch").notNull(),
+  reference: text("reference").notNull(),
+  installment: text("installment").notNull(),
+  dueDate: text("due_date").notNull(),
+  principal: integer("principal").notNull(),
+  interest: integer("interest").notNull(),
+  fine: integer("fine").notNull(),
+  status: text("status").notNull(),
+  guideUrl: text("guide_url").notNull(),
+  createdAt: text("created_at").notNull(),
+  createdBy: text("created_by").notNull(),
+}, (table) => [index("idx_parcelamentos_month").on(table.month)]);
+
+export const parcelamentoAttachments = sqliteTable("parcelamento_attachments", {
+  key: text("key").primaryKey(),
+  rowId: text("row_id").notNull(),
+  kind: text("kind").notNull(),
+  objectKey: text("object_key").notNull(),
+  filename: text("filename").notNull(),
+  mimeType: text("mime_type").notNull(),
+  size: integer("size").notNull(),
+  uploadedAt: text("uploaded_at").notNull(),
+  uploadedBy: text("uploaded_by").notNull(),
+}, (table) => [index("idx_parcelamento_attachments_row").on(table.rowId)]);
