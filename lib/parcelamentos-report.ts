@@ -51,9 +51,18 @@ export async function createParcelamentosReport(month: string, rows: ReportRow[]
     rule();
   }
 
-  nextPage();
-  draw("DOCUMENTOS ANEXADOS", margin, 14, bold, blue); y -= 20;
-  draw("Cada guia e print financeiro aparece nas paginas seguintes, agrupados por parcela.", margin, 9, normal, muted); y -= 15;
+  const hasDocuments = rows.some((item) => item.guide || item.finance);
+  if (hasDocuments) {
+    nextPage();
+    draw("DOCUMENTOS ANEXADOS", margin, 14, bold, blue); y -= 20;
+    draw("Guias e prints financeiros nas paginas seguintes, na ordem abaixo.", margin, 9, normal, muted); y -= 23;
+    for (const { row, guide, finance } of rows) {
+      if (!guide && !finance) continue;
+      room(45);
+      draw(`${row.branch} | ${row.reference} | ${row.installment}`, margin, 10, bold); y -= 15;
+      draw(`Guia: ${guide?.metadata.filename ?? "nao anexada"}  |  Financeiro: ${finance?.metadata.filename ?? "nao anexado"}`, margin, 8, normal, muted); y -= 22;
+    }
+  }
   for (const { row, guide, finance } of rows) {
     for (const [kind, item] of [["GUIA", guide], ["LANCAMENTO FINANCEIRO", finance]] as const) {
       if (!item) continue;
