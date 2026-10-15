@@ -4,15 +4,16 @@ import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Check, Download, ExternalLink, Plus, Upload } from "lucide-react";
 import { monthLabel } from "@/lib/dashboard";
-import { attachmentFor, GUIDE_URLS, parcelamentoTotal, type ParcelamentosData, type ParcelamentoRow } from "@/lib/parcelamentos-model";
+import { attachmentFor, GUIDE_URLS, isAutomaticDebit, isClosedParcelamentoMonth, parcelamentoDocumentationComplete, parcelamentoTotal, type ParcelamentosData, type ParcelamentoRow } from "@/lib/parcelamentos-model";
 
 type FormValues = {
   agency: string; branch: string; reference: string; installment: string; dueDate: string;
   principal: string; interest: string; fine: string; status: string; guideUrl: string;
 };
 
-const emptyForm: FormValues = { agency: "SEFAZ SC", branch: "", reference: "", installment: "", dueDate: "", principal: "", interest: "0,00", fine: "0,00", status: "EM DIA", guideUrl: GUIDE_URLS["SEFAZ SC"] };
+const emptyForm: FormValues = { agency: "SEFAZ SC", branch: "", reference: "", installment: "", dueDate: "2026-10-30", principal: "", interest: "0,00", fine: "0,00", status: "EM DIA", guideUrl: GUIDE_URLS["SEFAZ SC"] };
 const money = (cents: number) => `R$ ${(cents / 100).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const moneyInput = (cents: number) => (cents / 100).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const date = (value: string) => `${value.slice(8, 10)}/${value.slice(5, 7)}/${value.slice(0, 4)}`;
 function cents(value: string): number {
   const normalized = value.trim().includes(",") ? value.trim().replace(/\./g, "").replace(",", ".") : value.trim();
@@ -26,11 +27,14 @@ export function ParcelamentosPanel({ data, isOwner }: { data: ParcelamentosData;
   const [month, setMonth] = useState(months[0] ?? "");
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState<FormValues>(emptyForm);
+  const [editing, setEditing] = useState<{ row: ParcelamentoRow; dueDate: string; principal: string; interest: string; fine: string } | null>(null);
   const [busy, setBusy] = useState("");
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const rows = data.rows.filter((row) => row.month === month).sort((a, b) => a.branch.localeCompare(b.branch, "pt-BR") || a.reference.localeCompare(b.reference, "pt-BR"));
   const total = rows.reduce((sum, row) => sum + parcelamentoTotal(row), 0);
-  const complete = rows.filter((row) => attachmentFor(data.attachments, row.id, "guide") && attachmentFor(data.attachments, row.id, "finance")).length;
+  const complete = rows.filter((row) => parcelamentoDocumentationComplete(row, data.attachments)).length;
+  const hasEstimates = rows.some((row) => row.source === "estimativa");
+  const closed = isClosedParcelamentoMonth(month);
   const set = (field: keyof FormValues, value: string) => setForm((current) => ({ ...current, [field]: value }));
 
   async function addRow(event: React.FormEvent<HTMLFormElement>) {
@@ -61,6 +65,27 @@ export function ParcelamentosPanel({ data, isOwner }: { data: ParcelamentosData;
     finally { setBusy(""); }
   }
 
+  async function confirmEstimate(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!editing) return;
+    setBusy("confirm"); setNotice(null);
+    try {
+      const payload = { id: editing.row.id, dueDate: editing.dueDate, principal: cents(editing.principal), interest: cents(editing.interest), fine: cents(editing.fine) };
+      const response = await fetch("/api/toolbox/parcelamentos", { method: "PUT", headers: { "content-type": "application/json" }, credentials: "same-origin", body: JSON.stringify(payload) });
+      const result = await response.json() as { ok?: boolean; error?: string };
+      if (!response.ok || !result.ok) throw new Error(result.error ?? "Não foi possível confirmar o valor.");
+      setEditing(null);
+      setNotice({ ok: true, text: "Valor e vencimento confirmados. Agora você pode anexar a guia e o print financeiro." });
+      router.refresh();
+    } catch (error) { setNotice({ ok: false, text: error instanceof Error ? error.message : "Não foi possível confirmar o valor." }); }
+    finally { setBusy(""); }
+  }
+
+  function startEditing(row: ParcelamentoRow) {
+    setEditing({ row, dueDate: row.dueDate, principal: moneyInput(row.principal), interest: moneyInput(row.interest), fine: moneyInput(row.fine) });
+    setShowForm(false); setNotice(null);
+  }
+
   async function downloadReport() {
     if (!month) return;
     setBusy("pdf"); setNotice(null);
@@ -76,13 +101,22 @@ export function ParcelamentosPanel({ data, isOwner }: { data: ParcelamentosData;
   }
 
   return <div className="space-y-5">
-    <section className="surface-card"><div className="surface-heading"><div><p className="section-eyebrow">TOOLBOX · PARCELAMENTOS</p><h3>Controle mensal de parcelas</h3><p className="toolbox-muted mt-2">Os cinco lançamentos da planilha foram mantidos como setembro/2026. As duas linhas de Joinville, embora tenham a mesma referência, permanecem separadas. Valores futuros não são calculados automaticamente: cadastre cada nova parcela com seu valor atualizado.</p></div></div>
+    <section className="surface-card"><div className="surface-heading"><div><p className="section-eyebrow">TOOLBOX · PARCELAMENTOS</p><h3>Controle mensal de parcelas</h3><p className="toolbox-muted mt-2">Setembro está fechado e pago. Outubro já vem preenchido com uma previsão baseada na variação mensal dos juros de julho a setembro; principal e multa permanecem iguais. Confirme vencimento e valores no portal da guia antes de anexá-la. A RFB em débito automático dispensa guia e print financeiro.</p></div></div>
       {!data.storageAvailable && <p className="storage-warning mt-3" role="alert">O armazenamento está indisponível. Os dados da planilha aparecem somente para consulta; cadastros e anexos estão bloqueados.</p>}
-      <div className="toolbox-period mt-4"><div><label className="filter-label" htmlFor="parcelamentos-month">Mês do vencimento</label><select id="parcelamentos-month" className="clear-input" value={month} onChange={(event) => { setMonth(event.target.value); setNotice(null); }}>{months.map((value) => <option key={value} value={value}>{monthLabel(value)}</option>)}</select></div><div><strong>{rows.length} lançamentos · {money(total)}</strong><p className="toolbox-muted">{complete} de {rows.length} com guia e print financeiro</p></div></div>
+      <div className="toolbox-period mt-4"><div><label className="filter-label" htmlFor="parcelamentos-month">Mês do vencimento</label><select id="parcelamentos-month" className="clear-input" value={month} onChange={(event) => { setMonth(event.target.value); setEditing(null); setNotice(null); }}>{months.map((value) => <option key={value} value={value}>{monthLabel(value)}</option>)}</select></div><div><strong>{rows.length} lançamentos · {hasEstimates ? "Total previsto" : "Total"} {money(total)}</strong><p className="toolbox-muted">{closed ? "Mês fechado e pago" : `${complete} de ${rows.length} sem anexos pendentes`}</p></div></div>
+      {closed && <p className="upload-success mt-4">Setembro/2026 está fechado e pago. Os lançamentos permanecem apenas para consulta.</p>}
+      {hasEstimates && <p className="storage-warning mt-4">Valores e vencimento de outubro são estimativas históricas, não guias oficiais. Confirme as parcelas de SC e PR antes de anexar documentos. O valor da RFB foi mantido pela repetição no histórico, mas segue como previsto.</p>}
       <div className="toolbox-form mt-4">{isOwner && <button type="button" className="primary-button" disabled={!data.storageAvailable || Boolean(busy)} onClick={() => setShowForm((value) => !value)}><Plus size={16} /> Novo parcelamento</button>}<button type="button" className="toolbox-action inline-flex items-center gap-2" disabled={!rows.length || !data.storageAvailable || Boolean(busy)} onClick={() => void downloadReport()}><Download size={15} /> {busy === "pdf" ? "Gerando PDF…" : "Baixar PDF consolidado"}</button></div>
-      <p className="toolbox-muted mt-3">O PDF reúne todos os lançamentos do mês, seguidos das guias e prints já anexados. Se faltar algum anexo, ele será identificado como pendente no resumo.</p>
+      <p className="toolbox-muted mt-3">O PDF reúne os lançamentos do mês e os anexos disponíveis. Débito automático da RFB e mês fechado aparecem como dispensados de anexos; valores ainda estimados são identificados como prévia.</p>
     </section>
     {notice && <p className={notice.ok ? "upload-success" : "upload-error"} role={notice.ok ? "status" : "alert"}>{notice.text}</p>}
+    {isOwner && editing && <section className="surface-card"><p className="section-eyebrow">CONFERÊNCIA COM A GUIA OFICIAL</p><h3>{editing.row.agency} · {editing.row.branch} · Parcela {editing.row.installment}</h3><p className="toolbox-muted mt-2">A previsão está preenchida. Se a guia tiver outro valor ou vencimento, corrija abaixo; se estiver igual, apenas confirme. O PDF usará os valores confirmados.</p><form className="parcelamentos-form mt-4" onSubmit={(event) => void confirmEstimate(event)}>
+      <label>Vencimento<input className="clear-input" type="date" required value={editing.dueDate} onChange={(event) => setEditing((current) => current && { ...current, dueDate: event.target.value })} /></label>
+      <label>Valor da parcela (R$)<input className="clear-input" required inputMode="decimal" value={editing.principal} onChange={(event) => setEditing((current) => current && { ...current, principal: event.target.value })} /></label>
+      <label>Juros (R$)<input className="clear-input" required inputMode="decimal" value={editing.interest} onChange={(event) => setEditing((current) => current && { ...current, interest: event.target.value })} /></label>
+      <label>Multa (R$)<input className="clear-input" required inputMode="decimal" value={editing.fine} onChange={(event) => setEditing((current) => current && { ...current, fine: event.target.value })} /></label>
+      <div className="parcelamentos-wide flex gap-3"><button className="primary-button" disabled={Boolean(busy)} type="submit">{busy === "confirm" ? "Salvando…" : "Confirmar valores"}</button><button className="toolbox-action" type="button" onClick={() => setEditing(null)}>Cancelar</button></div>
+    </form></section>}
     {isOwner && showForm && <section className="surface-card"><p className="section-eyebrow">CADASTRO</p><h3>Novo parcelamento ou nova parcela</h3><form className="parcelamentos-form mt-4" onSubmit={(event) => void addRow(event)}>
       <label>Órgão<select className="clear-input" value={form.agency} onChange={(event) => { const agency = event.target.value; setForm((current) => ({ ...current, agency, guideUrl: GUIDE_URLS[agency] ?? "" })); }}><option>SEFAZ SC</option><option>SEFAZ PR</option><option>SEFAZ RS</option><option>SEFAZ SP</option><option>RFB</option><option>OUTRO</option></select></label>
       <label>Filial<input className="clear-input" required maxLength={100} value={form.branch} onChange={(event) => set("branch", event.target.value)} placeholder="LAR JOINVILLE" /></label>
@@ -100,7 +134,20 @@ export function ParcelamentosPanel({ data, isOwner }: { data: ParcelamentosData;
       <div className="admin-table-scroll mt-4"><table className="parcelamentos-table"><thead><tr><th>Órgão / filial</th><th>Referência</th><th>Parcela / vencimento</th><th>Valor</th><th>Status</th><th>Gerar guia</th><th>Guia anexada</th><th>LANÇAMENTO FINANCEIRO</th></tr></thead><tbody>{rows.map((row) => {
         const guide = attachmentFor(data.attachments, row.id, "guide");
         const finance = attachmentFor(data.attachments, row.id, "finance");
-        return <tr key={row.id} className={guide && finance ? "parcelamentos-complete" : undefined}><td><strong>{row.agency}</strong><small>{row.branch}</small></td><td>{row.reference}<small>{row.source === "planilha" ? "Planilha original" : "Cadastrado no site"}</small></td><td><strong>{row.installment}</strong><small>{date(row.dueDate)}</small></td><td><strong>{money(parcelamentoTotal(row))}</strong><small>Parcela {money(row.principal)} · Juros {money(row.interest)} · Multa {money(row.fine)}</small></td><td>{row.status}</td><td>{row.guideUrl ? <a className="toolbox-action inline-flex items-center gap-1" href={row.guideUrl} target="_blank" rel="noopener noreferrer"><ExternalLink size={14} /> Abrir portal</a> : <span className="toolbox-wait">Link não informado</span>}</td><td>{guide ? <span className="toolbox-done"><Check size={14} /> {guide.filename}</span> : <span className="toolbox-wait">Pendente</span>}{isOwner && <label className="toolbox-action mt-2 inline-flex cursor-pointer items-center gap-1"><Upload size={14} /> {guide ? "Substituir guia" : "Anexar guia"}<input className="sr-only" type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" disabled={Boolean(busy) || !data.storageAvailable} onChange={(event) => { const file = event.target.files?.[0] ?? null; event.target.value = ""; void upload(row, "guide", file); }} /></label>}</td><td>{finance ? <span className="toolbox-done"><Check size={14} /> {finance.filename}</span> : <span className="toolbox-wait">Pendente</span>}{isOwner && <label className="toolbox-action mt-2 inline-flex cursor-pointer items-center gap-1"><Upload size={14} /> {finance ? "Substituir print" : "Anexar print"}<input className="sr-only" type="file" accept=".png,.jpg,.jpeg,image/png,image/jpeg" disabled={Boolean(busy) || !data.storageAvailable} onChange={(event) => { const file = event.target.files?.[0] ?? null; event.target.value = ""; void upload(row, "finance", file); }} /></label>}</td></tr>;
+        const automatic = isAutomaticDebit(row);
+        const estimated = row.source === "estimativa";
+        const canAttach = isOwner && !closed && !automatic && !estimated;
+        const sourceLabel = { planilha: "Planilha original", estimativa: "Estimativa histórica", ajustado: "Valor confirmado", cadastro: "Cadastrado no site" }[row.source];
+        return <tr key={row.id} className={!automatic && (closed || (guide && finance)) ? "parcelamentos-complete" : undefined}>
+          <td><strong>{row.agency}</strong><small>{row.branch}</small></td>
+          <td>{row.reference}<small>{sourceLabel}</small></td>
+          <td><strong>{row.installment}</strong><small>{estimated ? "Vencimento previsto: " : ""}{date(row.dueDate)}</small></td>
+          <td><strong>{estimated ? "Previsto: " : ""}{money(parcelamentoTotal(row))}</strong><small>Parcela {money(row.principal)} · Juros {money(row.interest)} · Multa {money(row.fine)}</small>{isOwner && !closed && !automatic && (estimated || row.source === "ajustado") && <button className="toolbox-action mt-2" type="button" onClick={() => startEditing(row)}>{estimated ? "Confirmar valores" : "Corrigir valores"}</button>}</td>
+          <td>{closed ? "PAGO · FECHADO" : row.status}</td>
+          <td>{closed ? <span className="toolbox-done">Mês fechado</span> : automatic ? <span className="toolbox-done">Débito automático</span> : row.guideUrl ? <a className="toolbox-action inline-flex items-center gap-1" href={row.guideUrl} target="_blank" rel="noopener noreferrer"><ExternalLink size={14} /> Abrir portal</a> : <span className="toolbox-wait">Link não informado</span>}</td>
+          <td>{closed || automatic ? <span className="toolbox-done">Dispensada</span> : estimated ? <span className="toolbox-wait">Confirme os valores primeiro</span> : <>{guide ? <span className="toolbox-done"><Check size={14} /> {guide.filename}</span> : <span className="toolbox-wait">Pendente</span>}{canAttach && <label className="toolbox-action mt-2 inline-flex cursor-pointer items-center gap-1"><Upload size={14} /> {guide ? "Substituir guia" : "Anexar guia"}<input className="sr-only" type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" disabled={Boolean(busy) || !data.storageAvailable} onChange={(event) => { const file = event.target.files?.[0] ?? null; event.target.value = ""; void upload(row, "guide", file); }} /></label>}</>}</td>
+          <td>{closed || automatic ? <span className="toolbox-done">Dispensado</span> : estimated ? <span className="toolbox-wait">Confirme os valores primeiro</span> : <>{finance ? <span className="toolbox-done"><Check size={14} /> {finance.filename}</span> : <span className="toolbox-wait">Pendente</span>}{canAttach && <label className="toolbox-action mt-2 inline-flex cursor-pointer items-center gap-1"><Upload size={14} /> {finance ? "Substituir print" : "Anexar print"}<input className="sr-only" type="file" accept=".png,.jpg,.jpeg,image/png,image/jpeg" disabled={Boolean(busy) || !data.storageAvailable} onChange={(event) => { const file = event.target.files?.[0] ?? null; event.target.value = ""; void upload(row, "finance", file); }} /></label>}</>}</td>
+        </tr>;
       })}</tbody></table>{!rows.length && <p className="toolbox-muted p-4">Não há parcelamentos neste mês.</p>}</div>
     </section>
   </div>;

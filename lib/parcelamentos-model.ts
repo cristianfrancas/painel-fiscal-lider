@@ -1,7 +1,7 @@
 export type ParcelamentoRow = {
   id: string; month: string; agency: string; branch: string; reference: string; installment: string;
   dueDate: string; principal: number; interest: number; fine: number; status: string; guideUrl: string;
-  source: "planilha" | "cadastro";
+  source: "planilha" | "estimativa" | "ajustado" | "cadastro";
 };
 
 export type ParcelamentoAttachment = {
@@ -26,6 +26,39 @@ export const SEED_PARCELAMENTOS: ParcelamentoRow[] = [
   { id: "planilha-2026-09-14", month: "2026-09", agency: "SEFAZ PR", branch: "LAR CURITIBA", reference: "21.055638-9", installment: "09/24", dueDate: "2026-09-30", principal: 1053032, interest: 194021, fine: 105303, status: "EM DIA", guideUrl: GUIDE_URLS["SEFAZ PR"], source: "planilha" },
   { id: "planilha-2026-09-18", month: "2026-09", agency: "RFB", branch: "LAR MATRIZ", reference: "0211.00012.0111364214.25-01", installment: "12/60", dueDate: "2026-09-30", principal: 243028, interest: 10766, fine: 0, status: "DEB AUTOMÁTICO", guideUrl: GUIDE_URLS.RFB, source: "planilha" },
 ];
+
+const JULY_INTEREST: Record<string, number> = {
+  "planilha-2026-09-7": 23918,
+  "planilha-2026-09-8": 2392,
+  "planilha-2026-09-13": 28724,
+  "planilha-2026-09-14": 167264,
+  "planilha-2026-09-18": 10766,
+};
+
+function nextInstallment(value: string): string {
+  const [current, total] = value.split("/").map(Number);
+  return `${String(current + 1).padStart(2, "0")}/${total}`;
+}
+
+// Prévia aprovada pelo administrador: julho → setembro cobre dois meses.
+// Apenas os juros avançam pela variação mensal média; principal/multa ficam constantes.
+// O vencimento é uma previsão e deve ser conferido com a guia oficial.
+export const OCTOBER_ESTIMATES: ParcelamentoRow[] = SEED_PARCELAMENTOS.map((row) => ({
+  ...row,
+  id: `prev-2026-10-${row.id}`,
+  month: "2026-10",
+  installment: nextInstallment(row.installment),
+  dueDate: "2026-10-30",
+  interest: row.interest + Math.round((row.interest - JULY_INTEREST[row.id]) / 2),
+  source: "estimativa",
+}));
+
+export const CLOSED_PARCELAMENTO_MONTHS = new Set(["2026-09"]);
+export const isClosedParcelamentoMonth = (month: string) => CLOSED_PARCELAMENTO_MONTHS.has(month);
+export const isAutomaticDebit = (row: ParcelamentoRow) => row.agency === "RFB" && /D[ÉE]B\s+AUTOM[ÁA]TICO/i.test(row.status);
+export function parcelamentoDocumentationComplete(row: ParcelamentoRow, attachments: ParcelamentoAttachment[]): boolean {
+  return isClosedParcelamentoMonth(row.month) || isAutomaticDebit(row) || Boolean(attachmentFor(attachments, row.id, "guide") && attachmentFor(attachments, row.id, "finance"));
+}
 
 export function parcelamentoTotal(row: ParcelamentoRow): number { return row.principal + row.interest + row.fine; }
 export function attachmentFor(attachments: ParcelamentoAttachment[], rowId: string, kind: "guide" | "finance") {

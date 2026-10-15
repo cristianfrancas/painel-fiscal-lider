@@ -3,6 +3,7 @@ import { PDFDocument } from "pdf-lib";
 import { getChatGPTUser } from "@/app/chatgpt-auth";
 import { isOwner } from "@/lib/access";
 import { getParcelamentoAttachment, getParcelamentoRow, saveParcelamentoAttachment } from "@/lib/parcelamentos";
+import { isAutomaticDebit, isClosedParcelamentoMonth } from "@/lib/parcelamentos-model";
 
 export const dynamic = "force-dynamic";
 
@@ -28,6 +29,9 @@ export async function POST(request: Request): Promise<Response> {
     if (typeof rowId !== "string" || !/^[a-zA-Z0-9-]{1,90}$/.test(rowId) || (kind !== "guide" && kind !== "finance") || !(file instanceof File)) return Response.json({ error: "Parcelamento ou arquivo inválido." }, { status: 400 });
     const row = await getParcelamentoRow(rowId);
     if (!row) return Response.json({ error: "Parcelamento não encontrado." }, { status: 404 });
+    if (isClosedParcelamentoMonth(row.month)) return Response.json({ error: "Este mês já está fechado e pago." }, { status: 409 });
+    if (isAutomaticDebit(row)) return Response.json({ error: "Débito automático da RFB não exige guia nem print financeiro." }, { status: 409 });
+    if (row.source === "estimativa") return Response.json({ error: "Confirme o valor e o vencimento com a guia antes de anexá-la." }, { status: 409 });
     if (!file.size || file.size > 10_000_000) return Response.json({ error: "O arquivo deve ter até 10 MB." }, { status: 413 });
     const bytes = new Uint8Array(await file.arrayBuffer());
     const mimeType = detectType(bytes);

@@ -1,7 +1,7 @@
 import { getChatGPTUser } from "@/app/chatgpt-auth";
 import { isOwner } from "@/lib/access";
-import { saveParcelamento } from "@/lib/parcelamentos";
-import { GUIDE_URLS, type ParcelamentoRow } from "@/lib/parcelamentos-model";
+import { confirmParcelamentoEstimate, getParcelamentoRow, saveParcelamento } from "@/lib/parcelamentos";
+import { GUIDE_URLS, isClosedParcelamentoMonth, type ParcelamentoRow } from "@/lib/parcelamentos-model";
 
 export const dynamic = "force-dynamic";
 
@@ -34,10 +34,33 @@ export async function POST(request: Request): Promise<Response> {
       dueDate, principal: input.principal!, interest: input.interest!, fine: input.fine!, status,
       guideUrl: guideUrl || GUIDE_URLS[agency] || "", source: "cadastro",
     };
+    if (isClosedParcelamentoMonth(row.month)) return Response.json({ error: "Setembro está fechado e pago. Cadastre apenas parcelas de meses abertos." }, { status: 409 });
     await saveParcelamento(row, user.email);
     return Response.json({ ok: true, id: row.id });
   } catch (error) {
     console.error("Falha ao cadastrar parcelamento:", error);
     return Response.json({ error: "Não foi possível cadastrar o parcelamento." }, { status: 500 });
+  }
+}
+
+export async function PUT(request: Request): Promise<Response> {
+  const user = await getChatGPTUser();
+  if (!user || !isOwner(user.email)) return Response.json({ error: "Apenas o administrador pode confirmar valores." }, { status: 403 });
+  const origin = request.headers.get("origin");
+  if (origin && origin !== new URL(request.url).origin) return Response.json({ error: "Origem não permitida." }, { status: 403 });
+  try {
+    const input = await request.json() as { id?: unknown; dueDate?: unknown; principal?: unknown; interest?: unknown; fine?: unknown };
+    if (typeof input.id !== "string" || !/^prev-2026-10-planilha-2026-09-(7|8|13|14|18)$/.test(input.id)) return Response.json({ error: "Estimativa inválida." }, { status: 400 });
+    const row = await getParcelamentoRow(input.id);
+    if (!row || row.month !== "2026-10") return Response.json({ error: "Estimativa não encontrada." }, { status: 404 });
+    const dueDate = input.dueDate;
+    const date = typeof dueDate === "string" && /^2026-10-([0-2]\d|3[01])$/.test(dueDate) ? new Date(`${dueDate}T12:00:00Z`) : null;
+    const amounts = [input.principal, input.interest, input.fine];
+    if (!date || Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== dueDate || amounts.some((value) => !Number.isSafeInteger(value) || (value as number) < 0 || (value as number) > 1_000_000_000_00)) return Response.json({ error: "Confira vencimento e valores da parcela." }, { status: 400 });
+    await confirmParcelamentoEstimate({ ...row, dueDate: dueDate as string, principal: input.principal as number, interest: input.interest as number, fine: input.fine as number, source: "ajustado" }, user.email);
+    return Response.json({ ok: true });
+  } catch (error) {
+    console.error("Falha ao confirmar estimativa de parcelamento:", error);
+    return Response.json({ error: "Não foi possível confirmar o valor. Tente novamente." }, { status: 500 });
   }
 }

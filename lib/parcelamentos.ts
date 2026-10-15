@@ -1,17 +1,20 @@
 import { env } from "cloudflare:workers";
-import { SEED_PARCELAMENTOS, type ParcelamentoAttachment, type ParcelamentoRow, type ParcelamentosData } from "@/lib/parcelamentos-model";
+import { OCTOBER_ESTIMATES, SEED_PARCELAMENTOS, type ParcelamentoAttachment, type ParcelamentoRow, type ParcelamentosData } from "@/lib/parcelamentos-model";
 
 export async function getParcelamentosData(): Promise<ParcelamentosData> {
-  if (!env.DB) return { rows: SEED_PARCELAMENTOS, attachments: [], storageAvailable: false };
+  const baseline = [...SEED_PARCELAMENTOS, ...OCTOBER_ESTIMATES];
+  if (!env.DB) return { rows: baseline, attachments: [], storageAvailable: false };
   try {
     const [saved, attachments] = await Promise.all([
       env.DB.prepare("SELECT id, month, agency, branch, reference, installment, due_date AS dueDate, principal, interest, fine, status, guide_url AS guideUrl FROM parcelamentos ORDER BY month DESC, due_date, branch, reference").all<Omit<ParcelamentoRow, "source">>(),
       env.DB.prepare("SELECT key, row_id AS rowId, kind, object_key AS objectKey, filename, mime_type AS mimeType, size, uploaded_at AS uploadedAt, uploaded_by AS uploadedBy FROM parcelamento_attachments").all<ParcelamentoAttachment>(),
     ]);
-    return { rows: [...SEED_PARCELAMENTOS, ...saved.results.map((row) => ({ ...row, source: "cadastro" as const }))], attachments: attachments.results, storageAvailable: true };
+    const rows = new Map<string, ParcelamentoRow>(baseline.map((row) => [row.id, row]));
+    for (const row of saved.results) rows.set(row.id, { ...row, source: row.id.startsWith("prev-2026-10-") ? "ajustado" : "cadastro" });
+    return { rows: [...rows.values()], attachments: attachments.results, storageAvailable: true };
   } catch (error) {
     console.error("Falha ao ler Parcelamentos:", error);
-    return { rows: SEED_PARCELAMENTOS, attachments: [], storageAvailable: false };
+    return { rows: baseline, attachments: [], storageAvailable: false };
   }
 }
 
@@ -21,13 +24,19 @@ export async function saveParcelamento(row: ParcelamentoRow, username: string): 
     .bind(row.id, row.month, row.agency, row.branch, row.reference, row.installment, row.dueDate, row.principal, row.interest, row.fine, row.status, row.guideUrl, new Date().toISOString(), username).run();
 }
 
+export async function confirmParcelamentoEstimate(row: ParcelamentoRow, username: string): Promise<void> {
+  if (!env.DB) throw new Error("Banco de dados indisponível.");
+  await env.DB.prepare("INSERT INTO parcelamentos (id, month, agency, branch, reference, installment, due_date, principal, interest, fine, status, guide_url, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET due_date=excluded.due_date, principal=excluded.principal, interest=excluded.interest, fine=excluded.fine, status=excluded.status, created_at=excluded.created_at, created_by=excluded.created_by")
+    .bind(row.id, row.month, row.agency, row.branch, row.reference, row.installment, row.dueDate, row.principal, row.interest, row.fine, row.status, row.guideUrl, new Date().toISOString(), username).run();
+}
+
 export async function getParcelamentoRow(id: string): Promise<ParcelamentoRow | null> {
-  const seed = SEED_PARCELAMENTOS.find((row) => row.id === id);
-  if (seed) return seed;
-  if (!env.DB) return null;
-  const row = await env.DB.prepare("SELECT id, month, agency, branch, reference, installment, due_date AS dueDate, principal, interest, fine, status, guide_url AS guideUrl FROM parcelamentos WHERE id = ?")
-    .bind(id).first<Omit<ParcelamentoRow, "source">>();
-  return row ? { ...row, source: "cadastro" } : null;
+  if (env.DB) {
+    const row = await env.DB.prepare("SELECT id, month, agency, branch, reference, installment, due_date AS dueDate, principal, interest, fine, status, guide_url AS guideUrl FROM parcelamentos WHERE id = ?")
+      .bind(id).first<Omit<ParcelamentoRow, "source">>();
+    if (row) return { ...row, source: row.id.startsWith("prev-2026-10-") ? "ajustado" : "cadastro" };
+  }
+  return [...SEED_PARCELAMENTOS, ...OCTOBER_ESTIMATES].find((row) => row.id === id) ?? null;
 }
 
 export async function getParcelamentoAttachment(rowId: string, kind: "guide" | "finance"): Promise<ParcelamentoAttachment | null> {

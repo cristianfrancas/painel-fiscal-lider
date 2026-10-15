@@ -1,5 +1,5 @@
 import { PDFDocument, StandardFonts, rgb, type PDFFont } from "pdf-lib";
-import { parcelamentoTotal, type ParcelamentoAttachment, type ParcelamentoRow } from "@/lib/parcelamentos-model";
+import { isAutomaticDebit, isClosedParcelamentoMonth, parcelamentoTotal, type ParcelamentoAttachment, type ParcelamentoRow } from "@/lib/parcelamentos-model";
 
 type FileData = { metadata: ParcelamentoAttachment; bytes: Uint8Array };
 type ReportRow = { row: ParcelamentoRow; guide: FileData | null; finance: FileData | null };
@@ -36,18 +36,24 @@ export async function createParcelamentosReport(month: string, rows: ReportRow[]
   draw(`Competencia: ${month.slice(5, 7)}/${month.slice(0, 4)}   |   Gerado em: ${new Date().toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}`, margin, 9, normal, muted); y -= 18;
   rule();
   const total = rows.reduce((sum, item) => sum + parcelamentoTotal(item.row), 0);
-  const complete = rows.filter((item) => item.guide && item.finance).length;
-  draw(`${rows.length} lancamentos`, margin, 11, bold); draw(`Total: ${money(total)}`, 310, 12, bold, blue); y -= 21;
-  draw(`${complete} com guia e lancamento financeiro anexados`, margin, 9, normal, muted); y -= 21;
+  const estimated = rows.some((item) => item.row.source === "estimativa");
+  const documentationComplete = rows.filter((item) => isClosedParcelamentoMonth(item.row.month) || isAutomaticDebit(item.row) || (item.guide && item.finance)).length;
+  draw(`${rows.length} lancamentos`, margin, 11, bold); draw(`${estimated ? "Total previsto" : "Total"}: ${money(total)}`, 310, 12, bold, blue); y -= 21;
+  draw(`${documentationComplete} de ${rows.length} sem anexos pendentes`, margin, 9, normal, muted); y -= 18;
+  if (estimated) { draw("PREVIA: juros estimados pelo historico. Confira os valores oficiais antes do pagamento.", margin, 8, bold, muted); y -= 18; }
   rule();
 
   for (const { row, guide, finance } of rows) {
-    room(113);
+    room(row.source === "estimativa" ? 126 : 113);
+    const closed = isClosedParcelamentoMonth(row.month);
+    const automatic = isAutomaticDebit(row);
+    const attachmentLabel = closed ? "dispensado (mes fechado)" : automatic ? "dispensado (debito automatico)" : "nao anexado";
     draw(`${row.agency}  |  ${row.branch}`, margin, 11, bold, blue); y -= 17;
     draw(`Referencia: ${row.reference}  |  Parcela: ${row.installment}  |  Vencimento: ${date(row.dueDate)}`, margin, 9); y -= 15;
     draw(`Valor: ${money(row.principal)}  |  Juros: ${money(row.interest)}  |  Multa: ${money(row.fine)}  |  Total: ${money(parcelamentoTotal(row))}`, margin, 8); y -= 15;
-    draw(`Status: ${row.status}  |  Guia: ${guide?.metadata.filename ?? "nao anexada"}`, margin, 8, normal, muted); y -= 14;
-    draw(`LANCAMENTO FINANCEIRO: ${finance?.metadata.filename ?? "nao anexado"}`, margin, 8, normal, muted); y -= 13;
+    draw(`Status: ${closed ? "PAGO - FECHADO" : row.status}  |  Guia: ${guide?.metadata.filename ?? attachmentLabel}`, margin, 8, normal, muted); y -= 14;
+    draw(`LANCAMENTO FINANCEIRO: ${finance?.metadata.filename ?? attachmentLabel}`, margin, 8, normal, muted); y -= 13;
+    if (row.source === "estimativa") { draw(automatic ? "Valor e vencimento previstos pelo historico; confirmar no extrato do debito automatico." : "Valor e vencimento previstos, ainda nao confirmados na guia.", margin, 8, bold, muted); y -= 13; }
     rule();
   }
 

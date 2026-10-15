@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { getFiscalActor } from "@/lib/fiscal-access";
 import { createParcelamentosReport } from "@/lib/parcelamentos-report";
 import { getParcelamentosData } from "@/lib/parcelamentos";
-import { attachmentFor, type ParcelamentoAttachment } from "@/lib/parcelamentos-model";
+import { attachmentFor, isAutomaticDebit, type ParcelamentoAttachment } from "@/lib/parcelamentos-model";
 
 export const dynamic = "force-dynamic";
 
@@ -29,8 +29,8 @@ export async function GET(request: Request): Promise<Response> {
     }
     const reportRows = [];
     for (const row of rows) {
-      const guide = await readFile(attachmentFor(data.attachments, row.id, "guide"));
-      const finance = await readFile(attachmentFor(data.attachments, row.id, "finance"));
+      const guide = isAutomaticDebit(row) ? null : await readFile(attachmentFor(data.attachments, row.id, "guide"));
+      const finance = isAutomaticDebit(row) ? null : await readFile(attachmentFor(data.attachments, row.id, "finance"));
       reportRows.push({ row, guide, finance });
     }
     const pdf = await createParcelamentosReport(month, reportRows);
