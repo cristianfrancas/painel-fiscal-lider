@@ -90,6 +90,14 @@ export const fiscalLineChunks = sqliteTable("fiscal_line_chunks", {
   payload: text("payload").notNull(),
 }, (table) => [index("idx_fiscal_line_chunks_month").on(table.month, table.chunkIndex)]);
 
+export const fiscalCfopReviews = sqliteTable("fiscal_cfop_reviews", {
+  id: text("id").primaryKey(),
+  month: text("month").notNull(),
+  confirmed: integer("confirmed").notNull(),
+  reviewedAt: text("reviewed_at").notNull(),
+  reviewedBy: text("reviewed_by").notNull(),
+}, (table) => [index("idx_fiscal_cfop_reviews_month").on(table.month)]);
+
 export const spedResults = sqliteTable("sped_results", {
   key: text("key").primaryKey(),
   month: text("month").notNull(),

@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import seed from "@/data/seed.json";
 import type { Cancellation } from "@/lib/dashboard";
 import type { FiscalLine, FiscalSummary } from "@/lib/parse-unified-sft";
+import { getCfopAlert, type CfopAlert } from "@/lib/cfop-alerts";
 import { agendaGroupClosedAt, agendaGroupForState, branchStates, type AgendaAttachment, type AgendaAttachmentKind, type AgendaGroup, type AgendaPeriod, type AgendaStep } from "@/lib/fiscal-agenda";
 import type { NfeKeyRecord } from "@/lib/nfe-keys";
 
@@ -108,7 +109,8 @@ export async function saveImport(
 export type FiscalPeriod = { month: string; filename: string; importedAt: string; rows: number };
 export type FiscalBalance = { month: string; filial: string; amount: number };
 export type SpedResult = { month: string; filial: string; payable: number; credit: number; cnpj: string; filename: string; objectKey: string | null; importedAt: string };
-export type FiscalLinePage = { rows: FiscalLine[]; total: number; page: number; pageSize: number; pages: number; available: boolean };
+export type ReviewedFiscalLine = FiscalLine & { cfopAlert: CfopAlert | null; cfopConfirmed: boolean };
+export type FiscalLinePage = { rows: ReviewedFiscalLine[]; total: number; pendingAlerts: number; monthPendingAlerts: number; page: number; pageSize: number; pages: number; available: boolean };
 
 export type StoredAgendaAttachment = AgendaAttachment & { objectKey: string; uploadedBy: string };
 
@@ -222,29 +224,51 @@ export async function getFiscalLinePage(filters: {
   direction?: "Entradas" | "Saídas";
   cfop?: string;
   query?: string;
+  review?: "pending" | "confirmed";
   page?: number;
 }): Promise<FiscalLinePage> {
   if (!env.DB) throw new Error("Banco de dados indisponível.");
-  const result = await env.DB.prepare(
-    "SELECT payload FROM fiscal_line_chunks WHERE month = ? ORDER BY chunk_index",
-  ).bind(filters.month).all<{ payload: string }>();
+  const [result, reviewed] = await Promise.all([
+    env.DB.prepare("SELECT payload FROM fiscal_line_chunks WHERE month = ? ORDER BY chunk_index")
+      .bind(filters.month).all<{ payload: string }>(),
+    env.DB.prepare("SELECT id FROM fiscal_cfop_reviews WHERE month = ? AND confirmed = 1")
+      .bind(filters.month).all<{ id: string }>(),
+  ]);
   const all: FiscalLine[] = [];
   for (const chunk of result.results) {
     const parsed = JSON.parse(chunk.payload) as unknown;
     if (!Array.isArray(parsed)) throw new Error("Bloco fiscal inválido.");
     all.push(...parsed as FiscalLine[]);
   }
+  const confirmedIds = new Set(reviewed.results.map((row) => row.id));
+  const assessed: ReviewedFiscalLine[] = all.map((line) => ({ ...line, cfopAlert: getCfopAlert(line), cfopConfirmed: confirmedIds.has(line.id) }));
+  const monthPendingAlerts = assessed.filter((line) => line.cfopAlert && !line.cfopConfirmed).length;
   const query = filters.query?.trim().toLocaleLowerCase("pt-BR") ?? "";
-  const filtered = all.filter((line) =>
+  const matching = assessed.filter((line) =>
     (!filters.filial || line.filial === filters.filial) &&
     (!filters.direction || line.direction === filters.direction) &&
     (!filters.cfop || line.cfop === filters.cfop) &&
     (!query || `${line.documento} ${line.serie} ${line.cliente} ${line.item} ${line.produto} ${line.chaveNfe} ${line.observacao}`.toLocaleLowerCase("pt-BR").includes(query)),
   );
+  const pendingAlerts = matching.filter((line) => line.cfopAlert && !line.cfopConfirmed).length;
+  const filtered = matching.filter((line) => !filters.review || (line.cfopAlert && (filters.review === "confirmed" ? line.cfopConfirmed : !line.cfopConfirmed)));
   const pageSize = 50;
   const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const page = Math.min(Math.max(0, filters.page ?? 0), pages - 1);
-  return { rows: filtered.slice(page * pageSize, page * pageSize + pageSize), total: filtered.length, page, pageSize, pages, available: result.results.length > 0 };
+  return { rows: filtered.slice(page * pageSize, page * pageSize + pageSize), total: filtered.length, pendingAlerts, monthPendingAlerts, page, pageSize, pages, available: result.results.length > 0 };
+}
+
+export async function setFiscalCfopReview(id: string, confirmed: boolean, reviewedBy: string): Promise<boolean> {
+  if (!env.DB) throw new Error("Banco de dados indisponível.");
+  if (!/^\d{4}-(0[1-9]|1[0-2])\|[0-9a-f]{16}$/.test(id)) return false;
+  const month = id.slice(0, 7);
+  const chunks = await env.DB.prepare("SELECT payload FROM fiscal_line_chunks WHERE month = ? ORDER BY chunk_index")
+    .bind(month).all<{ payload: string }>();
+  const line = chunks.results.flatMap((chunk) => JSON.parse(chunk.payload) as FiscalLine[]).find((item) => item.id === id);
+  if (!line || !getCfopAlert(line)) return false;
+  await env.DB.prepare("INSERT INTO fiscal_cfop_reviews (id, month, confirmed, reviewed_at, reviewed_by) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET confirmed=excluded.confirmed, reviewed_at=excluded.reviewed_at, reviewed_by=excluded.reviewed_by")
+    .bind(id, month, confirmed ? 1 : 0, new Date().toISOString(), reviewedBy).run();
+  return true;
 }
 
 export async function deleteFiscalLine(id: string): Promise<FiscalLine | null> {
@@ -274,6 +298,7 @@ export async function deleteFiscalLine(id: string): Promise<FiscalLine | null> {
     "UPDATE fiscal_summaries SET lines = lines - 1, accounting = accounting - ?, icms_base = icms_base - ?, icms = icms - ?, icms_exempt = icms_exempt - ?, icms_other = icms_other - ?, icms_complement = icms_complement - ?, ipi_base = ipi_base - ?, ipi = ipi - ? WHERE key = ?",
   ).bind(found.accounting, found.icmsBase, found.icms, found.icmsExempt, found.icmsOther, found.icmsComplement, found.ipiBase, found.ipi, summaryKey));
   statements.push(env.DB.prepare("UPDATE fiscal_periods SET rows = CASE WHEN rows > 0 THEN rows - 1 ELSE 0 END WHERE month = ?").bind(month));
+  statements.push(env.DB.prepare("DELETE FROM fiscal_cfop_reviews WHERE id = ?").bind(id));
   statements.push(env.DB.prepare("DELETE FROM agenda_steps WHERE key = ?").bind(`${month}|${found.filial}`));
   await env.DB.batch(statements);
   return found;

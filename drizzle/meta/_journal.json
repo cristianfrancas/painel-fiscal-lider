@@ -120,6 +120,13 @@
       "when": 1792095039439,
       "tag": "0016_productive_scalphunter",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "6",
+      "when": 1792171269530,
+      "tag": "0017_tired_vulcan",
+      "breakpoints": true
     }
   ]
 }
