@@ -64,7 +64,7 @@ export function ModalityPanel({ data, branches, fiscalMonths, isOwner }: Props) 
 
   return <div className="space-y-5">
     <section className="surface-card">
-      <div className="surface-heading"><div><p className="section-eyebrow">ERRO DE MODALIDADE</p><h3>Série R com Valor ICMS diferente de zero</h3><p className="toolbox-muted mt-2">Uma linha por documento, consolidando as linhas da SFT em que a série é R e o campo Valor ICMS não é zero. Essas linhas ficam guardadas, mas não entram na Apuração Fiscal.</p></div><AlertTriangle className="text-amber-500" size={26} /></div>
+      <div className="surface-heading"><div><p className="section-eyebrow">ERRO DE MODALIDADE</p><h3>Série R com Valor ICMS diferente de zero</h3><p className="toolbox-muted mt-2">Uma linha por documento da série R com Valor ICMS diferente de zero e sem Data Cancel preenchida. Se qualquer linha do documento estiver cancelada, ele não aparece no alerta. As linhas continuam guardadas, fora da Apuração Fiscal.</p></div><AlertTriangle className="text-amber-500" size={26} /></div>
       {!data.storageAvailable && <p className="storage-warning mt-4" role="alert">Não foi possível consultar as linhas da série R. Tente novamente mais tarde.</p>}
       {data.storageAvailable && !months.length && <p className="empty-note">Ainda não há SFT importada para esta conferência. Envie a SFT mensal em Administração.</p>}
       {data.storageAvailable && months.length > 0 && <>
@@ -76,7 +76,7 @@ export function ModalityPanel({ data, branches, fiscalMonths, isOwner }: Props) 
         {!period ? <p className="storage-warning mt-4" role="status">Este mês foi importado antes da criação desta conferência. Reenvie a SFT completa do mês para carregar as linhas da série R.</p> : <>
           <div className="my-4 flex flex-wrap items-center gap-3"><span className="admin-badge"><AlertTriangle size={15} /> {integer.format(filtered.length)} documento(s) em alerta</span><span className="toolbox-muted">{integer.format(period.rows)} linha(s) de série R guardada(s) neste mês · {period.filename}</span></div>
           <div className="admin-table-scroll"><table className="toolbox-table"><thead><tr><th>Filial</th><th>NF / Série</th><th>Entrada</th><th>Emissão</th><th>Cliente</th><th>CFOPs</th><th>Linhas com ICMS</th><th className="text-right">Valor ICMS consolidado</th></tr></thead><tbody>{filtered.map((item) => <tr key={item.key} className="bg-amber-100 text-amber-950 dark:bg-amber-900/40 dark:text-amber-50"><td><strong>{item.filial} · {branches[item.filial] ?? item.filial}</strong></td><td className="font-semibold">{item.documento} / R</td><td>{dateLabel(item.dataEntrada)}</td><td>{dateLabel(item.dataEmissao)}</td><td>{item.cliente || "—"}</td><td>{item.cfops.join(", ") || "—"}</td><td>{integer.format(item.lines)}</td><td className="text-right font-semibold tabular-nums">{money(item.icms)}{item.icms === 0 && <small className="block font-normal">Linhas opostas somam {money(item.icmsAbsolute)} em valores absolutos</small>}</td></tr>)}</tbody></table></div>
-          {!filtered.length && <p className="empty-note">Nenhum documento da série R com Valor ICMS diferente de zero para estes filtros.</p>}
+          {!filtered.length && <p className="empty-note">Nenhum documento não cancelado da série R com Valor ICMS diferente de zero para estes filtros.</p>}
         </>}
       </>}
     </section>

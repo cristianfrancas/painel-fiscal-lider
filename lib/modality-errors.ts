@@ -29,12 +29,20 @@ export type ModalityError = {
   icmsAbsolute: number;
 };
 
-// Um alerta por NF; linhas de ICMS zero permanecem guardadas, mas não entram no alerta.
+function documentKey(line: SeriesRLine): string {
+  return `${line.month}|${line.filial}|R|${line.documento}`;
+}
+
+// Um alerta por NF; qualquer data de cancelamento exclui o documento inteiro do alerta.
 export function consolidateModalityErrors(lines: SeriesRLine[]): ModalityError[] {
+  const canceledDocuments = new Set(lines.filter((line) =>
+    line.serie.toUpperCase() === "R" && Boolean(line.dataCancelamento?.trim()),
+  ).map(documentKey));
   const documents = new Map<string, ModalityError & { cfopSet: Set<string> }>();
   for (const line of lines) {
     if (line.serie.toUpperCase() !== "R" || line.icms === 0) continue;
-    const key = `${line.month}|${line.filial}|R|${line.documento}`;
+    const key = documentKey(line);
+    if (canceledDocuments.has(key)) continue;
     const current = documents.get(key) ?? {
       key, month: line.month, filial: line.filial, documento: line.documento, serie: "R",
       dataEntrada: line.dataEntrada, dataEmissao: line.dataEmissao, cliente: line.cliente,

@@ -2,6 +2,7 @@ import { getChatGPTUser } from "@/app/chatgpt-auth";
 import { branches, getMergedRecords, saveUnifiedImport } from "@/lib/data-store";
 import { parseUnifiedSft } from "@/lib/parse-unified-sft";
 import { isOwner } from "@/lib/access";
+import { consolidateModalityErrors } from "@/lib/modality-errors";
 
 export const dynamic = "force-dynamic";
 
@@ -56,8 +57,7 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json({ ...result, duplicatesRemoved: parsed.cancellation.duplicatesRemoved,
       fiscalMonth: parsed.fiscalMonth, fiscalRows: parsed.fiscalRows,
       fiscalDuplicates: parsed.fiscalDuplicates, seriesRRows: parsed.seriesRRows,
-      modalityDocuments: new Set(parsed.seriesRLines.filter((line) => line.icms !== 0)
-        .map((line) => `${line.month}|${line.filial}|${line.documento}`)).size });
+      modalityDocuments: consolidateModalityErrors(parsed.seriesRLines).length });
   } catch (error) {
     if (error instanceof Error && /^(O |A |Há |Data |Número |NF |Filial |Cabeçalho|Linhas |Documento |Código )/.test(error.message)) {
       return Response.json({ error: error.message }, { status: 400 });

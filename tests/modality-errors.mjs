@@ -23,3 +23,11 @@ assert.equal(firstDocument.lines, 2);
 assert.equal(firstDocument.icms, 0);
 assert.equal(firstDocument.icmsAbsolute, 2000);
 assert.deepEqual(firstDocument.cfops, ["5102", "6102"]);
+
+const withCanceledDocuments = consolidateModalityErrors([
+  line("7", 900, { documento: "CANCELADA" }),
+  line("8", 0, { documento: "CANCELADA", dataCancelamento: "2026-10-02" }),
+  line("9", 500, { documento: "OUTRA", dataCancelamento: "2026-10-03" }),
+  line("10", 300, { documento: "ATIVA" }),
+]);
+assert.deepEqual(withCanceledDocuments.map((item) => item.documento), ["ATIVA"]);
