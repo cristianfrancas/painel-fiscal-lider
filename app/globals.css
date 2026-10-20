@@ -311,6 +311,12 @@ body {
 .parcelamentos-table td small { display: block; margin-top: 5px; color: var(--muted-foreground); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
 .parcelamentos-table tr.parcelamentos-complete { background: #e1f5e8; }
 .toolbox-form .primary-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 42px; }
+.modality-script-grid { display: grid; gap: 15px; }
+.modality-script-card { min-width: 0; padding: 17px; border: 1px solid var(--border); border-radius: 10px; background: var(--muted); }
+.modality-script-heading { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: 14px; margin-bottom: 14px; }
+.modality-script-heading h4 { margin-top: 3px; font-size: 17px; font-weight: 750; }
+.modality-script-heading p:last-child { margin-top: 4px; color: var(--muted-foreground); font-size: 12px; }
+.modality-script-text { max-height: 390px; overflow: auto; padding: 15px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); color: var(--foreground); font-family: Arial, Helvetica, sans-serif; font-size: 14px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
 .retidos-table { width: 100%; min-width: 1040px; border-collapse: collapse; }
 .retidos-table th, .retidos-table td { padding: 11px 10px; border-bottom: 1px solid var(--border); text-align: left; font-size: 13px; vertical-align: middle; }
 .retidos-table thead { background: var(--muted); }

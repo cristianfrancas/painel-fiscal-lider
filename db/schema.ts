@@ -167,6 +167,21 @@ export const nfeKeys = sqliteTable("nfe_keys", {
   updatedAt: text("updated_at").notNull(),
 });
 
+export const sd2Orders = sqliteTable("sd2_orders", {
+  key: text("key").primaryKey(),
+  importId: text("import_id").notNull(),
+  lookupKey: text("lookup_key").notNull(),
+  filial: text("filial").notNull(),
+  serie: text("serie").notNull(),
+  numero: text("numero").notNull(),
+  pedido: text("pedido").notNull(),
+  sourceFilename: text("source_filename").notNull(),
+  updatedAt: text("updated_at").notNull(),
+}, (table) => [
+  index("idx_sd2_orders_import").on(table.importId),
+  index("idx_sd2_orders_lookup").on(table.importId, table.lookupKey),
+]);
+
 export const retidosPeriods = sqliteTable("retidos_periods", {
   month: text("month").primaryKey(),
   activeImportId: text("active_import_id").notNull(),

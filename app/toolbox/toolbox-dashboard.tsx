@@ -135,7 +135,7 @@ export function ToolboxDashboard({ branches, fiscal, agenda, modality, keyCounts
             </section>
           </>}
         </TabsContent>
-        <TabsContent value="modalidade"><ModalityPanel data={modality} fiscalMonths={fiscal.periods.map((period) => period.month)} branches={branches} /></TabsContent>
+        <TabsContent value="modalidade"><ModalityPanel data={modality} fiscalMonths={fiscal.periods.map((period) => period.month)} branches={branches} isOwner={isOwner} /></TabsContent>
         <TabsContent value="parcelamentos"><ParcelamentosPanel data={parcelamentos} isOwner={isOwner} /></TabsContent>
         {isOwner && <TabsContent value="retidos"><RetidosPanel data={retidos} isOwner={isOwner} /></TabsContent>}
         {isOwner && <TabsContent value="chaves"><ChavesPanel branches={branches} fiscal={fiscal} agenda={agenda} keyCounts={keyCounts} onImported={() => router.refresh()} /></TabsContent>}

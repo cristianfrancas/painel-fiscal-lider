@@ -6,6 +6,7 @@ import { consolidateModalityErrors, type ModalityError, type SeriesRLine } from 
 import { getCfopAlert, type CfopAlert } from "@/lib/cfop-alerts";
 import { agendaGroupClosedAt, agendaGroupForState, branchStates, type AgendaAttachment, type AgendaAttachmentKind, type AgendaGroup, type AgendaPeriod, type AgendaStep } from "@/lib/fiscal-agenda";
 import type { NfeKeyRecord } from "@/lib/nfe-keys";
+import { sd2LookupKey, type Sd2ImportInfo, type Sd2OrderContext, type Sd2OrderRecord } from "@/lib/sd2-orders";
 
 export const branches: Record<string, string> = {
   ...seed.branches,
@@ -116,7 +117,7 @@ export type SpedResult = { month: string; filial: string; payable: number; credi
 export type ReviewedFiscalLine = FiscalLine & { cfopAlert: CfopAlert | null; cfopConfirmed: boolean };
 export type FiscalLinePage = { rows: ReviewedFiscalLine[]; total: number; pendingAlerts: number; monthPendingAlerts: number; page: number; pageSize: number; pages: number; available: boolean };
 export type ModalityPeriod = { month: string; filename: string; importedAt: string; rows: number };
-export type ModalityData = { alerts: ModalityError[]; periods: ModalityPeriod[]; storageAvailable: boolean };
+export type ModalityData = { alerts: ModalityError[]; periods: ModalityPeriod[]; sd2: Sd2OrderContext; storageAvailable: boolean };
 
 export type StoredAgendaAttachment = AgendaAttachment & { objectKey: string; uploadedBy: string };
 
@@ -198,7 +199,7 @@ export async function getFiscalData(): Promise<{
 }
 
 export async function getModalityData(): Promise<ModalityData> {
-  if (!env.DB) return { alerts: [], periods: [], storageAvailable: false };
+  if (!env.DB) return { alerts: [], periods: [], sd2: { import: null, ordersByDocument: {} }, storageAvailable: false };
   try {
     const [chunks, periodRows] = await Promise.all([
       env.DB.prepare("SELECT month, payload FROM series_r_line_chunks ORDER BY month DESC, chunk_index")
@@ -212,11 +213,60 @@ export async function getModalityData(): Promise<ModalityData> {
       if (!Array.isArray(parsed)) throw new Error("Bloco de série R inválido.");
       lines.push(...parsed as SeriesRLine[]);
     }
-    return { alerts: consolidateModalityErrors(lines), periods: periodRows.results, storageAvailable: true };
+    const alerts = consolidateModalityErrors(lines);
+    return { alerts, periods: periodRows.results, sd2: await getSd2OrderContext(alerts), storageAvailable: true };
   } catch (error) {
     console.error("Não foi possível ler os alertas de modalidade:", error);
-    return { alerts: [], periods: [], storageAvailable: false };
+    return { alerts: [], periods: [], sd2: { import: null, ordersByDocument: {} }, storageAvailable: false };
   }
+}
+
+async function getSd2OrderContext(alerts: ModalityError[]): Promise<Sd2OrderContext> {
+  if (!env.DB) return { import: null, ordersByDocument: {} };
+  const state = await env.DB.prepare("SELECT value FROM site_state WHERE key = 'sd2_active_import' LIMIT 1")
+    .first<{ value: string }>();
+  if (!state?.value) return { import: null, ordersByDocument: {} };
+  const info = JSON.parse(state.value) as Sd2ImportInfo;
+  if (!info.importId) throw new Error("Importação ativa da SD2 inválida.");
+  const lookupKeys = [...new Set(alerts.map((alert) => sd2LookupKey(alert.filial, alert.serie, alert.documento)))];
+  const orders = new Map<string, Set<string>>();
+  for (let index = 0; index < lookupKeys.length; index += 80) {
+    const chunk = lookupKeys.slice(index, index + 80);
+    if (!chunk.length) continue;
+    const placeholders = chunk.map(() => "?").join(", ");
+    const result = await env.DB.prepare(
+      `SELECT lookup_key AS lookupKey, pedido FROM sd2_orders WHERE import_id = ? AND lookup_key IN (${placeholders})`,
+    ).bind(info.importId, ...chunk).all<{ lookupKey: string; pedido: string }>();
+    for (const row of result.results) {
+      const values = orders.get(row.lookupKey) ?? new Set<string>();
+      values.add(row.pedido);
+      orders.set(row.lookupKey, values);
+    }
+  }
+  return {
+    import: info,
+    ordersByDocument: Object.fromEntries([...orders.entries()].map(([key, values]) => [key, [...values].sort()])),
+  };
+}
+
+export async function saveSd2Orders(
+  rows: Sd2OrderRecord[],
+  info: Omit<Sd2ImportInfo, "importId" | "importedAt" | "records">,
+): Promise<Sd2ImportInfo> {
+  if (!env.DB) throw new Error("Banco de dados indisponível.");
+  const importId = crypto.randomUUID();
+  const importedAt = new Date().toISOString();
+  for (let index = 0; index < rows.length; index += 80) {
+    await env.DB.batch(rows.slice(index, index + 80).map((row) => env.DB!.prepare(
+      "INSERT INTO sd2_orders (key, import_id, lookup_key, filial, serie, numero, pedido, source_filename, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    ).bind(`${importId}|${row.key}`, importId, row.lookupKey, row.filial, row.serie, row.numero, row.pedido, info.filename, importedAt)));
+  }
+  const saved: Sd2ImportInfo = { ...info, importId, importedAt, records: rows.length };
+  await env.DB.prepare(
+    "INSERT INTO site_state (key, value) VALUES ('sd2_active_import', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+  ).bind(JSON.stringify(saved)).run();
+  await env.DB.prepare("DELETE FROM sd2_orders WHERE import_id <> ?").bind(importId).run();
+  return saved;
 }
 
 export async function saveFiscalBalance(month: string, filial: string, amount: number, user: string): Promise<void> {
