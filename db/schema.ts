@@ -90,6 +90,21 @@ export const fiscalLineChunks = sqliteTable("fiscal_line_chunks", {
   payload: text("payload").notNull(),
 }, (table) => [index("idx_fiscal_line_chunks_month").on(table.month, table.chunkIndex)]);
 
+export const seriesRLineChunks = sqliteTable("series_r_line_chunks", {
+  key: text("key").primaryKey(),
+  month: text("month").notNull(),
+  chunkIndex: integer("chunk_index").notNull(),
+  lineCount: integer("line_count").notNull(),
+  payload: text("payload").notNull(),
+}, (table) => [index("idx_series_r_line_chunks_month").on(table.month, table.chunkIndex)]);
+
+export const seriesRPeriods = sqliteTable("series_r_periods", {
+  month: text("month").primaryKey(),
+  filename: text("filename").notNull(),
+  importedAt: text("imported_at").notNull(),
+  rows: integer("rows").notNull(),
+});
+
 export const fiscalCfopReviews = sqliteTable("fiscal_cfop_reviews", {
   id: text("id").primaryKey(),
   month: text("month").notNull(),

@@ -45,7 +45,7 @@ export async function POST(request: Request): Promise<Response> {
       branches,
       new Map(records.map((record) => [record.chave, record])),
     );
-    const result = await saveUnifiedImport(parsed.cancellation.records, parsed.fiscal, parsed.fiscalLines, parsed.fiscalMonth, parsed.fiscalRows, {
+    const result = await saveUnifiedImport(parsed.cancellation.records, parsed.fiscal, parsed.fiscalLines, parsed.seriesRLines, parsed.fiscalMonth, parsed.fiscalRows, {
       filename: file.name.slice(0, 180),
       sourceRows: parsed.sourceRows,
       documents: parsed.cancellation.records.length,
@@ -55,7 +55,9 @@ export async function POST(request: Request): Promise<Response> {
     });
     return Response.json({ ...result, duplicatesRemoved: parsed.cancellation.duplicatesRemoved,
       fiscalMonth: parsed.fiscalMonth, fiscalRows: parsed.fiscalRows,
-      fiscalDuplicates: parsed.fiscalDuplicates, ignoredSeriesR: parsed.ignoredSeriesR });
+      fiscalDuplicates: parsed.fiscalDuplicates, seriesRRows: parsed.seriesRRows,
+      modalityDocuments: new Set(parsed.seriesRLines.filter((line) => line.icms !== 0)
+        .map((line) => `${line.month}|${line.filial}|${line.documento}`)).size });
   } catch (error) {
     if (error instanceof Error && /^(O |A |Há |Data |Número |NF |Filial |Cabeçalho|Linhas |Documento |Código )/.test(error.message)) {
       return Response.json({ error: error.message }, { status: 400 });

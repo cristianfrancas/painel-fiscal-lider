@@ -1,5 +1,6 @@
 import type { Cancellation } from "@/lib/dashboard";
 import { parseSft } from "@/lib/parse-sft";
+import type { SeriesRLine } from "@/lib/modality-errors";
 
 export type FiscalSummary = {
   month: string;
@@ -137,10 +138,11 @@ export function parseUnifiedSft(bytes: ArrayBuffer, branchNames: Record<string, 
   cancellation: ParsedCancellation;
   fiscal: FiscalSummary[];
   fiscalLines: FiscalLine[];
+  seriesRLines: SeriesRLine[];
   fiscalMonth: string | null;
   fiscalRows: number;
   fiscalDuplicates: number;
-  ignoredSeriesR: number;
+  seriesRRows: number;
   sourceRows: number;
 } {
   let input: string;
@@ -165,19 +167,42 @@ export function parseUnifiedSft(bytes: ArrayBuffer, branchNames: Record<string, 
   const canceled: string[][] = [];
   const aggregates = new Map<string, FiscalSummary>();
   const fiscalLines: FiscalLine[] = [];
+  const seriesRLines: SeriesRLine[] = [];
   const seen = new Set<string>();
+  const seenSeriesR = new Set<string>();
   let fiscalMonth: string | null = null;
   let fiscalRows = 0;
   let fiscalDuplicates = 0;
-  let ignoredSeriesR = 0;
   let sourceRows = 0;
   for (const row of iterator) {
     rowNumber += 1;
     sourceRows += 1;
     if (row.length !== header.length) throw new Error(`Número de colunas diferente do cabeçalho na linha ${rowNumber}.`);
     const cancel = at(row, "Data Cancel");
+    if (at(row, "Série NF").toUpperCase() === "R") {
+      const filial = at(row, "Filial");
+      const documento = at(row, "Doc. Fiscal");
+      if (!branchNames[filial]) throw new Error(`Filial desconhecida: ${filial}.`);
+      if (!documento) throw new Error(`Documento fiscal vazio na linha ${rowNumber}.`);
+      const dataEntrada = isoDate(at(row, "Data Entrada"), "Data Entrada", rowNumber, false);
+      const dataEmissao = isoDate(at(row, "Data Emissão"), "Data Emissão", rowNumber, false);
+      const dataCancelamento = isoDate(cancel, "Data Cancel", rowNumber, false);
+      const month = (dataEntrada ?? dataCancelamento ?? dataEmissao)?.slice(0, 7);
+      if (!month) throw new Error(`Data ausente na linha ${rowNumber} da série R.`);
+      const signature = fingerprint(row);
+      if (!seenSeriesR.has(signature)) {
+        seenSeriesR.add(signature);
+        seriesRLines.push({
+          id: `${month}|${signature}`, month, filial, dataEntrada, dataEmissao, dataCancelamento,
+          documento, serie: "R", cliente: at(row, "Cli/Forn."), cfop: at(row, "Cod. Fiscal"),
+          item: at(row, "Código Item"), produto: at(row, "Cod. Produto"),
+          icms: cents(at(row, "Valor ICMS"), "Valor ICMS", rowNumber),
+        });
+      }
+      if (cancel.replace(/[\s/]/g, "") !== "") canceled.push(row);
+      continue;
+    }
     if (cancel.replace(/[\s/]/g, "") !== "") { canceled.push(row); continue; }
-    if (at(row, "Série NF").toUpperCase() === "R") { ignoredSeriesR += 1; continue; }
     const filial = at(row, "Filial");
     if (!branchNames[filial]) throw new Error(`Filial desconhecida: ${filial}.`);
     if (!at(row, "Doc. Fiscal")) throw new Error(`Documento fiscal vazio na linha ${rowNumber}.`);
@@ -236,5 +261,5 @@ export function parseUnifiedSft(bytes: ArrayBuffer, branchNames: Record<string, 
   const cancellation = canceled.length
     ? parseSft(new TextEncoder().encode([csvLine(header), ...canceled.map(csvLine)].join("\r\n")).buffer, branchNames, existing)
     : { records: [], sourceRows: 0, inserted: 0, updated: 0, duplicatesRemoved: 0 };
-  return { cancellation, fiscal: [...aggregates.values()], fiscalLines, fiscalMonth, fiscalRows, fiscalDuplicates, ignoredSeriesR, sourceRows };
+  return { cancellation, fiscal: [...aggregates.values()], fiscalLines, seriesRLines, fiscalMonth, fiscalRows, fiscalDuplicates, seriesRRows: seriesRLines.length, sourceRows };
 }

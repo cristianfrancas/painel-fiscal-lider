@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import seed from "@/data/seed.json";
 import type { Cancellation } from "@/lib/dashboard";
 import type { FiscalLine, FiscalSummary } from "@/lib/parse-unified-sft";
+import { consolidateModalityErrors, type ModalityError, type SeriesRLine } from "@/lib/modality-errors";
 import { getCfopAlert, type CfopAlert } from "@/lib/cfop-alerts";
 import { agendaGroupClosedAt, agendaGroupForState, branchStates, type AgendaAttachment, type AgendaAttachmentKind, type AgendaGroup, type AgendaPeriod, type AgendaStep } from "@/lib/fiscal-agenda";
 import type { NfeKeyRecord } from "@/lib/nfe-keys";
@@ -114,6 +115,8 @@ export type FiscalBalance = { month: string; filial: string; amount: number };
 export type SpedResult = { month: string; filial: string; payable: number; credit: number; cnpj: string; filename: string; objectKey: string | null; importedAt: string };
 export type ReviewedFiscalLine = FiscalLine & { cfopAlert: CfopAlert | null; cfopConfirmed: boolean };
 export type FiscalLinePage = { rows: ReviewedFiscalLine[]; total: number; pendingAlerts: number; monthPendingAlerts: number; page: number; pageSize: number; pages: number; available: boolean };
+export type ModalityPeriod = { month: string; filename: string; importedAt: string; rows: number };
+export type ModalityData = { alerts: ModalityError[]; periods: ModalityPeriod[]; storageAvailable: boolean };
 
 export type StoredAgendaAttachment = AgendaAttachment & { objectKey: string; uploadedBy: string };
 
@@ -191,6 +194,28 @@ export async function getFiscalData(): Promise<{
   } catch (error) {
     console.error("Não foi possível ler a apuração fiscal:", error);
     return { summaries: [], periods: [], balances: [], spedResults: [], storageAvailable: false };
+  }
+}
+
+export async function getModalityData(): Promise<ModalityData> {
+  if (!env.DB) return { alerts: [], periods: [], storageAvailable: false };
+  try {
+    const [chunks, periodRows] = await Promise.all([
+      env.DB.prepare("SELECT month, payload FROM series_r_line_chunks ORDER BY month DESC, chunk_index")
+        .all<{ month: string; payload: string }>(),
+      env.DB.prepare("SELECT month, filename, imported_at AS importedAt, rows FROM series_r_periods ORDER BY month DESC")
+        .all<ModalityPeriod>(),
+    ]);
+    const lines: SeriesRLine[] = [];
+    for (const chunk of chunks.results) {
+      const parsed = JSON.parse(chunk.payload) as unknown;
+      if (!Array.isArray(parsed)) throw new Error("Bloco de série R inválido.");
+      lines.push(...parsed as SeriesRLine[]);
+    }
+    return { alerts: consolidateModalityErrors(lines), periods: periodRows.results, storageAvailable: true };
+  } catch (error) {
+    console.error("Não foi possível ler os alertas de modalidade:", error);
+    return { alerts: [], periods: [], storageAvailable: false };
   }
 }
 
@@ -311,6 +336,7 @@ export async function saveUnifiedImport(
   records: Cancellation[],
   fiscal: FiscalSummary[],
   fiscalLines: FiscalLine[],
+  seriesRLines: SeriesRLine[],
   fiscalMonth: string | null,
   fiscalRows: number,
   info: Omit<ImportLog, "id" | "uploadedAt"> & { uploadedBy: string },
@@ -322,6 +348,22 @@ export async function saveUnifiedImport(
   const statements = records.map((record) => env.DB!.prepare(
     "INSERT INTO uploaded_documents (key, payload, source_filename, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET payload=excluded.payload, source_filename=excluded.source_filename, updated_at=excluded.updated_at",
   ).bind(record.chave, JSON.stringify(record), info.filename, uploadedAt));
+  const seriesRMonths = new Set(seriesRLines.map((line) => line.month));
+  if (fiscalMonth) seriesRMonths.add(fiscalMonth);
+  for (const month of seriesRMonths) {
+    statements.push(env.DB.prepare("DELETE FROM series_r_line_chunks WHERE month = ?").bind(month));
+    const monthLines = seriesRLines.filter((line) => line.month === month);
+    for (let index = 0; index < monthLines.length; index += 150) {
+      const chunk = monthLines.slice(index, index + 150);
+      const chunkIndex = Math.floor(index / 150);
+      statements.push(env.DB.prepare(
+        "INSERT INTO series_r_line_chunks (key, month, chunk_index, line_count, payload) VALUES (?, ?, ?, ?, ?)",
+      ).bind(`${month}|${chunkIndex}`, month, chunkIndex, chunk.length, JSON.stringify(chunk)));
+    }
+    statements.push(env.DB.prepare(
+      "INSERT INTO series_r_periods (month, filename, imported_at, rows) VALUES (?, ?, ?, ?) ON CONFLICT(month) DO UPDATE SET filename=excluded.filename, imported_at=excluded.imported_at, rows=excluded.rows",
+    ).bind(month, info.filename, uploadedAt, monthLines.length));
+  }
   if (fiscalMonth) {
     const month = fiscalMonth;
     const closure = await env.DB.prepare("SELECT month, closed_at AS closedAt, closed_by AS closedBy, scsp_closed_at AS scspClosedAt, prrs_closed_at AS prrsClosedAt FROM agenda_periods WHERE month = ?")

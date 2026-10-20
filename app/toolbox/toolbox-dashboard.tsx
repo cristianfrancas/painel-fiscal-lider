@@ -5,18 +5,20 @@ import { useRouter } from "next/navigation";
 import { Check, Download, FileText, LockKeyhole, Upload } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { monthLabel } from "@/lib/dashboard";
-import type { FiscalBalance, FiscalPeriod, SpedResult } from "@/lib/data-store";
+import type { FiscalBalance, FiscalPeriod, ModalityData, SpedResult } from "@/lib/data-store";
 import type { FiscalSummary } from "@/lib/parse-unified-sft";
 import type { RetidosData } from "@/lib/retidos-store";
 import type { ParcelamentosData } from "@/lib/parcelamentos-model";
 import { agendaDates, agendaGroupClosedAt, agendaReadyForReceipt, agendaReceiptVerified, agendaRows, currentAgendaAttachment, todayInBrazil, type AgendaAttachment, type AgendaAttachmentKind, type AgendaGroup, type AgendaPeriod, type AgendaStep } from "@/lib/fiscal-agenda";
 import { RetidosPanel } from "./retidos-panel";
 import { ParcelamentosPanel } from "./parcelamentos-panel";
+import { ModalityPanel } from "./modality-panel";
 
 type Props = {
   branches: Record<string, string>;
   fiscal: { summaries: FiscalSummary[]; periods: FiscalPeriod[]; balances: FiscalBalance[]; spedResults: SpedResult[]; storageAvailable: boolean };
   agenda: { closures: AgendaPeriod[]; steps: AgendaStep[]; attachments: AgendaAttachment[]; storageAvailable: boolean };
+  modality: ModalityData;
   keyCounts: Record<string, number> | null;
   retidos: RetidosData;
   parcelamentos: ParcelamentosData;
@@ -33,7 +35,7 @@ function deadlineLabel(day: string, done: boolean, today: string): string {
   return "Pendente";
 }
 
-export function ToolboxDashboard({ branches, fiscal, agenda, keyCounts, retidos, parcelamentos, isOwner, userEmail, signOutPath }: Props) {
+export function ToolboxDashboard({ branches, fiscal, agenda, modality, keyCounts, retidos, parcelamentos, isOwner, userEmail, signOutPath }: Props) {
   const router = useRouter();
   const [month, setMonth] = useState(fiscal.periods[0]?.month ?? "");
   const [pending, setPending] = useState("");
@@ -111,7 +113,7 @@ export function ToolboxDashboard({ branches, fiscal, agenda, keyCounts, retidos,
     </div></header>
     <main className="site-container pb-16 pt-7">
       <Tabs defaultValue="agenda" className="gap-5">
-        <div className="flex flex-wrap items-end justify-between gap-4"><div><p className="section-eyebrow">ROTINA FISCAL</p><h2 className="page-title">TOOLBOX</h2><p className="toolbox-muted mt-1">Acompanhe o fechamento mensal e os arquivos de cada filial.</p></div><TabsList variant="line" className="public-tabs"><TabsTrigger value="agenda">Agenda Fiscal</TabsTrigger><TabsTrigger value="parcelamentos">Parcelamentos</TabsTrigger>{isOwner && <TabsTrigger value="retidos">Retidos Federais</TabsTrigger>}{isOwner && <TabsTrigger value="chaves">Correção SPED</TabsTrigger>}</TabsList></div>
+        <div className="flex flex-wrap items-end justify-between gap-4"><div><p className="section-eyebrow">ROTINA FISCAL</p><h2 className="page-title">TOOLBOX</h2><p className="toolbox-muted mt-1">Acompanhe o fechamento mensal e os arquivos de cada filial.</p></div><TabsList variant="line" className="public-tabs"><TabsTrigger value="agenda">Agenda Fiscal</TabsTrigger><TabsTrigger value="modalidade">Erro de Modalidade</TabsTrigger><TabsTrigger value="parcelamentos">Parcelamentos</TabsTrigger>{isOwner && <TabsTrigger value="retidos">Retidos Federais</TabsTrigger>}{isOwner && <TabsTrigger value="chaves">Correção SPED</TabsTrigger>}</TabsList></div>
         <TabsContent value="agenda" className="space-y-5">
           {(!fiscal.storageAvailable || !agenda.storageAvailable) && <p className="storage-warning" role="alert">A agenda está indisponível. Tente novamente mais tarde.</p>}
           {!fiscal.periods.length && <section className="surface-card"><h3>Sem apuração mensal</h3><p className="toolbox-muted mt-2">{isOwner ? "Envie a SFT do mês em Administração para iniciar a Agenda Fiscal." : "Aguarde a SFT mensal do administrador."}</p></section>}
@@ -133,6 +135,7 @@ export function ToolboxDashboard({ branches, fiscal, agenda, keyCounts, retidos,
             </section>
           </>}
         </TabsContent>
+        <TabsContent value="modalidade"><ModalityPanel data={modality} fiscalMonths={fiscal.periods.map((period) => period.month)} branches={branches} /></TabsContent>
         <TabsContent value="parcelamentos"><ParcelamentosPanel data={parcelamentos} isOwner={isOwner} /></TabsContent>
         {isOwner && <TabsContent value="retidos"><RetidosPanel data={retidos} isOwner={isOwner} /></TabsContent>}
         {isOwner && <TabsContent value="chaves"><ChavesPanel branches={branches} fiscal={fiscal} agenda={agenda} keyCounts={keyCounts} onImported={() => router.refresh()} /></TabsContent>}
