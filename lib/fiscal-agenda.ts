@@ -36,14 +36,15 @@ export function agendaReadyForReceipt(row: AgendaRow, attachments: AgendaAttachm
 
 export const branchStates: Record<string, string> = {
   "0101": "PR", "0102": "RS", "0103": "SC", "0104": "PR", "0105": "SC",
-  "0107": "PR", "0108": "PR", "0110": "SP", "0111": "SC",
+  "0107": "PR", "0108": "PR", "0110": "SP", "0111": "SC", "0112": "PR",
 };
 
-// Inscrições estaduais de FILIAIS.xlsx, vinculadas pelo sufixo do CNPJ de cada filial.
+// Inscrições estaduais de FILIAIS.xlsx, exceto 0112 informada pelo administrador.
 export const branchStateRegistrations: Record<string, string> = {
   "0101": "9094553404", "0102": "0963911600", "0103": "261881523",
   "0104": "9097516674", "0105": "262123770", "0107": "9103563051",
   "0108": "9103809905", "0110": "158179101115", "0111": "264196368",
+  "0112": "9126709614",
 };
 
 function isoDay(date: Date): string { return date.toISOString().slice(0, 10); }

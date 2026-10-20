@@ -6,7 +6,10 @@ import { getCfopAlert, type CfopAlert } from "@/lib/cfop-alerts";
 import { agendaGroupClosedAt, agendaGroupForState, branchStates, type AgendaAttachment, type AgendaAttachmentKind, type AgendaGroup, type AgendaPeriod, type AgendaStep } from "@/lib/fiscal-agenda";
 import type { NfeKeyRecord } from "@/lib/nfe-keys";
 
-export const branches = seed.branches as Record<string, string>;
+export const branches: Record<string, string> = {
+  ...seed.branches,
+  "0112": "LONDRINA",
+};
 
 export type ImportLog = {
   id: string;
