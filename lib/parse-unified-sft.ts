@@ -1,6 +1,7 @@
 import type { Cancellation } from "@/lib/dashboard";
 import { parseSft } from "@/lib/parse-sft";
 import type { SeriesRLine } from "@/lib/modality-errors";
+import { hasSftDate } from "@/lib/sft-date";
 
 export type FiscalSummary = {
   month: string;
@@ -104,7 +105,7 @@ function decimalValue(value: string, name: string, line: number): number {
 }
 
 function isoDate(value: string, name: string, line: number, required: boolean): string | null {
-  if (!value.trim()) {
+  if (!hasSftDate(value)) {
     if (required) throw new Error(`${name} inválida na linha ${line}: em branco.`);
     return null;
   }
@@ -199,10 +200,10 @@ export function parseUnifiedSft(bytes: ArrayBuffer, branchNames: Record<string, 
           icms: cents(at(row, "Valor ICMS"), "Valor ICMS", rowNumber),
         });
       }
-      if (cancel.replace(/[\s/]/g, "") !== "") canceled.push(row);
+      if (hasSftDate(cancel)) canceled.push(row);
       continue;
     }
-    if (cancel.replace(/[\s/]/g, "") !== "") { canceled.push(row); continue; }
+    if (hasSftDate(cancel)) { canceled.push(row); continue; }
     const filial = at(row, "Filial");
     if (!branchNames[filial]) throw new Error(`Filial desconhecida: ${filial}.`);
     if (!at(row, "Doc. Fiscal")) throw new Error(`Documento fiscal vazio na linha ${rowNumber}.`);
