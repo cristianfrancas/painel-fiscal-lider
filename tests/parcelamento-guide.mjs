@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { PDFDocument, StandardFonts } from "pdf-lib";
-import { parseManualGuideAmount, parseParcelamentoGuideText, readParcelamentoGuideTotal } from "../lib/parcelamento-guide.ts";
+import { ParcelamentoGuideReferenceError, parseManualGuideAmount, parseParcelamentoGuideText, readParcelamentoGuideTotal } from "../lib/parcelamento-guide.ts";
 import { parcelamentoTotal } from "../lib/parcelamentos-model.ts";
 
 assert.equal(parseParcelamentoGuideText("Valor original 1.000,00 Juros 25,00 Total a pagar R$ 1.025,00"), 102500);
 assert.equal(parseParcelamentoGuideText("Valor total da guia: 7.461,32"), 746132);
+assert.equal(parseParcelamentoGuideText("Valor Total (R$) 3.289,98"), 328998);
 assert.throws(() => parseParcelamentoGuideText("Total a pagar 10,00 Total a pagar 20,00"), /totais diferentes/);
 assert.throws(() => parseParcelamentoGuideText("Juros 10,00 Multa 20,00"), /identificar o total/);
 assert.equal(parseManualGuideAmount("R$ 1.234,56"), 123456);
@@ -16,3 +17,27 @@ const page = pdf.addPage();
 const font = await pdf.embedFont(StandardFonts.Helvetica);
 page.drawText("Guia de parcelamento - Total a pagar R$ 1.234,56", { x: 30, y: 700, font });
 assert.equal(await readParcelamentoGuideTotal(await pdf.save()), 123456);
+
+const multipage = await PDFDocument.create();
+const multipageFont = await multipage.embedFont(StandardFonts.Helvetica);
+for (const [principal, total] of [["338,10", "862,79"], ["33,81", "86,28"]]) {
+  const guidePage = multipage.addPage();
+  guidePage.drawText("Principal", { x: 30, y: 700, font: multipageFont });
+  guidePage.drawText(principal, { x: 130, y: 690, font: multipageFont });
+  guidePage.drawText("Total a pagar", { x: 30, y: 650, font: multipageFont });
+  guidePage.drawText(total, { x: 130, y: 640, font: multipageFont });
+}
+const multipageBytes = await multipage.save();
+assert.equal(await readParcelamentoGuideTotal(multipageBytes, { agency: "SEFAZ SC", reference: "251100521018", principal: 33810 }), 86279);
+assert.equal(await readParcelamentoGuideTotal(multipageBytes, { agency: "SEFAZ SC", reference: "251100521018", principal: 3381 }), 8628);
+await assert.rejects(readParcelamentoGuideTotal(multipageBytes), /não foi possível identificar a parcela correta/);
+
+const prPdf = await PDFDocument.create();
+const prPage = prPdf.addPage();
+const prFont = await prPdf.embedFont(StandardFonts.Helvetica);
+prPage.drawText("Referencia 21.062275-6", { x: 30, y: 720, font: prFont });
+prPage.drawText("Valor Total (R$)", { x: 30, y: 650, font: prFont });
+prPage.drawText("3.289,98", { x: 130, y: 640, font: prFont });
+const prBytes = await prPdf.save();
+assert.equal(await readParcelamentoGuideTotal(prBytes, { agency: "SEFAZ PR", reference: "21.062275-6", principal: 242024 }), 328998);
+await assert.rejects(readParcelamentoGuideTotal(prBytes, { agency: "SEFAZ PR", reference: "21.055638-9", principal: 1053032 }), ParcelamentoGuideReferenceError);

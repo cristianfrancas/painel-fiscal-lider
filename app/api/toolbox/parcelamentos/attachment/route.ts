@@ -4,7 +4,7 @@ import { getChatGPTUser } from "@/app/chatgpt-auth";
 import { isOwner } from "@/lib/access";
 import { getParcelamentoAttachment, getParcelamentoRow, saveParcelamentoAttachment, saveParcelamentoGuide } from "@/lib/parcelamentos";
 import { isAutomaticDebit, isClosedParcelamentoMonth } from "@/lib/parcelamentos-model";
-import { parseManualGuideAmount, readParcelamentoGuideTotal } from "@/lib/parcelamento-guide";
+import { ParcelamentoGuideReferenceError, parseManualGuideAmount, readParcelamentoGuideTotal } from "@/lib/parcelamento-guide";
 
 export const dynamic = "force-dynamic";
 
@@ -51,9 +51,10 @@ export async function POST(request: Request): Promise<Response> {
       try {
         if (mimeType === "application/pdf") {
           try {
-            guideTotal = await readParcelamentoGuideTotal(bytes);
+            guideTotal = await readParcelamentoGuideTotal(bytes, { agency: row.agency, reference: row.reference, principal: row.principal });
             guideTotalSource = "pdf";
           } catch (error) {
+            if (error instanceof ParcelamentoGuideReferenceError) throw error;
             const informed = form.get("guideTotal");
             if (typeof informed !== "string") throw error;
             guideTotal = parseManualGuideAmount(informed);
@@ -66,7 +67,7 @@ export async function POST(request: Request): Promise<Response> {
           guideTotalSource = "informado";
         }
       } catch (error) {
-        return Response.json({ error: error instanceof Error ? error.message : "Não foi possível ler o valor da guia." }, { status: 422 });
+        return Response.json({ error: error instanceof Error ? error.message : "Não foi possível ler o valor da guia." }, { status: error instanceof ParcelamentoGuideReferenceError ? 409 : 422 });
       }
     }
     const previous = await getParcelamentoAttachment(rowId, kind);

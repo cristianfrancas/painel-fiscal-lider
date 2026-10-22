@@ -30,7 +30,7 @@ export function parseParcelamentoGuideText(input: string): number {
     "valor\\s+da\\s+parcela",
   ];
   for (const label of labels) {
-    const pattern = new RegExp(`\\b${label}\\s*[:-]?\\s*${MONEY}`, "gi");
+    const pattern = new RegExp(`\\b${label}(?:\\s*\\(\\s*R\\$\\s*\\))?\\s*[:-]?\\s*${MONEY}`, "gi");
     const amounts = [...text.matchAll(pattern)].map((match) => cents(match[1]));
     const distinct = [...new Set(amounts)];
     if (distinct.length === 1) return distinct[0];
@@ -39,23 +39,73 @@ export function parseParcelamentoGuideText(input: string): number {
   throw new Error("Não consegui identificar o total na guia PDF. Confira a guia e informe o total manualmente.");
 }
 
-export async function readParcelamentoGuideTotal(bytes: Uint8Array): Promise<number> {
+export class ParcelamentoGuideReferenceError extends Error {}
+
+type GuideContext = { agency: string; reference: string; principal: number };
+type TextItem = { str?: string; transform?: number[] };
+
+function nearbyAmounts(items: TextItem[], label: RegExp): number[] {
+  const found: number[] = [];
+  for (const item of items) {
+    const title = item.str?.trim() ?? "";
+    if (!label.test(title) || !item.transform) continue;
+    const x = item.transform[4];
+    const y = item.transform[5];
+    const candidates = items.filter((candidate) => {
+      if (!candidate.transform || !/^(?:R\$\s*)?(?:\d{1,3}(?:\.\d{3})+|\d+),\d{2}$/.test(candidate.str?.trim() ?? "")) return false;
+      const dx = candidate.transform[4] - x;
+      const dy = y - candidate.transform[5];
+      return dx >= -5 && dy >= -5 && dy <= 28;
+    }).sort((a, b) => {
+      const dyA = Math.abs(y - a.transform![5]);
+      const dyB = Math.abs(y - b.transform![5]);
+      return dyA - dyB || Math.abs(a.transform![4] - x) - Math.abs(b.transform![4] - x);
+    });
+    if (candidates[0]?.str) found.push(cents(candidates[0].str.trim().replace(/^R\$\s*/, "")));
+  }
+  return [...new Set(found)];
+}
+
+export async function readParcelamentoGuideTotal(bytes: Uint8Array, context?: GuideContext): Promise<number> {
   await import("pdfjs-dist/legacy/build/pdf.worker.mjs");
   const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
-  let text = "";
+  const pages: { total: number; principals: number[]; text: string }[] = [];
   try {
     const task = getDocument({ data: bytes.slice(), useSystemFonts: true, disableFontFace: true, stopAtErrors: true });
     try {
       const pdf = await task.promise;
-      for (let pageNumber = 1; pageNumber <= Math.min(pdf.numPages, 3); pageNumber += 1) {
+      if (pdf.numPages > 12) throw new Error("A guia tem páginas demais para uma parcela.");
+      for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
         const page = await pdf.getPage(pageNumber);
         const content = await page.getTextContent();
-        text += ` ${(content.items as { str?: string }[]).map((item) => item.str ?? "").join(" ")}`;
+        const items = content.items as TextItem[];
+        const text = items.map((item) => item.str ?? "").join(" ");
+        const totals = nearbyAmounts(items, /^(?:valor\s+total|total\s+a\s+pagar|valor\s+a\s+pagar)/i);
+        const principals = nearbyAmounts(items, /^(?:principal|valor\s+da\s+receita)/i);
+        if (totals.length > 1) throw new Error("A página da guia mostra totais diferentes. Informe o valor manualmente.");
+        let total = totals[0];
+        if (total === undefined) {
+          try { total = parseParcelamentoGuideText(text); }
+          catch { /* Outras páginas, como instruções, podem não conter total. */ }
+        }
+        if (total !== undefined) pages.push({ total, principals, text });
         page.cleanup();
       }
     } finally { await task.destroy(); }
-  } catch {
+  } catch (error) {
+    if (error instanceof Error && /totais diferentes|páginas demais/.test(error.message)) throw error;
     throw new Error("Não consegui ler o texto da guia PDF. Confira a guia e informe o total manualmente.");
   }
-  return parseParcelamentoGuideText(text);
+  if (!pages.length) throw new Error("Não consegui identificar o total na guia PDF. Confira a guia e informe o total manualmente.");
+  const distinctTotals = [...new Set(pages.map((page) => page.total))];
+  const matches = distinctTotals.length === 1 ? pages : pages.filter((page) => page.principals.includes(context?.principal ?? -1));
+  const chosenTotals = [...new Set(matches.map((page) => page.total))];
+  if (chosenTotals.length !== 1) throw new Error("O PDF contém guias com valores diferentes e não foi possível identificar a parcela correta. Informe o valor da página correspondente manualmente.");
+  if (context?.agency === "SEFAZ PR") {
+    const expected = context.reference.replace(/\D/g, "");
+    if (expected.length >= 7 && !matches.some((page) => page.text.replace(/\D/g, "").includes(expected))) {
+      throw new ParcelamentoGuideReferenceError("A referência da guia do PR não corresponde ao parcelamento selecionado. Anexe a guia correta.");
+    }
+  }
+  return chosenTotals[0];
 }
