@@ -45,7 +45,7 @@ export async function createParcelamentosReport(month: string, rows: ReportRow[]
 
   const sharedSummaries = new Set<string>();
   for (const { row, guide, finance, sharedPaymentTotal } of rows) {
-    const sharedKey = `${row.month}|${row.branch}|${row.reference}|${row.installment}`;
+    const sharedKey = `${row.month}|${row.agency}|${row.branch}`;
     const showShared = sharedPaymentTotal != null && !sharedSummaries.has(sharedKey);
     if (showShared) sharedSummaries.add(sharedKey);
     room((row.source === "estimativa" ? 126 : 113) + (row.guideTotal != null ? 15 : 0) + (showShared ? 15 : 0));
@@ -62,7 +62,7 @@ export async function createParcelamentosReport(month: string, rows: ReportRow[]
     }
     draw(`Status: ${closed ? "PAGO - FECHADO" : row.status}  |  Guia: ${guide?.metadata.filename ?? attachmentLabel}`, margin, 8, normal, muted); y -= 14;
     draw(`LANCAMENTO FINANCEIRO: ${finance?.metadata.filename ?? attachmentLabel}`, margin, 8, normal, muted); y -= 13;
-    if (showShared) { draw(`SC: duas guias em um PDF; um lancamento financeiro no total de ${money(sharedPaymentTotal)}`, margin, 8, bold, blue); y -= 15; }
+    if (showShared) { draw(`Lancamento financeiro unico da filial: ${money(sharedPaymentTotal)}`, margin, 8, bold, blue); y -= 15; }
     if (row.source === "estimativa") { draw(automatic ? "Valor e vencimento previstos pelo historico; confirmar no extrato do debito automatico." : "Valor e vencimento previstos, ainda nao confirmados na guia.", margin, 8, bold, muted); y -= 13; }
     rule();
   }

@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { getFiscalActor } from "@/lib/fiscal-access";
 import { createParcelamentosReport } from "@/lib/parcelamentos-report";
 import { getParcelamentosData } from "@/lib/parcelamentos";
-import { isAutomaticDebit, parcelamentoAttachmentFor, parcelamentoTotal, scCombinedRows, type ParcelamentoAttachment } from "@/lib/parcelamentos-model";
+import { filialGuideTotal, financialRows, isAutomaticDebit, parcelamentoAttachmentFor, type ParcelamentoAttachment } from "@/lib/parcelamentos-model";
 
 export const dynamic = "force-dynamic";
 
@@ -36,8 +36,8 @@ export async function GET(request: Request): Promise<Response> {
     for (const row of rows) {
       const guide = isAutomaticDebit(row) ? null : await readFile(parcelamentoAttachmentFor(data.attachments, row, rows, "guide"));
       const finance = isAutomaticDebit(row) ? null : await readFile(parcelamentoAttachmentFor(data.attachments, row, rows, "finance"));
-      const group = scCombinedRows(row, rows);
-      const sharedPaymentTotal = group.length === 2 ? group.reduce((sum, item) => sum + parcelamentoTotal(item), 0) : null;
+      const group = financialRows(row, rows);
+      const sharedPaymentTotal = group.length > 1 ? filialGuideTotal(group, data.attachments, rows) : null;
       reportRows.push({ row, guide, finance, sharedPaymentTotal });
     }
     const pdf = await createParcelamentosReport(month, reportRows);

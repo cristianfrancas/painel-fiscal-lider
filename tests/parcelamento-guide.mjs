@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { PDFDocument, StandardFonts } from "pdf-lib";
 import { ParcelamentoGuideReferenceError, parseManualGuideAmount, parseParcelamentoGuideText, readParcelamentoGuideGroupTotals, readParcelamentoGuideTotal } from "../lib/parcelamento-guide.ts";
-import { OCTOBER_ESTIMATES, parcelamentoAttachmentFor, parcelamentoDocumentationComplete, parcelamentoTotal, scCombinedRows } from "../lib/parcelamentos-model.ts";
+import { OCTOBER_ESTIMATES, filialGuideTotal, financialRows, parcelamentoAttachmentFor, parcelamentoDocumentationComplete, parcelamentoTotal, scCombinedRows } from "../lib/parcelamentos-model.ts";
 
 assert.equal(parseParcelamentoGuideText("Valor original 1.000,00 Juros 25,00 Total a pagar R$ 1.025,00"), 102500);
 assert.equal(parseParcelamentoGuideText("Valor total da guia: 7.461,32"), 746132);
@@ -39,6 +39,16 @@ assert.equal(scCombinedRows(scRows[1], OCTOBER_ESTIMATES)[0].id, scRows[0].id);
 const shared = [{ key: `${scRows[0].id}|guide`, rowId: scRows[0].id, kind: "guide" }, { key: `${scRows[0].id}|finance`, rowId: scRows[0].id, kind: "finance" }];
 assert.equal(parcelamentoAttachmentFor(shared, scRows[1], OCTOBER_ESTIMATES, "guide")?.rowId, scRows[0].id);
 assert.equal(parcelamentoDocumentationComplete(scRows[1], shared, OCTOBER_ESTIMATES), true);
+
+const prRows = OCTOBER_ESTIMATES.filter((row) => row.agency === "SEFAZ PR").map((row) => ({ ...row, guideTotal: row.reference === "21.062275-6" ? 328998 : 1364866 }));
+const prGroup = financialRows(prRows[0], prRows);
+assert.equal(prGroup.length, 2);
+const prGuides = prRows.map((row) => ({ key: `${row.id}|guide`, rowId: row.id, kind: "guide" }));
+assert.equal(filialGuideTotal(prGroup, prGuides.slice(0, 1), prRows), null);
+assert.equal(filialGuideTotal(prGroup, prGuides, prRows), 1693864);
+const prFinance = { key: `${prGroup[0].id}|finance`, rowId: prGroup[0].id, kind: "finance" };
+assert.equal(parcelamentoAttachmentFor([...prGuides, prFinance], prGroup[1], prRows, "finance")?.rowId, prGroup[0].id);
+assert.equal(parcelamentoDocumentationComplete(prGroup[1], [...prGuides, prFinance], prRows), true);
 
 const prPdf = await PDFDocument.create();
 const prPage = prPdf.addPage();

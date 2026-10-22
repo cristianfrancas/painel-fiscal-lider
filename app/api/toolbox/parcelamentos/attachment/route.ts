@@ -3,7 +3,7 @@ import { PDFDocument } from "pdf-lib";
 import { getChatGPTUser } from "@/app/chatgpt-auth";
 import { isOwner } from "@/lib/access";
 import { getParcelamentosData, getParcelamentoAttachment, saveParcelamentoAttachment, saveParcelamentoGuide, saveParcelamentoGuideGroup } from "@/lib/parcelamentos";
-import { isAutomaticDebit, isClosedParcelamentoMonth, parcelamentoAttachmentFor, scCombinedRows } from "@/lib/parcelamentos-model";
+import { filialGuideTotal, financialRows, isAutomaticDebit, isClosedParcelamentoMonth, scCombinedRows } from "@/lib/parcelamentos-model";
 import { ParcelamentoGuideReferenceError, parseManualGuideAmount, readParcelamentoGuideGroupTotals, readParcelamentoGuideTotal } from "@/lib/parcelamento-guide";
 
 export const dynamic = "force-dynamic";
@@ -33,10 +33,12 @@ export async function POST(request: Request): Promise<Response> {
     const selected = data.rows.find((item) => item.id === rowId);
     if (!selected) return Response.json({ error: "Parcelamento não encontrado." }, { status: 404 });
     const group = scCombinedRows(selected, data.rows);
-    const row = group[0];
+    const financeGroup = financialRows(selected, data.rows);
+    const row = kind === "finance" ? financeGroup[0] ?? group[0] : group[0];
     if (isClosedParcelamentoMonth(row.month)) return Response.json({ error: "Este mês já está fechado e pago." }, { status: 409 });
     if (isAutomaticDebit(row)) return Response.json({ error: "Débito automático da RFB não exige guia nem print financeiro." }, { status: 409 });
-    if (kind === "finance" && (group.length === 2 ? !parcelamentoAttachmentFor(data.attachments, row, data.rows, "guide") : row.source === "estimativa")) return Response.json({ error: "Anexe primeiro a guia para atualizar o valor da parcela." }, { status: 409 });
+    const filialTotal = kind === "finance" ? filialGuideTotal(financeGroup, data.attachments, data.rows) : null;
+    if (kind === "finance" && filialTotal === null) return Response.json({ error: "Anexe todas as guias da filial antes do lançamento financeiro conjunto." }, { status: 409 });
     if (!file.size || file.size > 10_000_000) return Response.json({ error: "O arquivo deve ter até 10 MB." }, { status: 413 });
     const bytes = new Uint8Array(await file.arrayBuffer());
     const mimeType = detectType(bytes);
@@ -94,7 +96,7 @@ export async function POST(request: Request): Promise<Response> {
       throw error;
     }
     if (previous && previous.objectKey !== objectKey) await env.BUCKET.delete(previous.objectKey).catch((error) => console.error("Falha ao remover anexo substituído:", error));
-    return Response.json({ ok: true, guideTotal, guideTotalSource, groupTotals });
+    return Response.json({ ok: true, guideTotal, guideTotalSource, groupTotals, filialTotal });
   } catch (error) {
     console.error("Falha ao anexar documento de parcelamento:", error);
     return Response.json({ error: "Não foi possível salvar o anexo." }, { status: 500 });

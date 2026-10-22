@@ -310,6 +310,10 @@ body {
 .parcelamentos-table td { padding: 14px 12px; border-bottom: 1px solid var(--border); vertical-align: top; font-size: 13px; }
 .parcelamentos-table td small { display: block; margin-top: 5px; color: var(--muted-foreground); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
 .parcelamentos-table tr.parcelamentos-complete { background: #e1f5e8; }
+.parcelamentos-filial-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin-top: 18px; }
+.parcelamentos-filial-card { padding: 15px; border: 1px solid var(--border); border-radius: 10px; background: var(--muted); }
+.parcelamentos-filial-card strong { display: block; margin-top: 8px; font-size: 19px; color: var(--foreground); }
+.parcelamentos-filial-card small { display: block; margin-top: 5px; color: var(--muted-foreground); font-size: 12px; line-height: 1.4; }
 .toolbox-form .primary-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 42px; }
 .modality-script-grid { display: grid; gap: 15px; }
 .modality-script-card { min-width: 0; padding: 17px; border: 1px solid var(--border); border-radius: 10px; background: var(--muted); }

@@ -63,9 +63,18 @@ export function scCombinedRows(row: ParcelamentoRow, rows: ParcelamentoRow[]): P
   const pair = rows.filter((other) => other.agency === row.agency && other.month === row.month && other.branch === row.branch && other.reference === row.reference && other.installment === row.installment);
   return pair.length === 2 ? pair.sort((a, b) => b.principal - a.principal || a.id.localeCompare(b.id)) : [row];
 }
+// Cada filial faz um único lançamento financeiro por mês, mesmo com várias guias.
+export function financialRows(row: ParcelamentoRow, rows: ParcelamentoRow[]): ParcelamentoRow[] {
+  return rows.filter((other) => other.month === row.month && other.agency === row.agency && other.branch === row.branch && !isAutomaticDebit(other))
+    .sort((a, b) => a.reference.localeCompare(b.reference, "pt-BR") || b.principal - a.principal || a.id.localeCompare(b.id));
+}
 export function parcelamentoAttachmentFor(attachments: ParcelamentoAttachment[], row: ParcelamentoRow, rows: ParcelamentoRow[], kind: "guide" | "finance") {
-  const group = scCombinedRows(row, rows);
-  return attachmentFor(attachments, group[0].id, kind) ?? (group.length === 2 ? attachmentFor(attachments, group[1].id, kind) : undefined);
+  const group = kind === "guide" ? scCombinedRows(row, rows) : financialRows(row, rows);
+  return group.map((item) => attachmentFor(attachments, item.id, kind)).find(Boolean);
+}
+export function filialGuideTotal(group: ParcelamentoRow[], attachments: ParcelamentoAttachment[], rows: ParcelamentoRow[]): number | null {
+  if (!group.length || group.some((item) => item.guideTotal == null || !parcelamentoAttachmentFor(attachments, item, rows, "guide"))) return null;
+  return group.reduce((sum, item) => sum + item.guideTotal!, 0);
 }
 export function parcelamentoDocumentationComplete(row: ParcelamentoRow, attachments: ParcelamentoAttachment[], rows: ParcelamentoRow[] = [row]): boolean {
   return isClosedParcelamentoMonth(row.month) || isAutomaticDebit(row) || Boolean(parcelamentoAttachmentFor(attachments, row, rows, "guide") && parcelamentoAttachmentFor(attachments, row, rows, "finance"));
