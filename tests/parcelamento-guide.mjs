@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { PDFDocument, StandardFonts } from "pdf-lib";
-import { ParcelamentoGuideReferenceError, parseManualGuideAmount, parseParcelamentoGuideText, readParcelamentoGuideTotal } from "../lib/parcelamento-guide.ts";
-import { parcelamentoTotal } from "../lib/parcelamentos-model.ts";
+import { ParcelamentoGuideReferenceError, parseManualGuideAmount, parseParcelamentoGuideText, readParcelamentoGuideGroupTotals, readParcelamentoGuideTotal } from "../lib/parcelamento-guide.ts";
+import { OCTOBER_ESTIMATES, parcelamentoAttachmentFor, parcelamentoDocumentationComplete, parcelamentoTotal, scCombinedRows } from "../lib/parcelamentos-model.ts";
 
 assert.equal(parseParcelamentoGuideText("Valor original 1.000,00 Juros 25,00 Total a pagar R$ 1.025,00"), 102500);
 assert.equal(parseParcelamentoGuideText("Valor total da guia: 7.461,32"), 746132);
@@ -30,7 +30,15 @@ for (const [principal, total] of [["338,10", "862,79"], ["33,81", "86,28"]]) {
 const multipageBytes = await multipage.save();
 assert.equal(await readParcelamentoGuideTotal(multipageBytes, { agency: "SEFAZ SC", reference: "251100521018", principal: 33810 }), 86279);
 assert.equal(await readParcelamentoGuideTotal(multipageBytes, { agency: "SEFAZ SC", reference: "251100521018", principal: 3381 }), 8628);
+assert.deepEqual(await readParcelamentoGuideGroupTotals(multipageBytes, [{ agency: "SEFAZ SC", reference: "251100521018", principal: 33810 }, { agency: "SEFAZ SC", reference: "251100521018", principal: 3381 }]), [86279, 8628]);
+await assert.rejects(readParcelamentoGuideGroupTotals(multipageBytes, [{ agency: "SEFAZ SC", reference: "251100521018", principal: 33810 }, { agency: "SEFAZ SC", reference: "251100521018", principal: 999 }]), /duas guias/);
 await assert.rejects(readParcelamentoGuideTotal(multipageBytes), /não foi possível identificar a parcela correta/);
+
+const scRows = OCTOBER_ESTIMATES.filter((row) => row.agency === "SEFAZ SC");
+assert.equal(scCombinedRows(scRows[1], OCTOBER_ESTIMATES)[0].id, scRows[0].id);
+const shared = [{ key: `${scRows[0].id}|guide`, rowId: scRows[0].id, kind: "guide" }, { key: `${scRows[0].id}|finance`, rowId: scRows[0].id, kind: "finance" }];
+assert.equal(parcelamentoAttachmentFor(shared, scRows[1], OCTOBER_ESTIMATES, "guide")?.rowId, scRows[0].id);
+assert.equal(parcelamentoDocumentationComplete(scRows[1], shared, OCTOBER_ESTIMATES), true);
 
 const prPdf = await PDFDocument.create();
 const prPage = prPdf.addPage();

@@ -57,8 +57,18 @@ export const OCTOBER_ESTIMATES: ParcelamentoRow[] = SEED_PARCELAMENTOS.map((row)
 export const CLOSED_PARCELAMENTO_MONTHS = new Set(["2026-09"]);
 export const isClosedParcelamentoMonth = (month: string) => CLOSED_PARCELAMENTO_MONTHS.has(month);
 export const isAutomaticDebit = (row: ParcelamentoRow) => row.agency === "RFB" && /D[ÉE]B\s+AUTOM[ÁA]TICO/i.test(row.status);
-export function parcelamentoDocumentationComplete(row: ParcelamentoRow, attachments: ParcelamentoAttachment[]): boolean {
-  return isClosedParcelamentoMonth(row.month) || isAutomaticDebit(row) || Boolean(attachmentFor(attachments, row.id, "guide") && attachmentFor(attachments, row.id, "finance"));
+// SC emite duas guias do mesmo parcelamento no mesmo PDF e registra um único pagamento.
+export function scCombinedRows(row: ParcelamentoRow, rows: ParcelamentoRow[]): ParcelamentoRow[] {
+  if (row.agency !== "SEFAZ SC") return [row];
+  const pair = rows.filter((other) => other.agency === row.agency && other.month === row.month && other.branch === row.branch && other.reference === row.reference && other.installment === row.installment);
+  return pair.length === 2 ? pair.sort((a, b) => b.principal - a.principal || a.id.localeCompare(b.id)) : [row];
+}
+export function parcelamentoAttachmentFor(attachments: ParcelamentoAttachment[], row: ParcelamentoRow, rows: ParcelamentoRow[], kind: "guide" | "finance") {
+  const group = scCombinedRows(row, rows);
+  return attachmentFor(attachments, group[0].id, kind) ?? (group.length === 2 ? attachmentFor(attachments, group[1].id, kind) : undefined);
+}
+export function parcelamentoDocumentationComplete(row: ParcelamentoRow, attachments: ParcelamentoAttachment[], rows: ParcelamentoRow[] = [row]): boolean {
+  return isClosedParcelamentoMonth(row.month) || isAutomaticDebit(row) || Boolean(parcelamentoAttachmentFor(attachments, row, rows, "guide") && parcelamentoAttachmentFor(attachments, row, rows, "finance"));
 }
 
 export function parcelamentoTotal(row: ParcelamentoRow): number { return row.guideTotal ?? row.principal + row.interest + row.fine; }

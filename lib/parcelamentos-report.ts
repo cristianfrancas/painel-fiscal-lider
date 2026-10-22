@@ -2,7 +2,7 @@ import { PDFDocument, StandardFonts, rgb, type PDFFont } from "pdf-lib";
 import { isAutomaticDebit, isClosedParcelamentoMonth, parcelamentoTotal, type ParcelamentoAttachment, type ParcelamentoRow } from "@/lib/parcelamentos-model";
 
 type FileData = { metadata: ParcelamentoAttachment; bytes: Uint8Array };
-type ReportRow = { row: ParcelamentoRow; guide: FileData | null; finance: FileData | null };
+type ReportRow = { row: ParcelamentoRow; guide: FileData | null; finance: FileData | null; sharedPaymentTotal?: number | null };
 
 const money = (cents: number) => `R$ ${(cents / 100).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const plain = (value: string) => value.normalize("NFC").replace(/[^\x20-\x7e\u00c0-\u00ff]/g, "?");
@@ -43,8 +43,12 @@ export async function createParcelamentosReport(month: string, rows: ReportRow[]
   if (estimated) { draw("PREVIA: juros estimados pelo historico. Confira os valores oficiais antes do pagamento.", margin, 8, bold, muted); y -= 18; }
   rule();
 
-  for (const { row, guide, finance } of rows) {
-    room((row.source === "estimativa" ? 126 : 113) + (row.guideTotal != null ? 15 : 0));
+  const sharedSummaries = new Set<string>();
+  for (const { row, guide, finance, sharedPaymentTotal } of rows) {
+    const sharedKey = `${row.month}|${row.branch}|${row.reference}|${row.installment}`;
+    const showShared = sharedPaymentTotal != null && !sharedSummaries.has(sharedKey);
+    if (showShared) sharedSummaries.add(sharedKey);
+    room((row.source === "estimativa" ? 126 : 113) + (row.guideTotal != null ? 15 : 0) + (showShared ? 15 : 0));
     const closed = isClosedParcelamentoMonth(row.month);
     const automatic = isAutomaticDebit(row);
     const attachmentLabel = closed ? "dispensado (mes fechado)" : automatic ? "dispensado (debito automatico)" : "nao anexado";
@@ -58,6 +62,7 @@ export async function createParcelamentosReport(month: string, rows: ReportRow[]
     }
     draw(`Status: ${closed ? "PAGO - FECHADO" : row.status}  |  Guia: ${guide?.metadata.filename ?? attachmentLabel}`, margin, 8, normal, muted); y -= 14;
     draw(`LANCAMENTO FINANCEIRO: ${finance?.metadata.filename ?? attachmentLabel}`, margin, 8, normal, muted); y -= 13;
+    if (showShared) { draw(`SC: duas guias em um PDF; um lancamento financeiro no total de ${money(sharedPaymentTotal)}`, margin, 8, bold, blue); y -= 15; }
     if (row.source === "estimativa") { draw(automatic ? "Valor e vencimento previstos pelo historico; confirmar no extrato do debito automatico." : "Valor e vencimento previstos, ainda nao confirmados na guia.", margin, 8, bold, muted); y -= 13; }
     rule();
   }
@@ -67,16 +72,23 @@ export async function createParcelamentosReport(month: string, rows: ReportRow[]
     nextPage();
     draw("DOCUMENTOS ANEXADOS", margin, 14, bold, blue); y -= 20;
     draw("Guias e prints financeiros nas paginas seguintes, na ordem abaixo.", margin, 9, normal, muted); y -= 23;
+    const listed = new Set<string>();
     for (const { row, guide, finance } of rows) {
       if (!guide && !finance) continue;
+      const key = `${guide?.metadata.objectKey ?? ""}|${finance?.metadata.objectKey ?? ""}`;
+      if (listed.has(key)) continue;
+      listed.add(key);
       room(45);
       draw(`${row.branch} | ${row.reference} | ${row.installment}`, margin, 10, bold); y -= 15;
       draw(`Guia: ${guide?.metadata.filename ?? "nao anexada"}  |  Financeiro: ${finance?.metadata.filename ?? "nao anexado"}`, margin, 8, normal, muted); y -= 22;
     }
   }
+  const appended = new Set<string>();
   for (const { row, guide, finance } of rows) {
     for (const [kind, item] of [["GUIA", guide], ["LANCAMENTO FINANCEIRO", finance]] as const) {
       if (!item) continue;
+      if (appended.has(item.metadata.objectKey)) continue;
+      appended.add(item.metadata.objectKey);
       if (item.metadata.mimeType === "application/pdf") {
         const source = await PDFDocument.load(item.bytes);
         const pages = await pdf.copyPages(source, source.getPageIndices());

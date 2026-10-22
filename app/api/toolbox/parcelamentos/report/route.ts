@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { getFiscalActor } from "@/lib/fiscal-access";
 import { createParcelamentosReport } from "@/lib/parcelamentos-report";
 import { getParcelamentosData } from "@/lib/parcelamentos";
-import { attachmentFor, isAutomaticDebit, type ParcelamentoAttachment } from "@/lib/parcelamentos-model";
+import { isAutomaticDebit, parcelamentoAttachmentFor, parcelamentoTotal, scCombinedRows, type ParcelamentoAttachment } from "@/lib/parcelamentos-model";
 
 export const dynamic = "force-dynamic";
 
@@ -19,19 +19,26 @@ export async function GET(request: Request): Promise<Response> {
     if (!rows.length) return Response.json({ error: "Não há parcelamentos neste mês." }, { status: 404 });
     if (rows.length > 80) return Response.json({ error: "Mês com muitos lançamentos para um único PDF. Consulte o administrador." }, { status: 413 });
     let totalBytes = 0;
+    const files = new Map<string, { metadata: ParcelamentoAttachment; bytes: Uint8Array }>();
     async function readFile(attachment: ParcelamentoAttachment | undefined) {
       if (!attachment) return null;
+      const cached = files.get(attachment.objectKey);
+      if (cached) return cached;
       totalBytes += attachment.size;
       if (totalBytes > 45_000_000) throw new Error("Os anexos somam mais de 45 MB. Reduza o tamanho dos arquivos antes de gerar o PDF.");
       const object = await env.BUCKET!.get(attachment.objectKey);
       if (!object) throw new Error(`Anexo não encontrado: ${attachment.filename}.`);
-      return { metadata: attachment, bytes: new Uint8Array(await object.arrayBuffer()) };
+      const file = { metadata: attachment, bytes: new Uint8Array(await object.arrayBuffer()) };
+      files.set(attachment.objectKey, file);
+      return file;
     }
     const reportRows = [];
     for (const row of rows) {
-      const guide = isAutomaticDebit(row) ? null : await readFile(attachmentFor(data.attachments, row.id, "guide"));
-      const finance = isAutomaticDebit(row) ? null : await readFile(attachmentFor(data.attachments, row.id, "finance"));
-      reportRows.push({ row, guide, finance });
+      const guide = isAutomaticDebit(row) ? null : await readFile(parcelamentoAttachmentFor(data.attachments, row, rows, "guide"));
+      const finance = isAutomaticDebit(row) ? null : await readFile(parcelamentoAttachmentFor(data.attachments, row, rows, "finance"));
+      const group = scCombinedRows(row, rows);
+      const sharedPaymentTotal = group.length === 2 ? group.reduce((sum, item) => sum + parcelamentoTotal(item), 0) : null;
+      reportRows.push({ row, guide, finance, sharedPaymentTotal });
     }
     const pdf = await createParcelamentosReport(month, reportRows);
     return new Response(pdf as BodyInit, { headers: {

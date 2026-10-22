@@ -2,9 +2,9 @@ import { env } from "cloudflare:workers";
 import { PDFDocument } from "pdf-lib";
 import { getChatGPTUser } from "@/app/chatgpt-auth";
 import { isOwner } from "@/lib/access";
-import { getParcelamentoAttachment, getParcelamentoRow, saveParcelamentoAttachment, saveParcelamentoGuide } from "@/lib/parcelamentos";
-import { isAutomaticDebit, isClosedParcelamentoMonth } from "@/lib/parcelamentos-model";
-import { ParcelamentoGuideReferenceError, parseManualGuideAmount, readParcelamentoGuideTotal } from "@/lib/parcelamento-guide";
+import { getParcelamentosData, getParcelamentoAttachment, saveParcelamentoAttachment, saveParcelamentoGuide, saveParcelamentoGuideGroup } from "@/lib/parcelamentos";
+import { isAutomaticDebit, isClosedParcelamentoMonth, parcelamentoAttachmentFor, scCombinedRows } from "@/lib/parcelamentos-model";
+import { ParcelamentoGuideReferenceError, parseManualGuideAmount, readParcelamentoGuideGroupTotals, readParcelamentoGuideTotal } from "@/lib/parcelamento-guide";
 
 export const dynamic = "force-dynamic";
 
@@ -28,15 +28,20 @@ export async function POST(request: Request): Promise<Response> {
     const kind = form.get("kind");
     const file = form.get("file");
     if (typeof rowId !== "string" || !/^[a-zA-Z0-9-]{1,90}$/.test(rowId) || (kind !== "guide" && kind !== "finance") || !(file instanceof File)) return Response.json({ error: "Parcelamento ou arquivo inválido." }, { status: 400 });
-    const row = await getParcelamentoRow(rowId);
-    if (!row) return Response.json({ error: "Parcelamento não encontrado." }, { status: 404 });
+    const data = await getParcelamentosData();
+    if (!data.storageAvailable) return Response.json({ error: "Parcelamentos indisponíveis." }, { status: 503 });
+    const selected = data.rows.find((item) => item.id === rowId);
+    if (!selected) return Response.json({ error: "Parcelamento não encontrado." }, { status: 404 });
+    const group = scCombinedRows(selected, data.rows);
+    const row = group[0];
     if (isClosedParcelamentoMonth(row.month)) return Response.json({ error: "Este mês já está fechado e pago." }, { status: 409 });
     if (isAutomaticDebit(row)) return Response.json({ error: "Débito automático da RFB não exige guia nem print financeiro." }, { status: 409 });
-    if (row.source === "estimativa" && kind === "finance") return Response.json({ error: "Anexe primeiro a guia para atualizar o valor da parcela." }, { status: 409 });
+    if (kind === "finance" && (group.length === 2 ? !parcelamentoAttachmentFor(data.attachments, row, data.rows, "guide") : row.source === "estimativa")) return Response.json({ error: "Anexe primeiro a guia para atualizar o valor da parcela." }, { status: 409 });
     if (!file.size || file.size > 10_000_000) return Response.json({ error: "O arquivo deve ter até 10 MB." }, { status: 413 });
     const bytes = new Uint8Array(await file.arrayBuffer());
     const mimeType = detectType(bytes);
     if (!mimeType || (kind === "finance" && mimeType === "application/pdf")) return Response.json({ error: kind === "guide" ? "Envie a guia em PDF, PNG ou JPG." : "Envie o print financeiro em PNG ou JPG." }, { status: 415 });
+    if (kind === "guide" && group.length === 2 && mimeType !== "application/pdf") return Response.json({ error: "Para as duas guias de SC, anexe o PDF único com ambas as páginas." }, { status: 415 });
     try {
       const probe = await PDFDocument.create();
       if (mimeType === "application/pdf") {
@@ -47,9 +52,14 @@ export async function POST(request: Request): Promise<Response> {
     } catch { return Response.json({ error: "O arquivo não pôde ser lido. Envie um PDF sem senha ou uma imagem válida." }, { status: 415 }); }
     let guideTotal: number | null = null;
     let guideTotalSource: "pdf" | "informado" | null = null;
+    let groupTotals: number[] | null = null;
     if (kind === "guide") {
       try {
-        if (mimeType === "application/pdf") {
+        if (group.length === 2) {
+          groupTotals = await readParcelamentoGuideGroupTotals(bytes, group.map((item) => ({ agency: item.agency, reference: item.reference, principal: item.principal })));
+          guideTotal = groupTotals.reduce((sum, amount) => sum + amount, 0);
+          guideTotalSource = "pdf";
+        } else if (mimeType === "application/pdf") {
           try {
             guideTotal = await readParcelamentoGuideTotal(bytes, { agency: row.agency, reference: row.reference, principal: row.principal });
             guideTotalSource = "pdf";
@@ -67,22 +77,24 @@ export async function POST(request: Request): Promise<Response> {
           guideTotalSource = "informado";
         }
       } catch (error) {
-        return Response.json({ error: error instanceof Error ? error.message : "Não foi possível ler o valor da guia." }, { status: error instanceof ParcelamentoGuideReferenceError ? 409 : 422 });
+        return Response.json({ error: error instanceof Error ? error.message : "Não foi possível ler o valor da guia." }, { status: error instanceof ParcelamentoGuideReferenceError || group.length === 2 ? 409 : 422 });
       }
     }
-    const previous = await getParcelamentoAttachment(rowId, kind);
-    const objectKey = `parcelamentos/${row.month}/${rowId}/${kind}/${crypto.randomUUID()}`;
+    const attachmentRowId = row.id;
+    const previous = await getParcelamentoAttachment(attachmentRowId, kind);
+    const objectKey = `parcelamentos/${row.month}/${attachmentRowId}/${kind}/${crypto.randomUUID()}`;
     await env.BUCKET.put(objectKey, bytes, { httpMetadata: { contentType: mimeType } });
     try {
-      const attachment = { key: `${rowId}|${kind}`, rowId, kind, objectKey, filename: file.name.replace(/[\\/\x00-\x1f]/g, "_").slice(0, 180) || "anexo", mimeType, size: bytes.length, uploadedAt: new Date().toISOString(), uploadedBy: user.email } as const;
-      if (kind === "guide") await saveParcelamentoGuide(row, attachment, guideTotal!, guideTotalSource!, user.email);
+      const attachment = { key: `${attachmentRowId}|${kind}`, rowId: attachmentRowId, kind, objectKey, filename: file.name.replace(/[\\/\x00-\x1f]/g, "_").slice(0, 180) || "anexo", mimeType, size: bytes.length, uploadedAt: new Date().toISOString(), uploadedBy: user.email } as const;
+      if (kind === "guide" && groupTotals) await saveParcelamentoGuideGroup(group, attachment, groupTotals, user.email);
+      else if (kind === "guide") await saveParcelamentoGuide(row, attachment, guideTotal!, guideTotalSource!, user.email);
       else await saveParcelamentoAttachment(attachment);
     } catch (error) {
       await env.BUCKET.delete(objectKey).catch(() => undefined);
       throw error;
     }
     if (previous && previous.objectKey !== objectKey) await env.BUCKET.delete(previous.objectKey).catch((error) => console.error("Falha ao remover anexo substituído:", error));
-    return Response.json({ ok: true, guideTotal, guideTotalSource });
+    return Response.json({ ok: true, guideTotal, guideTotalSource, groupTotals });
   } catch (error) {
     console.error("Falha ao anexar documento de parcelamento:", error);
     return Response.json({ error: "Não foi possível salvar o anexo." }, { status: 500 });

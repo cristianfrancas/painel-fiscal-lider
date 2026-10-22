@@ -66,7 +66,7 @@ function nearbyAmounts(items: TextItem[], label: RegExp): number[] {
   return [...new Set(found)];
 }
 
-export async function readParcelamentoGuideTotal(bytes: Uint8Array, context?: GuideContext): Promise<number> {
+async function readGuidePages(bytes: Uint8Array): Promise<{ total: number; principals: number[]; text: string }[]> {
   await import("pdfjs-dist/legacy/build/pdf.worker.mjs");
   const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
   const pages: { total: number; principals: number[]; text: string }[] = [];
@@ -97,6 +97,23 @@ export async function readParcelamentoGuideTotal(bytes: Uint8Array, context?: Gu
     throw new Error("Não consegui ler o texto da guia PDF. Confira a guia e informe o total manualmente.");
   }
   if (!pages.length) throw new Error("Não consegui identificar o total na guia PDF. Confira a guia e informe o total manualmente.");
+  return pages;
+}
+
+export async function readParcelamentoGuideGroupTotals(bytes: Uint8Array, contexts: GuideContext[]): Promise<number[]> {
+  if (contexts.length !== 2 || contexts.some((context) => context.agency !== "SEFAZ SC")) throw new Error("O envio conjunto exige as duas linhas do parcelamento de SC.");
+  const pages = await readGuidePages(bytes);
+  const used = new Set<number>();
+  return contexts.map((context) => {
+    const matches = pages.map((page, index) => ({ page, index })).filter(({ page, index }) => !used.has(index) && page.principals.includes(context.principal));
+    if (matches.length !== 1) throw new Error("O PDF de SC deve conter as duas guias, cada uma com seu valor principal identificável. Confira o arquivo.");
+    used.add(matches[0].index);
+    return matches[0].page.total;
+  });
+}
+
+export async function readParcelamentoGuideTotal(bytes: Uint8Array, context?: GuideContext): Promise<number> {
+  const pages = await readGuidePages(bytes);
   const distinctTotals = [...new Set(pages.map((page) => page.total))];
   const matches = distinctTotals.length === 1 ? pages : pages.filter((page) => page.principals.includes(context?.principal ?? -1));
   const chosenTotals = [...new Set(matches.map((page) => page.total))];

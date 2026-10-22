@@ -60,3 +60,13 @@ export async function saveParcelamentoGuide(row: ParcelamentoRow, attachment: Pa
       .bind(attachment.key, attachment.rowId, attachment.kind, attachment.objectKey, attachment.filename, attachment.mimeType, attachment.size, attachment.uploadedAt, attachment.uploadedBy),
   ]);
 }
+
+export async function saveParcelamentoGuideGroup(rows: ParcelamentoRow[], attachment: ParcelamentoAttachment, amounts: number[], username: string): Promise<void> {
+  if (!env.DB || rows.length !== 2 || amounts.length !== 2 || rows[0].id !== attachment.rowId) throw new Error("Grupo de guias inválido.");
+  const now = new Date().toISOString();
+  const statements = rows.map((row, index) => env.DB!.prepare("INSERT INTO parcelamentos (id, month, agency, branch, reference, installment, due_date, principal, interest, fine, guide_total, guide_total_source, status, guide_url, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pdf', ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET guide_total=excluded.guide_total, guide_total_source=excluded.guide_total_source")
+    .bind(row.id, row.month, row.agency, row.branch, row.reference, row.installment, row.dueDate, row.principal, row.interest, row.fine, amounts[index], row.status, row.guideUrl, now, username));
+  statements.push(env.DB.prepare("INSERT INTO parcelamento_attachments (key, row_id, kind, object_key, filename, mime_type, size, uploaded_at, uploaded_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET object_key=excluded.object_key, filename=excluded.filename, mime_type=excluded.mime_type, size=excluded.size, uploaded_at=excluded.uploaded_at, uploaded_by=excluded.uploaded_by")
+    .bind(attachment.key, attachment.rowId, attachment.kind, attachment.objectKey, attachment.filename, attachment.mimeType, attachment.size, attachment.uploadedAt, attachment.uploadedBy));
+  await env.DB.batch(statements);
+}
