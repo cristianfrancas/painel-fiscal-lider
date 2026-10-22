@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { PDFDocument, StandardFonts } from "pdf-lib";
-import { ParcelamentoGuideReferenceError, parseManualGuideAmount, parseParcelamentoGuideText, readParcelamentoGuideGroupTotals, readParcelamentoGuideTotal } from "../lib/parcelamento-guide.ts";
+import { ParcelamentoGuideReferenceError, parseManualGuideAmount, parseParcelamentoGuideText, readParcelamentoGuideDetails, readParcelamentoGuideGroupTotals, readParcelamentoGuideTotal } from "../lib/parcelamento-guide.ts";
 import { OCTOBER_ESTIMATES, filialGuideTotal, financialRows, parcelamentoAttachmentFor, parcelamentoDocumentationComplete, parcelamentoTotal, scCombinedRows } from "../lib/parcelamentos-model.ts";
 
 assert.equal(parseParcelamentoGuideText("Valor original 1.000,00 Juros 25,00 Total a pagar R$ 1.025,00"), 102500);
@@ -20,17 +20,22 @@ assert.equal(await readParcelamentoGuideTotal(await pdf.save()), 123456);
 
 const multipage = await PDFDocument.create();
 const multipageFont = await multipage.embedFont(StandardFonts.Helvetica);
-for (const [principal, total] of [["338,10", "862,79"], ["33,81", "86,28"]]) {
+for (const [principal, fine, interest, total] of [["338,10", "265,06", "259,63", "862,79"], ["33,81", "26,51", "25,96", "86,28"]]) {
   const guidePage = multipage.addPage();
   guidePage.drawText("Principal", { x: 30, y: 700, font: multipageFont });
   guidePage.drawText(principal, { x: 130, y: 690, font: multipageFont });
   guidePage.drawText("Total a pagar", { x: 30, y: 650, font: multipageFont });
   guidePage.drawText(total, { x: 130, y: 640, font: multipageFont });
+  guidePage.drawText("Multa", { x: 30, y: 600, font: multipageFont });
+  guidePage.drawText(fine, { x: 130, y: 590, font: multipageFont });
+  guidePage.drawText("Juros", { x: 30, y: 560, font: multipageFont });
+  guidePage.drawText(interest, { x: 130, y: 550, font: multipageFont });
 }
 const multipageBytes = await multipage.save();
 assert.equal(await readParcelamentoGuideTotal(multipageBytes, { agency: "SEFAZ SC", reference: "251100521018", principal: 33810 }), 86279);
 assert.equal(await readParcelamentoGuideTotal(multipageBytes, { agency: "SEFAZ SC", reference: "251100521018", principal: 3381 }), 8628);
 assert.deepEqual(await readParcelamentoGuideGroupTotals(multipageBytes, [{ agency: "SEFAZ SC", reference: "251100521018", principal: 33810 }, { agency: "SEFAZ SC", reference: "251100521018", principal: 3381 }]), [86279, 8628]);
+assert.deepEqual(await readParcelamentoGuideDetails(multipageBytes, { agency: "SEFAZ SC", reference: "251100521018", principal: 33810 }), { principal: 33810, fine: 26506, interest: 25963, total: 86279 });
 await assert.rejects(readParcelamentoGuideGroupTotals(multipageBytes, [{ agency: "SEFAZ SC", reference: "251100521018", principal: 33810 }, { agency: "SEFAZ SC", reference: "251100521018", principal: 999 }]), /duas guias/);
 await assert.rejects(readParcelamentoGuideTotal(multipageBytes), /não foi possível identificar a parcela correta/);
 

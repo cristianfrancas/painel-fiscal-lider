@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { getFiscalActor } from "@/lib/fiscal-access";
 import { createParcelamentosReport } from "@/lib/parcelamentos-report";
 import { getParcelamentosData } from "@/lib/parcelamentos";
+import { readParcelamentoGuideDetails } from "@/lib/parcelamento-guide";
 import { filialGuideTotal, financialRows, isAutomaticDebit, parcelamentoAttachmentFor, type ParcelamentoAttachment } from "@/lib/parcelamentos-model";
 
 export const dynamic = "force-dynamic";
@@ -36,9 +37,16 @@ export async function GET(request: Request): Promise<Response> {
     for (const row of rows) {
       const guide = isAutomaticDebit(row) ? null : await readFile(parcelamentoAttachmentFor(data.attachments, row, rows, "guide"));
       const finance = isAutomaticDebit(row) ? null : await readFile(parcelamentoAttachmentFor(data.attachments, row, rows, "finance"));
+      let details = null;
+      if (guide?.metadata.mimeType === "application/pdf") {
+        try {
+          const extracted = await readParcelamentoGuideDetails(guide.bytes, { agency: row.agency, reference: row.reference, principal: row.principal });
+          if (extracted.total === row.guideTotal) details = extracted;
+        } catch (error) { console.warn(`Componentes da guia não extraídos para ${row.id}:`, error); }
+      }
       const group = financialRows(row, rows);
       const sharedPaymentTotal = group.length > 1 ? filialGuideTotal(group, data.attachments, rows) : null;
-      reportRows.push({ row, guide, finance, sharedPaymentTotal });
+      reportRows.push({ row, guide, finance, sharedPaymentTotal, details });
     }
     const pdf = await createParcelamentosReport(month, reportRows);
     return new Response(pdf as BodyInit, { headers: {

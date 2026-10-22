@@ -43,6 +43,8 @@ export class ParcelamentoGuideReferenceError extends Error {}
 
 type GuideContext = { agency: string; reference: string; principal: number };
 type TextItem = { str?: string; transform?: number[] };
+export type ParcelamentoGuideDetails = { principal: number; interest: number; fine: number; total: number };
+type GuidePage = { total: number; principals: number[]; interests: number[]; fines: number[]; text: string };
 
 function nearbyAmounts(items: TextItem[], label: RegExp): number[] {
   const found: number[] = [];
@@ -66,10 +68,10 @@ function nearbyAmounts(items: TextItem[], label: RegExp): number[] {
   return [...new Set(found)];
 }
 
-async function readGuidePages(bytes: Uint8Array): Promise<{ total: number; principals: number[]; text: string }[]> {
+async function readGuidePages(bytes: Uint8Array): Promise<GuidePage[]> {
   await import("pdfjs-dist/legacy/build/pdf.worker.mjs");
   const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
-  const pages: { total: number; principals: number[]; text: string }[] = [];
+  const pages: GuidePage[] = [];
   try {
     const task = getDocument({ data: bytes.slice(), useSystemFonts: true, disableFontFace: true, stopAtErrors: true });
     try {
@@ -82,13 +84,15 @@ async function readGuidePages(bytes: Uint8Array): Promise<{ total: number; princ
         const text = items.map((item) => item.str ?? "").join(" ");
         const totals = nearbyAmounts(items, /^(?:valor\s+total|total\s+a\s+pagar|valor\s+a\s+pagar)/i);
         const principals = nearbyAmounts(items, /^(?:principal|valor\s+da\s+receita)/i);
+        const interests = nearbyAmounts(items, /^(?:juros|valor\s+dos\s+juros)/i);
+        const fines = nearbyAmounts(items, /^(?:multa|valor\s+da\s+multa)/i);
         if (totals.length > 1) throw new Error("A página da guia mostra totais diferentes. Informe o valor manualmente.");
         let total = totals[0];
         if (total === undefined) {
           try { total = parseParcelamentoGuideText(text); }
           catch { /* Outras páginas, como instruções, podem não conter total. */ }
         }
-        if (total !== undefined) pages.push({ total, principals, text });
+        if (total !== undefined) pages.push({ total, principals, interests, fines, text });
         page.cleanup();
       }
     } finally { await task.destroy(); }
@@ -98,6 +102,19 @@ async function readGuidePages(bytes: Uint8Array): Promise<{ total: number; princ
   }
   if (!pages.length) throw new Error("Não consegui identificar o total na guia PDF. Confira a guia e informe o total manualmente.");
   return pages;
+}
+
+export async function readParcelamentoGuideDetails(bytes: Uint8Array, context: GuideContext): Promise<ParcelamentoGuideDetails> {
+  const pages = await readGuidePages(bytes);
+  const candidates = pages.filter((page) => context.agency === "SEFAZ SC" ? page.principals.includes(context.principal) : context.agency === "SEFAZ PR" ? page.text.replace(/\D/g, "").includes(context.reference.replace(/\D/g, "")) : true);
+  if (candidates.length !== 1) throw new Error("Não foi possível associar os componentes da guia à parcela.");
+  const page = candidates[0];
+  if (page.principals.length !== 1 || page.interests.length !== 1 || page.fines.length !== 1) throw new Error("Juros ou multa não identificados com segurança na guia.");
+  const [principal] = page.principals;
+  const [interest] = page.interests;
+  const [fine] = page.fines;
+  if (principal + interest + fine !== page.total) throw new Error("Principal, juros e multa da guia não conferem com o total.");
+  return { principal, interest, fine, total: page.total };
 }
 
 export async function readParcelamentoGuideGroupTotals(bytes: Uint8Array, contexts: GuideContext[]): Promise<number[]> {
