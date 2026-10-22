@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { OCTOBER_ESTIMATES, SEED_PARCELAMENTOS, type ParcelamentoAttachment, type ParcelamentoRow, type ParcelamentosData } from "@/lib/parcelamentos-model";
+import { normalizeParcelamentoBranch, OCTOBER_ESTIMATES, SEED_PARCELAMENTOS, type ParcelamentoAttachment, type ParcelamentoRow, type ParcelamentosData } from "@/lib/parcelamentos-model";
 
 export async function getParcelamentosData(): Promise<ParcelamentosData> {
   const baseline = [...SEED_PARCELAMENTOS, ...OCTOBER_ESTIMATES];
@@ -10,7 +10,7 @@ export async function getParcelamentosData(): Promise<ParcelamentosData> {
       env.DB.prepare("SELECT key, row_id AS rowId, kind, object_key AS objectKey, filename, mime_type AS mimeType, size, uploaded_at AS uploadedAt, uploaded_by AS uploadedBy FROM parcelamento_attachments").all<ParcelamentoAttachment>(),
     ]);
     const rows = new Map<string, ParcelamentoRow>(baseline.map((row) => [row.id, row]));
-    for (const row of saved.results) rows.set(row.id, { ...row, source: row.id.startsWith("prev-2026-10-") ? "ajustado" : "cadastro" });
+    for (const row of saved.results) rows.set(row.id, { ...row, branch: normalizeParcelamentoBranch(row.branch), source: row.id.startsWith("prev-2026-10-") ? "ajustado" : "cadastro" });
     return { rows: [...rows.values()], attachments: attachments.results, storageAvailable: true };
   } catch (error) {
     console.error("Falha ao ler Parcelamentos:", error);
@@ -21,20 +21,20 @@ export async function getParcelamentosData(): Promise<ParcelamentosData> {
 export async function saveParcelamento(row: ParcelamentoRow, username: string): Promise<void> {
   if (!env.DB) throw new Error("Banco de dados indisponível.");
   await env.DB.prepare("INSERT INTO parcelamentos (id, month, agency, branch, reference, installment, due_date, principal, interest, fine, status, guide_url, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-    .bind(row.id, row.month, row.agency, row.branch, row.reference, row.installment, row.dueDate, row.principal, row.interest, row.fine, row.status, row.guideUrl, new Date().toISOString(), username).run();
+    .bind(row.id, row.month, row.agency, normalizeParcelamentoBranch(row.branch), row.reference, row.installment, row.dueDate, row.principal, row.interest, row.fine, row.status, row.guideUrl, new Date().toISOString(), username).run();
 }
 
 export async function confirmParcelamentoEstimate(row: ParcelamentoRow, username: string): Promise<void> {
   if (!env.DB) throw new Error("Banco de dados indisponível.");
   await env.DB.prepare("INSERT INTO parcelamentos (id, month, agency, branch, reference, installment, due_date, principal, interest, fine, status, guide_url, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET due_date=excluded.due_date, principal=excluded.principal, interest=excluded.interest, fine=excluded.fine, status=excluded.status, created_at=excluded.created_at, created_by=excluded.created_by")
-    .bind(row.id, row.month, row.agency, row.branch, row.reference, row.installment, row.dueDate, row.principal, row.interest, row.fine, row.status, row.guideUrl, new Date().toISOString(), username).run();
+    .bind(row.id, row.month, row.agency, normalizeParcelamentoBranch(row.branch), row.reference, row.installment, row.dueDate, row.principal, row.interest, row.fine, row.status, row.guideUrl, new Date().toISOString(), username).run();
 }
 
 export async function getParcelamentoRow(id: string): Promise<ParcelamentoRow | null> {
   if (env.DB) {
     const row = await env.DB.prepare("SELECT id, month, agency, branch, reference, installment, due_date AS dueDate, principal, interest, fine, guide_total AS guideTotal, guide_total_source AS guideTotalSource, status, guide_url AS guideUrl FROM parcelamentos WHERE id = ?")
       .bind(id).first<Omit<ParcelamentoRow, "source">>();
-    if (row) return { ...row, source: row.id.startsWith("prev-2026-10-") ? "ajustado" : "cadastro" };
+    if (row) return { ...row, branch: normalizeParcelamentoBranch(row.branch), source: row.id.startsWith("prev-2026-10-") ? "ajustado" : "cadastro" };
   }
   return [...SEED_PARCELAMENTOS, ...OCTOBER_ESTIMATES].find((row) => row.id === id) ?? null;
 }

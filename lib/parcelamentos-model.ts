@@ -12,6 +12,11 @@ export type ParcelamentoAttachment = {
 
 export type ParcelamentosData = { rows: ParcelamentoRow[]; attachments: ParcelamentoAttachment[]; storageAvailable: boolean };
 
+// O cadastro histórico usa o nome antigo; preserve IDs e anexos, mas exiba a marca atual.
+export function normalizeParcelamentoBranch(branch: string): string {
+  return branch.replace(/^LAR(?=\s|$)/i, "LIDER");
+}
+
 export const GUIDE_URLS: Record<string, string> = {
   "SEFAZ SC": "https://www.sef.sc.gov.br/servicos/emitir-dare-parcelamento",
   "SEFAZ PR": "https://sgt.fazenda.pr.gov.br/servicos/Cidadao/Guias-para-pagamento/Emitir-GR-PR-de-parcelamento-dYo9vONL",
@@ -21,11 +26,11 @@ export const GUIDE_URLS: Record<string, string> = {
 // A aba de origem se chama 08.2026, mas C3/C4 e as parcelas indicam 09/2026.
 // As linhas 7 e 8 são dois componentes distintos do mesmo parcelamento.
 export const SEED_PARCELAMENTOS: ParcelamentoRow[] = [
-  { id: "planilha-2026-09-7", month: "2026-09", agency: "SEFAZ SC", branch: "LAR JOINVILLE", reference: "251100521018", installment: "10/60", dueDate: "2026-09-30", principal: 33810, interest: 25311, fine: 26506, status: "EM DIA", guideUrl: GUIDE_URLS["SEFAZ SC"], source: "planilha" },
-  { id: "planilha-2026-09-8", month: "2026-09", agency: "SEFAZ SC", branch: "LAR JOINVILLE", reference: "251100521018", installment: "10/60", dueDate: "2026-09-30", principal: 3381, interest: 2531, fine: 2651, status: "EM DIA", guideUrl: GUIDE_URLS["SEFAZ SC"], source: "planilha" },
-  { id: "planilha-2026-09-13", month: "2026-09", agency: "SEFAZ PR", branch: "LAR CURITIBA", reference: "21.062275-6", installment: "08/30", dueDate: "2026-09-30", principal: 242024, interest: 35432, fine: 48405, status: "EM DIA", guideUrl: GUIDE_URLS["SEFAZ PR"], source: "planilha" },
-  { id: "planilha-2026-09-14", month: "2026-09", agency: "SEFAZ PR", branch: "LAR CURITIBA", reference: "21.055638-9", installment: "09/24", dueDate: "2026-09-30", principal: 1053032, interest: 194021, fine: 105303, status: "EM DIA", guideUrl: GUIDE_URLS["SEFAZ PR"], source: "planilha" },
-  { id: "planilha-2026-09-18", month: "2026-09", agency: "RFB", branch: "LAR MATRIZ", reference: "0211.00012.0111364214.25-01", installment: "12/60", dueDate: "2026-09-30", principal: 243028, interest: 10766, fine: 0, status: "DEB AUTOMÁTICO", guideUrl: GUIDE_URLS.RFB, source: "planilha" },
+  { id: "planilha-2026-09-7", month: "2026-09", agency: "SEFAZ SC", branch: "LIDER JOINVILLE", reference: "251100521018", installment: "10/60", dueDate: "2026-09-30", principal: 33810, interest: 25311, fine: 26506, status: "EM DIA", guideUrl: GUIDE_URLS["SEFAZ SC"], source: "planilha" },
+  { id: "planilha-2026-09-8", month: "2026-09", agency: "SEFAZ SC", branch: "LIDER JOINVILLE", reference: "251100521018", installment: "10/60", dueDate: "2026-09-30", principal: 3381, interest: 2531, fine: 2651, status: "EM DIA", guideUrl: GUIDE_URLS["SEFAZ SC"], source: "planilha" },
+  { id: "planilha-2026-09-13", month: "2026-09", agency: "SEFAZ PR", branch: "LIDER CURITIBA", reference: "21.062275-6", installment: "08/30", dueDate: "2026-09-30", principal: 242024, interest: 35432, fine: 48405, status: "EM DIA", guideUrl: GUIDE_URLS["SEFAZ PR"], source: "planilha" },
+  { id: "planilha-2026-09-14", month: "2026-09", agency: "SEFAZ PR", branch: "LIDER CURITIBA", reference: "21.055638-9", installment: "09/24", dueDate: "2026-09-30", principal: 1053032, interest: 194021, fine: 105303, status: "EM DIA", guideUrl: GUIDE_URLS["SEFAZ PR"], source: "planilha" },
+  { id: "planilha-2026-09-18", month: "2026-09", agency: "RFB", branch: "LIDER MATRIZ", reference: "0211.00012.0111364214.25-01", installment: "12/60", dueDate: "2026-09-30", principal: 243028, interest: 10766, fine: 0, status: "DEB AUTOMÁTICO", guideUrl: GUIDE_URLS.RFB, source: "planilha" },
 ];
 
 const JULY_INTEREST: Record<string, number> = {

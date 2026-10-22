@@ -144,7 +144,7 @@ export function ParcelamentosPanel({ data, isOwner }: { data: ParcelamentosData;
     </form></section>}
     {isOwner && showForm && <section className="surface-card"><p className="section-eyebrow">CADASTRO</p><h3>Novo parcelamento ou nova parcela</h3><form className="parcelamentos-form mt-4" onSubmit={(event) => void addRow(event)}>
       <label>Órgão<select className="clear-input" value={form.agency} onChange={(event) => { const agency = event.target.value; setForm((current) => ({ ...current, agency, guideUrl: GUIDE_URLS[agency] ?? "" })); }}><option>SEFAZ SC</option><option>SEFAZ PR</option><option>SEFAZ RS</option><option>SEFAZ SP</option><option>RFB</option><option>OUTRO</option></select></label>
-      <label>Filial<input className="clear-input" required maxLength={100} value={form.branch} onChange={(event) => set("branch", event.target.value)} placeholder="LAR JOINVILLE" /></label>
+      <label>Filial<input className="clear-input" required maxLength={100} value={form.branch} onChange={(event) => set("branch", event.target.value)} placeholder="LIDER JOINVILLE" /></label>
       <label>Referência<input className="clear-input" required maxLength={100} value={form.reference} onChange={(event) => set("reference", event.target.value)} placeholder="Número do parcelamento" /></label>
       <label>Parcela<input className="clear-input" required value={form.installment} onChange={(event) => set("installment", event.target.value)} placeholder="11/60" pattern="[0-9]{1,3}/[0-9]{1,3}" /></label>
       <label>Vencimento<input className="clear-input" type="date" required value={form.dueDate} onChange={(event) => set("dueDate", event.target.value)} /></label>
