@@ -250,6 +250,8 @@ export const parcelamentos = sqliteTable("parcelamentos", {
   principal: integer("principal").notNull(),
   interest: integer("interest").notNull(),
   fine: integer("fine").notNull(),
+  guideTotal: integer("guide_total"),
+  guideTotalSource: text("guide_total_source"),
   status: text("status").notNull(),
   guideUrl: text("guide_url").notNull(),
   createdAt: text("created_at").notNull(),

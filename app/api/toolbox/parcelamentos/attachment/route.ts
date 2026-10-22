@@ -2,8 +2,9 @@ import { env } from "cloudflare:workers";
 import { PDFDocument } from "pdf-lib";
 import { getChatGPTUser } from "@/app/chatgpt-auth";
 import { isOwner } from "@/lib/access";
-import { getParcelamentoAttachment, getParcelamentoRow, saveParcelamentoAttachment } from "@/lib/parcelamentos";
+import { getParcelamentoAttachment, getParcelamentoRow, saveParcelamentoAttachment, saveParcelamentoGuide } from "@/lib/parcelamentos";
 import { isAutomaticDebit, isClosedParcelamentoMonth } from "@/lib/parcelamentos-model";
+import { parseManualGuideAmount, readParcelamentoGuideTotal } from "@/lib/parcelamento-guide";
 
 export const dynamic = "force-dynamic";
 
@@ -31,7 +32,7 @@ export async function POST(request: Request): Promise<Response> {
     if (!row) return Response.json({ error: "Parcelamento não encontrado." }, { status: 404 });
     if (isClosedParcelamentoMonth(row.month)) return Response.json({ error: "Este mês já está fechado e pago." }, { status: 409 });
     if (isAutomaticDebit(row)) return Response.json({ error: "Débito automático da RFB não exige guia nem print financeiro." }, { status: 409 });
-    if (row.source === "estimativa") return Response.json({ error: "Confirme o valor e o vencimento com a guia antes de anexá-la." }, { status: 409 });
+    if (row.source === "estimativa" && kind === "finance") return Response.json({ error: "Anexe primeiro a guia para atualizar o valor da parcela." }, { status: 409 });
     if (!file.size || file.size > 10_000_000) return Response.json({ error: "O arquivo deve ter até 10 MB." }, { status: 413 });
     const bytes = new Uint8Array(await file.arrayBuffer());
     const mimeType = detectType(bytes);
@@ -44,17 +45,43 @@ export async function POST(request: Request): Promise<Response> {
       } else if (mimeType === "image/png") await probe.embedPng(bytes);
       else await probe.embedJpg(bytes);
     } catch { return Response.json({ error: "O arquivo não pôde ser lido. Envie um PDF sem senha ou uma imagem válida." }, { status: 415 }); }
+    let guideTotal: number | null = null;
+    let guideTotalSource: "pdf" | "informado" | null = null;
+    if (kind === "guide") {
+      try {
+        if (mimeType === "application/pdf") {
+          try {
+            guideTotal = await readParcelamentoGuideTotal(bytes);
+            guideTotalSource = "pdf";
+          } catch (error) {
+            const informed = form.get("guideTotal");
+            if (typeof informed !== "string") throw error;
+            guideTotal = parseManualGuideAmount(informed);
+            guideTotalSource = "informado";
+          }
+        } else {
+          const informed = form.get("guideTotal");
+          if (typeof informed !== "string") throw new Error("Informe o valor total da guia em reais ao anexar a imagem.");
+          guideTotal = parseManualGuideAmount(informed);
+          guideTotalSource = "informado";
+        }
+      } catch (error) {
+        return Response.json({ error: error instanceof Error ? error.message : "Não foi possível ler o valor da guia." }, { status: 422 });
+      }
+    }
     const previous = await getParcelamentoAttachment(rowId, kind);
     const objectKey = `parcelamentos/${row.month}/${rowId}/${kind}/${crypto.randomUUID()}`;
     await env.BUCKET.put(objectKey, bytes, { httpMetadata: { contentType: mimeType } });
     try {
-      await saveParcelamentoAttachment({ key: `${rowId}|${kind}`, rowId, kind, objectKey, filename: file.name.replace(/[\\/\x00-\x1f]/g, "_").slice(0, 180) || "anexo", mimeType, size: bytes.length, uploadedAt: new Date().toISOString(), uploadedBy: user.email });
+      const attachment = { key: `${rowId}|${kind}`, rowId, kind, objectKey, filename: file.name.replace(/[\\/\x00-\x1f]/g, "_").slice(0, 180) || "anexo", mimeType, size: bytes.length, uploadedAt: new Date().toISOString(), uploadedBy: user.email } as const;
+      if (kind === "guide") await saveParcelamentoGuide(row, attachment, guideTotal!, guideTotalSource!, user.email);
+      else await saveParcelamentoAttachment(attachment);
     } catch (error) {
       await env.BUCKET.delete(objectKey).catch(() => undefined);
       throw error;
     }
     if (previous && previous.objectKey !== objectKey) await env.BUCKET.delete(previous.objectKey).catch((error) => console.error("Falha ao remover anexo substituído:", error));
-    return Response.json({ ok: true });
+    return Response.json({ ok: true, guideTotal, guideTotalSource });
   } catch (error) {
     console.error("Falha ao anexar documento de parcelamento:", error);
     return Response.json({ error: "Não foi possível salvar o anexo." }, { status: 500 });

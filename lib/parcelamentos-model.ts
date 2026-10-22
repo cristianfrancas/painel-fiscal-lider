@@ -1,6 +1,7 @@
 export type ParcelamentoRow = {
   id: string; month: string; agency: string; branch: string; reference: string; installment: string;
   dueDate: string; principal: number; interest: number; fine: number; status: string; guideUrl: string;
+  guideTotal?: number | null; guideTotalSource?: "pdf" | "informado" | null;
   source: "planilha" | "estimativa" | "ajustado" | "cadastro";
 };
 
@@ -60,7 +61,7 @@ export function parcelamentoDocumentationComplete(row: ParcelamentoRow, attachme
   return isClosedParcelamentoMonth(row.month) || isAutomaticDebit(row) || Boolean(attachmentFor(attachments, row.id, "guide") && attachmentFor(attachments, row.id, "finance"));
 }
 
-export function parcelamentoTotal(row: ParcelamentoRow): number { return row.principal + row.interest + row.fine; }
+export function parcelamentoTotal(row: ParcelamentoRow): number { return row.guideTotal ?? row.principal + row.interest + row.fine; }
 export function attachmentFor(attachments: ParcelamentoAttachment[], rowId: string, kind: "guide" | "finance") {
   return attachments.find((attachment) => attachment.rowId === rowId && attachment.kind === kind);
 }

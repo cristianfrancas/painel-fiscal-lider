@@ -53,13 +53,29 @@ export function ParcelamentosPanel({ data, isOwner }: { data: ParcelamentosData;
 
   async function upload(row: ParcelamentoRow, kind: "guide" | "finance", file: File | null) {
     if (!file) return;
+    let guideTotal = "";
+    if (kind === "guide" && !/\.pdf$/i.test(file.name) && file.type !== "application/pdf") {
+      const informed = window.prompt(`Informe o valor TOTAL da guia de ${row.branch}, parcela ${row.installment} (ex.: 1.234,56):`);
+      if (informed === null) return;
+      try { cents(informed); guideTotal = informed.trim(); }
+      catch (error) { setNotice({ ok: false, text: error instanceof Error ? error.message : "Valor inválido." }); return; }
+    }
     setBusy(`${row.id}|${kind}`); setNotice(null);
     try {
       const body = new FormData(); body.set("rowId", row.id); body.set("kind", kind); body.set("file", file);
-      const response = await fetch("/api/toolbox/parcelamentos/attachment", { method: "POST", body, credentials: "same-origin" });
-      const result = await response.json() as { ok?: boolean; error?: string };
+      if (guideTotal) body.set("guideTotal", guideTotal);
+      let response = await fetch("/api/toolbox/parcelamentos/attachment", { method: "POST", body, credentials: "same-origin" });
+      let result = await response.json() as { ok?: boolean; error?: string; guideTotal?: number | null; guideTotalSource?: "pdf" | "informado" | null };
+      if (kind === "guide" && response.status === 422 && !guideTotal) {
+        const informed = window.prompt(`${result.error ?? "Não foi possível ler o total."}\n\nConfira a guia e informe o valor TOTAL em reais (ex.: 1.234,56):`);
+        if (informed === null) return;
+        cents(informed);
+        body.set("guideTotal", informed.trim());
+        response = await fetch("/api/toolbox/parcelamentos/attachment", { method: "POST", body, credentials: "same-origin" });
+        result = await response.json() as typeof result;
+      }
       if (!response.ok || !result.ok) throw new Error(result.error ?? "Não foi possível anexar o arquivo.");
-      setNotice({ ok: true, text: `${kind === "guide" ? "Guia" : "Print financeiro"} anexado à parcela ${row.installment} de ${row.branch}.` });
+      setNotice({ ok: true, text: kind === "guide" ? `Guia anexada à parcela ${row.installment} de ${row.branch}. O total exibido foi atualizado para ${money(result.guideTotal ?? 0)} (${result.guideTotalSource === "pdf" ? "lido do PDF" : "informado por você"}).` : `Print financeiro anexado à parcela ${row.installment} de ${row.branch}.` });
       router.refresh();
     } catch (error) { setNotice({ ok: false, text: error instanceof Error ? error.message : "Não foi possível anexar o arquivo." }); }
     finally { setBusy(""); }
@@ -101,11 +117,11 @@ export function ParcelamentosPanel({ data, isOwner }: { data: ParcelamentosData;
   }
 
   return <div className="space-y-5">
-    <section className="surface-card"><div className="surface-heading"><div><p className="section-eyebrow">TOOLBOX · PARCELAMENTOS</p><h3>Controle mensal de parcelas</h3><p className="toolbox-muted mt-2">Setembro está fechado e pago. Outubro já vem preenchido com uma previsão baseada na variação mensal dos juros de julho a setembro; principal e multa permanecem iguais. Confirme vencimento e valores no portal da guia antes de anexá-la. A RFB em débito automático dispensa guia e print financeiro.</p></div></div>
+    <section className="surface-card"><div className="surface-heading"><div><p className="section-eyebrow">TOOLBOX · PARCELAMENTOS</p><h3>Controle mensal de parcelas</h3><p className="toolbox-muted mt-2">Setembro está fechado e pago. Outubro já vem preenchido com uma previsão baseada na variação mensal dos juros de julho a setembro; principal e multa permanecem iguais. Ao anexar um PDF com texto selecionável, o site lê o total da guia e atualiza o valor da parcela. Se o PDF não tiver texto legível ou for uma imagem, você informa o total. Confira também o vencimento na guia. A RFB em débito automático dispensa guia e print financeiro.</p></div></div>
       {!data.storageAvailable && <p className="storage-warning mt-3" role="alert">O armazenamento está indisponível. Os dados da planilha aparecem somente para consulta; cadastros e anexos estão bloqueados.</p>}
       <div className="toolbox-period mt-4"><div><label className="filter-label" htmlFor="parcelamentos-month">Mês do vencimento</label><select id="parcelamentos-month" className="clear-input" value={month} onChange={(event) => { setMonth(event.target.value); setEditing(null); setNotice(null); }}>{months.map((value) => <option key={value} value={value}>{monthLabel(value)}</option>)}</select></div><div><strong>{rows.length} lançamentos · {hasEstimates ? "Total previsto" : "Total"} {money(total)}</strong><p className="toolbox-muted">{closed ? "Mês fechado e pago" : `${complete} de ${rows.length} sem anexos pendentes`}</p></div></div>
       {closed && <p className="upload-success mt-4">Setembro/2026 está fechado e pago. Os lançamentos permanecem apenas para consulta.</p>}
-      {hasEstimates && <p className="storage-warning mt-4">Valores e vencimento de outubro são estimativas históricas, não guias oficiais. Confirme as parcelas de SC e PR antes de anexar documentos. O valor da RFB foi mantido pela repetição no histórico, mas segue como previsto.</p>}
+      {hasEstimates && <p className="storage-warning mt-4">Valores sem guia anexada e vencimentos de outubro são estimativas históricas. Anexe a guia para atualizar o total de SC e PR; o valor da RFB em débito automático segue como previsto.</p>}
       <div className="toolbox-form mt-4">{isOwner && <button type="button" className="primary-button" disabled={!data.storageAvailable || Boolean(busy)} onClick={() => setShowForm((value) => !value)}><Plus size={16} /> Novo parcelamento</button>}<button type="button" className="toolbox-action inline-flex items-center gap-2" disabled={!rows.length || !data.storageAvailable || Boolean(busy)} onClick={() => void downloadReport()}><Download size={15} /> {busy === "pdf" ? "Gerando PDF…" : "Baixar PDF consolidado"}</button></div>
       <p className="toolbox-muted mt-3">O PDF reúne os lançamentos do mês e os anexos disponíveis. Débito automático da RFB e mês fechado aparecem como dispensados de anexos; valores ainda estimados são identificados como prévia.</p>
     </section>
@@ -136,17 +152,18 @@ export function ParcelamentosPanel({ data, isOwner }: { data: ParcelamentosData;
         const finance = attachmentFor(data.attachments, row.id, "finance");
         const automatic = isAutomaticDebit(row);
         const estimated = row.source === "estimativa";
-        const canAttach = isOwner && !closed && !automatic && !estimated;
-        const sourceLabel = { planilha: "Planilha original", estimativa: "Estimativa histórica", ajustado: "Valor confirmado", cadastro: "Cadastrado no site" }[row.source];
+        const canAttachGuide = isOwner && !closed && !automatic;
+        const canAttachFinance = canAttachGuide && !estimated && Boolean(guide);
+        const sourceLabel = row.guideTotal != null ? row.guideTotalSource === "pdf" ? "Total lido da guia PDF" : "Total informado da guia" : { planilha: "Planilha original", estimativa: "Estimativa histórica", ajustado: "Valor confirmado", cadastro: "Cadastrado no site" }[row.source];
         return <tr key={row.id} className={!automatic && (closed || (guide && finance)) ? "parcelamentos-complete" : undefined}>
           <td><strong>{row.agency}</strong><small>{row.branch}</small></td>
           <td>{row.reference}<small>{sourceLabel}</small></td>
           <td><strong>{row.installment}</strong><small>{estimated ? "Vencimento previsto: " : ""}{date(row.dueDate)}</small></td>
-          <td><strong>{estimated ? "Previsto: " : ""}{money(parcelamentoTotal(row))}</strong><small>Parcela {money(row.principal)} · Juros {money(row.interest)} · Multa {money(row.fine)}</small>{isOwner && !closed && !automatic && (estimated || row.source === "ajustado") && <button className="toolbox-action mt-2" type="button" onClick={() => startEditing(row)}>{estimated ? "Confirmar valores" : "Corrigir valores"}</button>}</td>
+          <td><strong>{estimated ? "Previsto: " : row.guideTotal != null ? "Total da guia: " : ""}{money(parcelamentoTotal(row))}</strong><small>{row.guideTotal != null ? "Componentes cadastrados, não lidos da guia: " : ""}Parcela {money(row.principal)} · Juros {money(row.interest)} · Multa {money(row.fine)}</small>{isOwner && !closed && !automatic && row.guideTotal == null && (estimated || row.source === "ajustado") && <button className="toolbox-action mt-2" type="button" onClick={() => startEditing(row)}>{estimated ? "Confirmar valores" : "Corrigir valores"}</button>}</td>
           <td>{closed ? "PAGO · FECHADO" : row.status}</td>
           <td>{closed ? <span className="toolbox-done">Mês fechado</span> : automatic ? <span className="toolbox-done">Débito automático</span> : row.guideUrl ? <a className="toolbox-action inline-flex items-center gap-1" href={row.guideUrl} target="_blank" rel="noopener noreferrer"><ExternalLink size={14} /> Abrir portal</a> : <span className="toolbox-wait">Link não informado</span>}</td>
-          <td>{closed || automatic ? <span className="toolbox-done">Dispensada</span> : estimated ? <span className="toolbox-wait">Confirme os valores primeiro</span> : <>{guide ? <span className="toolbox-done"><Check size={14} /> {guide.filename}</span> : <span className="toolbox-wait">Pendente</span>}{canAttach && <label className="toolbox-action mt-2 inline-flex cursor-pointer items-center gap-1"><Upload size={14} /> {guide ? "Substituir guia" : "Anexar guia"}<input className="sr-only" type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" disabled={Boolean(busy) || !data.storageAvailable} onChange={(event) => { const file = event.target.files?.[0] ?? null; event.target.value = ""; void upload(row, "guide", file); }} /></label>}</>}</td>
-          <td>{closed || automatic ? <span className="toolbox-done">Dispensado</span> : estimated ? <span className="toolbox-wait">Confirme os valores primeiro</span> : <>{finance ? <span className="toolbox-done"><Check size={14} /> {finance.filename}</span> : <span className="toolbox-wait">Pendente</span>}{canAttach && <label className="toolbox-action mt-2 inline-flex cursor-pointer items-center gap-1"><Upload size={14} /> {finance ? "Substituir print" : "Anexar print"}<input className="sr-only" type="file" accept=".png,.jpg,.jpeg,image/png,image/jpeg" disabled={Boolean(busy) || !data.storageAvailable} onChange={(event) => { const file = event.target.files?.[0] ?? null; event.target.value = ""; void upload(row, "finance", file); }} /></label>}</>}</td>
+          <td>{closed || automatic ? <span className="toolbox-done">Dispensada</span> : <>{guide ? <span className="toolbox-done"><Check size={14} /> {guide.filename}</span> : <span className="toolbox-wait">Pendente</span>}{canAttachGuide && <label className="toolbox-action mt-2 inline-flex cursor-pointer items-center gap-1"><Upload size={14} /> {guide ? "Substituir guia" : "Anexar guia"}<input className="sr-only" type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" disabled={Boolean(busy) || !data.storageAvailable} onChange={(event) => { const file = event.target.files?.[0] ?? null; event.target.value = ""; void upload(row, "guide", file); }} /></label>}</>}</td>
+          <td>{closed || automatic ? <span className="toolbox-done">Dispensado</span> : <>{finance ? <span className="toolbox-done"><Check size={14} /> {finance.filename}</span> : <span className="toolbox-wait">Anexe a guia primeiro</span>}{canAttachFinance && <label className="toolbox-action mt-2 inline-flex cursor-pointer items-center gap-1"><Upload size={14} /> {finance ? "Substituir print" : "Anexar print"}<input className="sr-only" type="file" accept=".png,.jpg,.jpeg,image/png,image/jpeg" disabled={Boolean(busy) || !data.storageAvailable} onChange={(event) => { const file = event.target.files?.[0] ?? null; event.target.value = ""; void upload(row, "finance", file); }} /></label>}</>}</td>
         </tr>;
       })}</tbody></table>{!rows.length && <p className="toolbox-muted p-4">Não há parcelamentos neste mês.</p>}</div>
     </section>

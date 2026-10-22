@@ -6,7 +6,7 @@ export async function getParcelamentosData(): Promise<ParcelamentosData> {
   if (!env.DB) return { rows: baseline, attachments: [], storageAvailable: false };
   try {
     const [saved, attachments] = await Promise.all([
-      env.DB.prepare("SELECT id, month, agency, branch, reference, installment, due_date AS dueDate, principal, interest, fine, status, guide_url AS guideUrl FROM parcelamentos ORDER BY month DESC, due_date, branch, reference").all<Omit<ParcelamentoRow, "source">>(),
+      env.DB.prepare("SELECT id, month, agency, branch, reference, installment, due_date AS dueDate, principal, interest, fine, guide_total AS guideTotal, guide_total_source AS guideTotalSource, status, guide_url AS guideUrl FROM parcelamentos ORDER BY month DESC, due_date, branch, reference").all<Omit<ParcelamentoRow, "source">>(),
       env.DB.prepare("SELECT key, row_id AS rowId, kind, object_key AS objectKey, filename, mime_type AS mimeType, size, uploaded_at AS uploadedAt, uploaded_by AS uploadedBy FROM parcelamento_attachments").all<ParcelamentoAttachment>(),
     ]);
     const rows = new Map<string, ParcelamentoRow>(baseline.map((row) => [row.id, row]));
@@ -32,7 +32,7 @@ export async function confirmParcelamentoEstimate(row: ParcelamentoRow, username
 
 export async function getParcelamentoRow(id: string): Promise<ParcelamentoRow | null> {
   if (env.DB) {
-    const row = await env.DB.prepare("SELECT id, month, agency, branch, reference, installment, due_date AS dueDate, principal, interest, fine, status, guide_url AS guideUrl FROM parcelamentos WHERE id = ?")
+    const row = await env.DB.prepare("SELECT id, month, agency, branch, reference, installment, due_date AS dueDate, principal, interest, fine, guide_total AS guideTotal, guide_total_source AS guideTotalSource, status, guide_url AS guideUrl FROM parcelamentos WHERE id = ?")
       .bind(id).first<Omit<ParcelamentoRow, "source">>();
     if (row) return { ...row, source: row.id.startsWith("prev-2026-10-") ? "ajustado" : "cadastro" };
   }
@@ -49,4 +49,14 @@ export async function saveParcelamentoAttachment(attachment: ParcelamentoAttachm
   if (!env.DB) throw new Error("Banco de dados indisponível.");
   await env.DB.prepare("INSERT INTO parcelamento_attachments (key, row_id, kind, object_key, filename, mime_type, size, uploaded_at, uploaded_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET object_key=excluded.object_key, filename=excluded.filename, mime_type=excluded.mime_type, size=excluded.size, uploaded_at=excluded.uploaded_at, uploaded_by=excluded.uploaded_by")
     .bind(attachment.key, attachment.rowId, attachment.kind, attachment.objectKey, attachment.filename, attachment.mimeType, attachment.size, attachment.uploadedAt, attachment.uploadedBy).run();
+}
+
+export async function saveParcelamentoGuide(row: ParcelamentoRow, attachment: ParcelamentoAttachment, amount: number, source: "pdf" | "informado", username: string): Promise<void> {
+  if (!env.DB) throw new Error("Banco de dados indisponível.");
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO parcelamentos (id, month, agency, branch, reference, installment, due_date, principal, interest, fine, guide_total, guide_total_source, status, guide_url, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET guide_total=excluded.guide_total, guide_total_source=excluded.guide_total_source")
+      .bind(row.id, row.month, row.agency, row.branch, row.reference, row.installment, row.dueDate, row.principal, row.interest, row.fine, amount, source, row.status, row.guideUrl, new Date().toISOString(), username),
+    env.DB.prepare("INSERT INTO parcelamento_attachments (key, row_id, kind, object_key, filename, mime_type, size, uploaded_at, uploaded_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET object_key=excluded.object_key, filename=excluded.filename, mime_type=excluded.mime_type, size=excluded.size, uploaded_at=excluded.uploaded_at, uploaded_by=excluded.uploaded_by")
+      .bind(attachment.key, attachment.rowId, attachment.kind, attachment.objectKey, attachment.filename, attachment.mimeType, attachment.size, attachment.uploadedAt, attachment.uploadedBy),
+  ]);
 }

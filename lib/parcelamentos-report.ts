@@ -44,13 +44,18 @@ export async function createParcelamentosReport(month: string, rows: ReportRow[]
   rule();
 
   for (const { row, guide, finance } of rows) {
-    room(row.source === "estimativa" ? 126 : 113);
+    room((row.source === "estimativa" ? 126 : 113) + (row.guideTotal != null ? 15 : 0));
     const closed = isClosedParcelamentoMonth(row.month);
     const automatic = isAutomaticDebit(row);
     const attachmentLabel = closed ? "dispensado (mes fechado)" : automatic ? "dispensado (debito automatico)" : "nao anexado";
     draw(`${row.agency}  |  ${row.branch}`, margin, 11, bold, blue); y -= 17;
     draw(`Referencia: ${row.reference}  |  Parcela: ${row.installment}  |  Vencimento: ${date(row.dueDate)}`, margin, 9); y -= 15;
-    draw(`Valor: ${money(row.principal)}  |  Juros: ${money(row.interest)}  |  Multa: ${money(row.fine)}  |  Total: ${money(parcelamentoTotal(row))}`, margin, 8); y -= 15;
+    if (row.guideTotal != null) {
+      draw(`Total da guia: ${money(row.guideTotal)} (${row.guideTotalSource === "pdf" ? "lido do PDF" : "informado pelo usuario"})`, margin, 8, bold); y -= 15;
+      draw(`Componentes cadastrados, nao extraidos da guia: parcela ${money(row.principal)} | juros ${money(row.interest)} | multa ${money(row.fine)}`, margin, 8); y -= 15;
+    } else {
+      draw(`Valor: ${money(row.principal)}  |  Juros: ${money(row.interest)}  |  Multa: ${money(row.fine)}  |  Total: ${money(parcelamentoTotal(row))}`, margin, 8); y -= 15;
+    }
     draw(`Status: ${closed ? "PAGO - FECHADO" : row.status}  |  Guia: ${guide?.metadata.filename ?? attachmentLabel}`, margin, 8, normal, muted); y -= 14;
     draw(`LANCAMENTO FINANCEIRO: ${finance?.metadata.filename ?? attachmentLabel}`, margin, 8, normal, muted); y -= 13;
     if (row.source === "estimativa") { draw(automatic ? "Valor e vencimento previstos pelo historico; confirmar no extrato do debito automatico." : "Valor e vencimento previstos, ainda nao confirmados na guia.", margin, 8, bold, muted); y -= 13; }
