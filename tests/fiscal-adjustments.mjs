@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
-import { simulateFiscalAdjustments } from '../lib/fiscal-adjustments.ts';
+import { fiscalAdjustmentParticipants, simulateFiscalAdjustments } from '../lib/fiscal-adjustments.ts';
 
 const branch = (code, resultado, saidas) => ({ code, name: code, entradas: 50000, saidas, resultado });
+const withLondrina = [branch('0101', 10000, 100000), branch('0112', 0, 0), branch('0102', -20000, 100000)];
+assert.deepEqual(fiscalAdjustmentParticipants(withLondrina).map((row) => row.code), ['0101', '0102']);
+assert.equal(simulateFiscalAdjustments(fiscalAdjustmentParticipants(withLondrina)).status, 'simulated');
 const balanced = simulateFiscalAdjustments([
   branch('CURITIBA', 10000, 100000),
   branch('JOINVILLE', -20000, 200000),
