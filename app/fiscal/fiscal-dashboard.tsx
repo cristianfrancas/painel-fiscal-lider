@@ -8,6 +8,7 @@ import type { FiscalBalance, FiscalPeriod, SpedResult } from "@/lib/data-store";
 import type { FiscalSummary } from "@/lib/parse-unified-sft";
 import type { AgendaStep } from "@/lib/fiscal-agenda";
 import { FiscalLinesPanel } from "./fiscal-lines-panel";
+import { FiscalAdjustmentsPanel } from "./fiscal-adjustments-panel";
 import { SpedPanel } from "./sped-panel";
 
 type Props = {
@@ -149,7 +150,7 @@ export function FiscalDashboard({ summaries, periods, balances, spedResults, age
     </div></header>
     <main className="site-container pb-16 pt-7">
       <Tabs defaultValue="apuracao" className="gap-5">
-        <div className="flex flex-wrap items-end justify-between gap-4"><div><p className="section-eyebrow">ACESSO AUTORIZADO</p><h2 className="page-title">Apuração Fiscal</h2><p className="surface-note">Resumo mensal, detalhamento e conferência com o SPED.</p></div><TabsList variant="line" className="public-tabs"><TabsTrigger value="apuracao">Apuração</TabsTrigger><TabsTrigger value="sped">SPED</TabsTrigger></TabsList></div>
+        <div className="flex flex-wrap items-end justify-between gap-4"><div><p className="section-eyebrow">ACESSO AUTORIZADO</p><h2 className="page-title">Apuração Fiscal</h2><p className="surface-note">Resumo mensal, detalhamento e conferência com o SPED.</p></div><TabsList variant="line" className="public-tabs"><TabsTrigger value="apuracao">Apuração</TabsTrigger><TabsTrigger value="sped">SPED</TabsTrigger><TabsTrigger value="ajustes">Ajustes Fiscais</TabsTrigger></TabsList></div>
         {!storageAvailable && <p className="storage-warning" role="alert">A base da apuração está indisponível. Tente novamente mais tarde.</p>}
         {storageAvailable && !periods.length && <section className="surface-card"><h3>Nenhum mês apurado</h3><p>{isOwner ? "Envie uma SFT mensal em Administração. As linhas sem data de cancelamento e fora da série R formarão a apuração." : "Aguarde a importação da apuração pelo administrador."}</p>{isOwner && <a className="primary-button mt-4 inline-flex" href="/admin">Adicionar SFT</a>}</section>}
         {periods.length > 0 && <>
@@ -173,6 +174,7 @@ export function FiscalDashboard({ summaries, periods, balances, spedResults, age
             <FiscalLinesPanel key={month} month={month} branches={branches} branchCodes={branchCodes} cfops={cfops} isOwner={isOwner} onPendingAlertsChange={updatePendingCfopAlerts} />
           </TabsContent>
           <TabsContent value="sped" className="space-y-5"><SpedPanel key={month} month={month} rows={branchRows.map((row) => ({ code: row.code, name: row.name, result: row.resultado }))} results={spedList} guideSteps={guideSteps} isOwner={isOwner} onGuideConfirmed={(code) => setGuideSteps((items) => [...items.filter((item) => !(item.month === month && item.filial === code)), { month, filial: code, apuracaoAt: new Date().toISOString(), guideAt: new Date().toISOString(), financeAt: null, receiptVerifiedAt: null }])} onImported={(result) => { setSpedList((items) => [...items.filter((item) => !(item.month === result.month && item.filial === result.filial)), result]); setGuideSteps((items) => items.map((item) => item.month === result.month && item.filial === result.filial ? { ...item, guideAt: null, financeAt: null } : item)); }} /></TabsContent>
+          <TabsContent value="ajustes" className="space-y-5"><FiscalAdjustmentsPanel month={month} branches={branchRows.map((row) => ({ code: row.code, name: row.name, entradas: row.entradas, saidas: row.saidas, resultado: row.resultado }))} /></TabsContent>
         </>}
       </Tabs>
     </main>
