@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { getFiscalActor } from "@/lib/fiscal-access";
+import { getToolboxActor } from "@/lib/fiscal-access";
 import { createParcelamentosReport } from "@/lib/parcelamentos-report";
 import { getParcelamentosData } from "@/lib/parcelamentos";
 import { readParcelamentoGuideDetails } from "@/lib/parcelamento-guide";
@@ -8,7 +8,7 @@ import { filialGuideTotal, financialRows, isAutomaticDebit, parcelamentoAttachme
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request): Promise<Response> {
-  const actor = await getFiscalActor();
+  const actor = await getToolboxActor();
   if (!actor || actor.mustChangePassword) return Response.json({ error: "Acesso não autorizado." }, { status: 403 });
   if (!env.DB || !env.BUCKET) return Response.json({ error: "Documentos indisponíveis." }, { status: 503 });
   const month = new URL(request.url).searchParams.get("month") ?? "";

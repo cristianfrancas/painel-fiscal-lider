@@ -11,5 +11,5 @@ export default async function FiscalPage() {
   if (actor.mustChangePassword) redirect("/trocar-senha");
   const [data, agenda] = await Promise.all([getFiscalData(), getAgendaData()]);
   return <FiscalDashboard {...data} agendaSteps={agenda.steps} branches={branches} userEmail={actor.username}
-    isOwner={actor.owner} signOutPath={actor.signOutPath} />;
+    isOwner={actor.owner} canAdjust={actor.adjustmentAccess} canAccessToolbox={actor.toolboxAccess} signOutPath={actor.signOutPath} />;
 }

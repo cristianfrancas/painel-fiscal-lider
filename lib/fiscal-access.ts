@@ -5,16 +5,29 @@ import { getViewerSession } from "@/lib/viewer-auth";
 export type FiscalActor = {
   username: string;
   owner: boolean;
+  fiscalAccess: boolean;
+  adjustmentAccess: boolean;
+  toolboxAccess: boolean;
   mustChangePassword: boolean;
   signOutPath: string;
 };
 
-export async function getFiscalActor(): Promise<FiscalActor | null> {
+async function getPortalActor(): Promise<FiscalActor | null> {
   const chatGPTUser = await getChatGPTUser();
   if (chatGPTUser && isOwner(chatGPTUser.email)) {
-    return { username: chatGPTUser.email, owner: true, mustChangePassword: false, signOutPath: chatGPTSignOutPath("/") };
+    return { username: chatGPTUser.email, owner: true, fiscalAccess: true, adjustmentAccess: true, toolboxAccess: true, mustChangePassword: false, signOutPath: chatGPTSignOutPath("/") };
   }
   const viewer = await getViewerSession();
-  if (!viewer?.fiscalAccess) return null;
-  return { username: viewer.username, owner: false, mustChangePassword: viewer.mustChangePassword, signOutPath: "" };
+  if (!viewer) return null;
+  return { username: viewer.username, owner: false, fiscalAccess: viewer.fiscalAccess, adjustmentAccess: viewer.adjustmentAccess, toolboxAccess: viewer.toolboxAccess, mustChangePassword: viewer.mustChangePassword, signOutPath: "" };
+}
+
+export async function getFiscalActor(): Promise<FiscalActor | null> {
+  const actor = await getPortalActor();
+  return actor?.fiscalAccess ? actor : null;
+}
+
+export async function getToolboxActor(): Promise<FiscalActor | null> {
+  const actor = await getPortalActor();
+  return actor?.toolboxAccess ? actor : null;
 }

@@ -2,7 +2,7 @@ import { getChatGPTUser } from "@/app/chatgpt-auth";
 import { isOwner } from "@/lib/access";
 import {
   createViewerAccount, listViewerAccounts, normalizeUsername, resetViewerPassword,
-  setViewerActive, setViewerFiscalAccess, validPassword, validUsername,
+  setViewerActive, setViewerAdjustmentAccess, setViewerFiscalAccess, setViewerToolboxAccess, validPassword, validUsername,
 } from "@/lib/viewer-auth";
 
 export const dynamic = "force-dynamic";
@@ -48,7 +48,7 @@ export async function PATCH(request: Request): Promise<Response> {
   const denied = await authorize(request);
   if (denied) return denied;
   try {
-    const body = await request.json() as { username?: unknown; action?: unknown; password?: unknown; active?: unknown; fiscalAccess?: unknown };
+    const body = await request.json() as { username?: unknown; action?: unknown; password?: unknown; active?: unknown; fiscalAccess?: unknown; adjustmentAccess?: unknown; toolboxAccess?: unknown };
     const username = typeof body.username === "string" ? normalizeUsername(body.username) : "";
     if (!validUsername(username)) return Response.json({ error: "Usuário inválido." }, { status: 400 });
     if (!(await listViewerAccounts()).some((account) => account.username === username)) {
@@ -63,6 +63,13 @@ export async function PATCH(request: Request): Promise<Response> {
       await setViewerActive(username, body.active);
     } else if (body.action === "set_fiscal_access" && typeof body.fiscalAccess === "boolean") {
       await setViewerFiscalAccess(username, body.fiscalAccess);
+    } else if (body.action === "set_adjustment_access" && typeof body.adjustmentAccess === "boolean") {
+      if (body.adjustmentAccess && !(await listViewerAccounts()).find((account) => account.username === username)?.fiscalAccess) {
+        return Response.json({ error: "Libere a Apuração Fiscal antes de conceder Ajustes Fiscais." }, { status: 409 });
+      }
+      await setViewerAdjustmentAccess(username, body.adjustmentAccess);
+    } else if (body.action === "set_toolbox_access" && typeof body.toolboxAccess === "boolean") {
+      await setViewerToolboxAccess(username, body.toolboxAccess);
     } else {
       return Response.json({ error: "Ação inválida." }, { status: 400 });
     }

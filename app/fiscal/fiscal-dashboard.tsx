@@ -21,6 +21,8 @@ type Props = {
   storageAvailable: boolean;
   userEmail: string;
   isOwner: boolean;
+  canAdjust: boolean;
+  canAccessToolbox: boolean;
   signOutPath: string;
 };
 
@@ -51,7 +53,7 @@ function moneyCells(values: number[]) {
   return values.map((value, index) => <td key={index} className="whitespace-nowrap p-3 text-right tabular-nums">{currency(value)}</td>);
 }
 
-export function FiscalDashboard({ summaries, periods, balances, spedResults, agendaSteps, branches, storageAvailable, userEmail, isOwner, signOutPath }: Props) {
+export function FiscalDashboard({ summaries, periods, balances, spedResults, agendaSteps, branches, storageAvailable, userEmail, isOwner, canAdjust, canAccessToolbox, signOutPath }: Props) {
   const [month, setMonth] = useState(periods[0]?.month ?? "");
   const [filial, setFilial] = useState("all");
   const [balanceList, setBalanceList] = useState(balances);
@@ -146,11 +148,11 @@ export function FiscalDashboard({ summaries, periods, balances, spedResults, age
   return <div className="min-h-screen bg-[var(--background)]">
     <header className="site-header"><div className="site-container flex min-h-[76px] flex-wrap items-center justify-between gap-4 py-3">
       <div className="flex items-center gap-3"><div className="brand-logo"><img src="/lider-logo.png" alt="Líder Construção a seco" /></div><h1 className="brand-title">Apuração Fiscal</h1></div>
-      <div className="flex flex-wrap items-center gap-3"><span className="header-date">{userEmail}</span><a href="/" className="admin-link">Cancelamentos</a><a href="/fiscal" className="admin-link" aria-current="page">Apuração Fiscal</a><a href="/toolbox" className="admin-link">TOOLBOX</a>{isOwner && <a href="/admin" className="admin-link"><LockKeyhole size={15} /> Administração</a>}{isOwner ? <a href={signOutPath} target="_top" className="admin-link">Sair</a> : <button type="button" className="admin-link" onClick={() => void signOutViewer()} disabled={signingOut}>{signingOut ? "Saindo…" : "Sair"}</button>}</div>
+      <div className="flex flex-wrap items-center gap-3"><span className="header-date">{userEmail}</span><a href="/" className="admin-link">Cancelamentos</a><a href="/fiscal" className="admin-link" aria-current="page">Apuração Fiscal</a>{canAccessToolbox && <a href="/toolbox" className="admin-link">TOOLBOX</a>}{isOwner && <a href="/admin" className="admin-link"><LockKeyhole size={15} /> Administração</a>}{isOwner ? <a href={signOutPath} target="_top" className="admin-link">Sair</a> : <button type="button" className="admin-link" onClick={() => void signOutViewer()} disabled={signingOut}>{signingOut ? "Saindo…" : "Sair"}</button>}</div>
     </div></header>
     <main className="site-container pb-16 pt-7">
       <Tabs defaultValue="apuracao" className="gap-5">
-        <div className="flex flex-wrap items-end justify-between gap-4"><div><p className="section-eyebrow">ACESSO AUTORIZADO</p><h2 className="page-title">Apuração Fiscal</h2><p className="surface-note">Resumo mensal, detalhamento e conferência com o SPED.</p></div><TabsList variant="line" className="public-tabs"><TabsTrigger value="apuracao">Apuração</TabsTrigger><TabsTrigger value="sped">SPED</TabsTrigger><TabsTrigger value="ajustes">Ajustes Fiscais</TabsTrigger></TabsList></div>
+        <div className="flex flex-wrap items-end justify-between gap-4"><div><p className="section-eyebrow">ACESSO AUTORIZADO</p><h2 className="page-title">Apuração Fiscal</h2><p className="surface-note">Resumo mensal, detalhamento e conferência com o SPED.</p></div><TabsList variant="line" className="public-tabs"><TabsTrigger value="apuracao">Apuração</TabsTrigger><TabsTrigger value="sped">SPED</TabsTrigger>{canAdjust && <TabsTrigger value="ajustes">Ajustes Fiscais</TabsTrigger>}</TabsList></div>
         {!storageAvailable && <p className="storage-warning" role="alert">A base da apuração está indisponível. Tente novamente mais tarde.</p>}
         {storageAvailable && !periods.length && <section className="surface-card"><h3>Nenhum mês apurado</h3><p>{isOwner ? "Envie uma SFT mensal em Administração. As linhas sem data de cancelamento e fora da série R formarão a apuração." : "Aguarde a importação da apuração pelo administrador."}</p>{isOwner && <a className="primary-button mt-4 inline-flex" href="/admin">Adicionar SFT</a>}</section>}
         {periods.length > 0 && <>
@@ -174,7 +176,7 @@ export function FiscalDashboard({ summaries, periods, balances, spedResults, age
             <FiscalLinesPanel key={month} month={month} branches={branches} branchCodes={branchCodes} cfops={cfops} isOwner={isOwner} onPendingAlertsChange={updatePendingCfopAlerts} />
           </TabsContent>
           <TabsContent value="sped" className="space-y-5"><SpedPanel key={month} month={month} rows={branchRows.map((row) => ({ code: row.code, name: row.name, result: row.resultado }))} results={spedList} guideSteps={guideSteps} isOwner={isOwner} onGuideConfirmed={(code) => setGuideSteps((items) => [...items.filter((item) => !(item.month === month && item.filial === code)), { month, filial: code, apuracaoAt: new Date().toISOString(), guideAt: new Date().toISOString(), financeAt: null, receiptVerifiedAt: null }])} onImported={(result) => { setSpedList((items) => [...items.filter((item) => !(item.month === result.month && item.filial === result.filial)), result]); setGuideSteps((items) => items.map((item) => item.month === result.month && item.filial === result.filial ? { ...item, guideAt: null, financeAt: null } : item)); }} /></TabsContent>
-          <TabsContent value="ajustes" className="space-y-5"><FiscalAdjustmentsPanel month={month} branches={branchRows.map((row) => ({ code: row.code, name: row.name, entradas: row.entradas, saidas: row.saidas, resultado: row.resultado }))} /></TabsContent>
+          {canAdjust && <TabsContent value="ajustes" className="space-y-5"><FiscalAdjustmentsPanel month={month} branches={branchRows.map((row) => ({ code: row.code, name: row.name, entradas: row.entradas, saidas: row.saidas, resultado: row.resultado }))} /></TabsContent>}
         </>}
       </Tabs>
     </main>

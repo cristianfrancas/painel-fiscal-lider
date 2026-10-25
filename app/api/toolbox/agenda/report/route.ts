@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { getFiscalActor } from "@/lib/fiscal-access";
+import { getToolboxActor } from "@/lib/fiscal-access";
 import { createAgendaReport } from "@/lib/agenda-report";
 import { branches, getAgendaAttachment, getAgendaData, getFiscalData } from "@/lib/data-store";
 import { agendaRows, branchStates, currentAgendaAttachment } from "@/lib/fiscal-agenda";
@@ -7,7 +7,7 @@ import { agendaRows, branchStates, currentAgendaAttachment } from "@/lib/fiscal-
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request): Promise<Response> {
-  const actor = await getFiscalActor();
+  const actor = await getToolboxActor();
   if (!actor || actor.mustChangePassword) return Response.json({ error: "Acesso não autorizado." }, { status: 403 });
   if (!env.DB || !env.BUCKET) return Response.json({ error: "Documentos indisponíveis." }, { status: 503 });
   const url = new URL(request.url);
