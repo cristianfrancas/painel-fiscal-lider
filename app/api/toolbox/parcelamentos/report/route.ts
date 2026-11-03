@@ -48,7 +48,7 @@ export async function GET(request: Request): Promise<Response> {
       const sharedPaymentTotal = group.length > 1 ? filialGuideTotal(group, data.attachments, rows) : null;
       reportRows.push({ row, guide, finance, sharedPaymentTotal, details });
     }
-    const pdf = await createParcelamentosReport(month, reportRows);
+    const pdf = await createParcelamentosReport(month, reportRows, data.closedMonths);
     return new Response(pdf as BodyInit, { headers: {
       "content-type": "application/pdf",
       "content-disposition": `attachment; filename="Parcelamentos_${month.replace("-", "")}.pdf"`,

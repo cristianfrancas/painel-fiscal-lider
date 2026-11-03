@@ -77,7 +77,8 @@ export function agendaDates(month: string, state: string): { monthEnd: string; c
   const end = new Date(Date.UTC(year, selectedMonth, 0));
   const windowDays = agendaGroupForState(state) === "PR_RS" ? 7 : 1;
   const cancelUntil = new Date(end.getTime() + windowDays * 86_400_000);
-  const readyOn = new Date(cancelUntil.getTime() + 86_400_000);
+  const closingDay = agendaGroupForState(state) === "PR_RS" ? (month >= "2026-10" ? 4 : 8) : 2;
+  const readyOn = new Date(Date.UTC(year, selectedMonth, closingDay));
   return {
     monthEnd: isoDay(end), cancelUntil: isoDay(cancelUntil), readyOn: isoDay(readyOn),
     icmsDue: isoDay(new Date(Date.UTC(year, selectedMonth, state === "SC" ? 10 : 12))),

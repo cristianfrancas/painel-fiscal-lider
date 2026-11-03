@@ -10,7 +10,7 @@ export type ParcelamentoAttachment = {
   mimeType: string; size: number; uploadedAt: string; uploadedBy: string;
 };
 
-export type ParcelamentosData = { rows: ParcelamentoRow[]; attachments: ParcelamentoAttachment[]; storageAvailable: boolean };
+export type ParcelamentosData = { rows: ParcelamentoRow[]; attachments: ParcelamentoAttachment[]; closedMonths: string[]; storageAvailable: boolean };
 
 // O cadastro histórico usa o nome antigo; preserve IDs e anexos, mas exiba a marca atual.
 export function normalizeParcelamentoBranch(branch: string): string {
@@ -60,7 +60,34 @@ export const OCTOBER_ESTIMATES: ParcelamentoRow[] = SEED_PARCELAMENTOS.map((row)
 }));
 
 export const CLOSED_PARCELAMENTO_MONTHS = new Set(["2026-09"]);
-export const isClosedParcelamentoMonth = (month: string) => CLOSED_PARCELAMENTO_MONTHS.has(month);
+export const isClosedParcelamentoMonth = (month: string, closedMonths: string[] = []) => CLOSED_PARCELAMENTO_MONTHS.has(month) || closedMonths.includes(month);
+export function nextParcelamentoMonth(month: string): string {
+  const [year, number] = month.split("-").map(Number);
+  const next = new Date(Date.UTC(year, number, 1));
+  return next.toISOString().slice(0, 7);
+}
+export function forecastParcelamentos(rows: ParcelamentoRow[], previousRows: ParcelamentoRow[], nextMonth: string): ParcelamentoRow[] {
+  return rows.flatMap((row) => {
+    const [installment, total] = row.installment.split("/").map(Number);
+    if (!Number.isInteger(installment) || !Number.isInteger(total) || installment >= total) return [];
+    const baseId = row.id.replace(/^(?:prev-\d{4}-\d{2}-)+/, "");
+    const previous = previousRows.find((item) => item.id.endsWith(baseId) && item.agency === row.agency && item.branch === row.branch && item.reference === row.reference);
+    const day = Number(row.dueDate.slice(8, 10));
+    const [year, month] = nextMonth.split("-").map(Number);
+    const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    return [{
+      ...row,
+      id: `prev-${nextMonth}-${baseId}`,
+      month: nextMonth,
+      installment: nextInstallment(row.installment),
+      dueDate: `${nextMonth}-${String(Math.min(day, lastDay)).padStart(2, "0")}`,
+      interest: Math.max(0, row.interest + (previous ? row.interest - previous.interest : 0)),
+      guideTotal: null,
+      guideTotalSource: null,
+      source: "estimativa" as const,
+    }];
+  });
+}
 export const isAutomaticDebit = (row: ParcelamentoRow) => row.agency === "RFB" && /D[ÉE]B\s+AUTOM[ÁA]TICO/i.test(row.status);
 // SC emite duas guias do mesmo parcelamento no mesmo PDF e registra um único pagamento.
 export function scCombinedRows(row: ParcelamentoRow, rows: ParcelamentoRow[]): ParcelamentoRow[] {
@@ -81,8 +108,8 @@ export function filialGuideTotal(group: ParcelamentoRow[], attachments: Parcelam
   if (!group.length || group.some((item) => item.guideTotal == null || !parcelamentoAttachmentFor(attachments, item, rows, "guide"))) return null;
   return group.reduce((sum, item) => sum + item.guideTotal!, 0);
 }
-export function parcelamentoDocumentationComplete(row: ParcelamentoRow, attachments: ParcelamentoAttachment[], rows: ParcelamentoRow[] = [row]): boolean {
-  return isClosedParcelamentoMonth(row.month) || isAutomaticDebit(row) || Boolean(parcelamentoAttachmentFor(attachments, row, rows, "guide") && parcelamentoAttachmentFor(attachments, row, rows, "finance"));
+export function parcelamentoDocumentationComplete(row: ParcelamentoRow, attachments: ParcelamentoAttachment[], rows: ParcelamentoRow[] = [row], closedMonths: string[] = []): boolean {
+  return isClosedParcelamentoMonth(row.month, closedMonths) || isAutomaticDebit(row) || Boolean(row.guideTotal != null && parcelamentoAttachmentFor(attachments, row, rows, "guide") && parcelamentoAttachmentFor(attachments, row, rows, "finance"));
 }
 
 export function parcelamentoTotal(row: ParcelamentoRow): number { return row.guideTotal ?? row.principal + row.interest + row.fine; }

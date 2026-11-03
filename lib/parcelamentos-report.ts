@@ -24,7 +24,7 @@ function fit(value: string, font: PDFFont, size: number, width: number): string 
   return `${shortened}...`;
 }
 
-export async function createParcelamentosReport(month: string, rows: ReportRow[]): Promise<Uint8Array> {
+export async function createParcelamentosReport(month: string, rows: ReportRow[], closedMonths: string[] = []): Promise<Uint8Array> {
   const pdf = await PDFDocument.create();
   const normal = await pdf.embedFont(StandardFonts.Helvetica);
   const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
@@ -53,7 +53,7 @@ export async function createParcelamentosReport(month: string, rows: ReportRow[]
     });
     page.drawText(`Pagina ${pageNumber} do resumo`, { x: summaryWidth - tableX - 95, y: 36, size: 8, font: normal, color: border });
     page.drawText("Juros e multa com guia PDF sao extraidos e conciliados com o total. '-' indica leitura indisponivel.", { x: tableX, y: 51, size: 8, font: normal, color: border });
-    page.drawText("RFB em debito automatico e meses fechados usam os valores cadastrados na planilha.", { x: tableX, y: 38, size: 8, font: normal, color: border });
+    page.drawText("RFB em debito automatico e meses finalizados podem usar valores cadastrados.", { x: tableX, y: 38, size: 8, font: normal, color: border });
     y = summaryHeight - 200;
   }
   function ensure(height: number) { if (y - height < 90) summaryPage(); }
@@ -89,14 +89,14 @@ export async function createParcelamentosReport(month: string, rows: ReportRow[]
         summaryPage();
         tableRow(columns.map((column) => column.title), 25, { header: true });
       }
-      const closed = isClosedParcelamentoMonth(row.month), automatic = isAutomaticDebit(row);
+      const closed = isClosedParcelamentoMonth(row.month, closedMonths), automatic = isAutomaticDebit(row);
       const verified = details && row.guideTotal === details.total ? details : null;
       const principal = verified?.principal ?? (closed || automatic ? row.principal : null);
       const interest = verified?.interest ?? (closed || automatic ? row.interest : null);
       const fine = verified?.fine ?? (closed || automatic ? row.fine : null);
       const total = parcelamentoTotal(row);
       subtotal += total;
-      const status = closed ? "PAGO" : automatic ? "DEB AUTOMATICO" : verified ? row.status : guide ? "CONFERIR GUIA" : row.source === "estimativa" ? "PREVISTO" : "SEM GUIA";
+      const status = closed ? month === "2026-09" ? "PAGO" : "FINALIZADO" : automatic ? "DEB AUTOMATICO" : verified ? row.status : guide ? "CONFERIR GUIA" : row.source === "estimativa" ? "PREVISTO" : "SEM GUIA";
       tableRow([row.agency, row.branch, row.reference, row.installment, date(row.dueDate), principal === null ? "-" : money(principal), interest === null ? "-" : money(interest), fine === null ? "-" : money(fine), money(total), status], 25);
     }
     grandTotal += subtotal;

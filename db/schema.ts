@@ -256,9 +256,17 @@ export const parcelamentos = sqliteTable("parcelamentos", {
   guideTotalSource: text("guide_total_source"),
   status: text("status").notNull(),
   guideUrl: text("guide_url").notNull(),
+  source: text("source").notNull().default("cadastro"),
   createdAt: text("created_at").notNull(),
   createdBy: text("created_by").notNull(),
 }, (table) => [index("idx_parcelamentos_month").on(table.month)]);
+
+export const parcelamentoMonthClosures = sqliteTable("parcelamento_month_closures", {
+  month: text("month").primaryKey(),
+  closedAt: text("closed_at").notNull(),
+  closedBy: text("closed_by").notNull(),
+  nextMonth: text("next_month").notNull(),
+});
 
 export const parcelamentoAttachments = sqliteTable("parcelamento_attachments", {
   key: text("key").primaryKey(),

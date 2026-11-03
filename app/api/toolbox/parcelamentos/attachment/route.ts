@@ -35,7 +35,7 @@ export async function POST(request: Request): Promise<Response> {
     const group = scCombinedRows(selected, data.rows);
     const financeGroup = financialRows(selected, data.rows);
     const row = kind === "finance" ? financeGroup[0] ?? group[0] : group[0];
-    if (isClosedParcelamentoMonth(row.month)) return Response.json({ error: "Este mês já está fechado e pago." }, { status: 409 });
+    if (isClosedParcelamentoMonth(row.month, data.closedMonths)) return Response.json({ error: "Este mês já foi finalizado." }, { status: 409 });
     if (isAutomaticDebit(row)) return Response.json({ error: "Débito automático da RFB não exige guia nem print financeiro." }, { status: 409 });
     const filialTotal = kind === "finance" ? filialGuideTotal(financeGroup, data.attachments, data.rows) : null;
     if (kind === "finance" && filialTotal === null) return Response.json({ error: "Anexe todas as guias da filial antes do lançamento financeiro conjunto." }, { status: 409 });
