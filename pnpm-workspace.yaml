@@ -1,5 +1,6 @@
 allowBuilds:
   esbuild: false
   sharp: false
+  tesseract.js: false
   unrs-resolver: false
   workerd: false

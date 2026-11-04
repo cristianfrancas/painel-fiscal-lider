@@ -3,7 +3,8 @@ import { PDFDocument } from "pdf-lib";
 import { getChatGPTUser } from "@/app/chatgpt-auth";
 import { isOwner } from "@/lib/access";
 import { branches, getAgendaAttachment, getAgendaData, getFiscalData, saveAgendaAttachment } from "@/lib/data-store";
-import { agendaRows, currentAgendaAttachment, type AgendaAttachmentKind } from "@/lib/fiscal-agenda";
+import { agendaRows, branchStateRegistrations, currentAgendaAttachment, type AgendaAttachmentKind } from "@/lib/fiscal-agenda";
+import { readSpedGuide } from "@/lib/sped-guide";
 
 export const dynamic = "force-dynamic";
 
@@ -36,8 +37,11 @@ export async function POST(request: Request): Promise<Response> {
     if (!file.size || file.size > maxSize) return Response.json({ error: `O anexo deve ter até ${maxSize / 1_000_000} MB.` }, { status: 413 });
     const bytes = new Uint8Array(await file.arrayBuffer());
     const mimeType = detectedType(bytes);
+    if (kind === "guide" && mimeType !== "application/pdf") {
+      return Response.json({ error: "Para conferir filial, mês e valor automaticamente, envie a guia original em PDF com texto selecionável." }, { status: 415 });
+    }
     if (!mimeType || (kind === "finance" && mimeType === "application/pdf")) {
-      return Response.json({ error: kind === "guide" ? "Envie a guia em PDF, PNG ou JPG." : "Envie a imagem do lançamento em PNG ou JPG." }, { status: 415 });
+      return Response.json({ error: kind === "guide" ? "Envie a guia original em PDF." : "Envie a imagem do lançamento em PNG ou JPG." }, { status: 415 });
     }
     if (mimeType === "application/pdf") {
       try {
@@ -56,9 +60,48 @@ export async function POST(request: Request): Promise<Response> {
     const row = agendaRows(month, branches, fiscal.periods, fiscal.summaries, fiscal.balances, fiscal.spedResults, agenda.closures, agenda.steps)
       .find((item) => item.filial === filial);
     if (!row?.guideDone) return Response.json({ error: "Confirme a guia na Apuração Fiscal antes de anexá-la." }, { status: 409 });
+    let validatedAmount: number | undefined;
+    if (kind === "guide") {
+      const sped = fiscal.spedResults.find((item) => item.month === month && item.filial === filial);
+      if (!sped || row.result === null || row.result >= 0) return Response.json({ error: "A apuração e o SPED desta filial precisam estar conferidos antes de anexar a guia." }, { status: 409 });
+      try {
+        const guide = await readSpedGuide(bytes, row.state, month, sped.cnpj, branchStateRegistrations[filial] ?? "");
+        validatedAmount = guide.principal;
+      } catch (error) {
+        return Response.json({ error: error instanceof Error ? error.message.replaceAll("do SPED", "selecionada") : "Não foi possível conferir a guia." }, { status: 422 });
+      }
+      const expected = -row.result;
+      if (validatedAmount !== expected) {
+        const format = (cents: number) => (cents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+        return Response.json({ error: `O valor da guia (${format(validatedAmount)}) difere da apuração desta filial (${format(expected)}). Confira a guia antes de anexar.` }, { status: 409 });
+      }
+    }
     const step = agenda.steps.find((item) => item.month === month && item.filial === filial);
     if (kind === "finance" && !currentAgendaAttachment(agenda.attachments, step, "guide")) {
       return Response.json({ error: "Anexe a guia antes da imagem do financeiro." }, { status: 409 });
+    }
+    if (kind === "finance") {
+      const amountText = form.get("recognizedAmount");
+      const amount = typeof amountText === "string" && /^\d{1,12}$/.test(amountText) ? Number(amountText) : NaN;
+      if (!Number.isSafeInteger(amount) || amount <= 0) return Response.json({ error: "Não foi possível ler o valor do lançamento financeiro. Envie um print nítido com Vlr. Título visível." }, { status: 422 });
+      const sped = fiscal.spedResults.find((item) => item.month === month && item.filial === filial);
+      const guideAttachment = await getAgendaAttachment(month, filial, "guide");
+      const currentGuide = currentAgendaAttachment(agenda.attachments, step, "guide");
+      if (!sped || !guideAttachment || !currentGuide || currentGuide.uploadedAt !== guideAttachment.uploadedAt) return Response.json({ error: "Não encontrei a guia atual desta filial para conferir o financeiro." }, { status: 409 });
+      const storedGuide = await env.BUCKET.get(guideAttachment.objectKey);
+      if (!storedGuide) return Response.json({ error: "A guia anexada não está disponível. Anexe-a novamente." }, { status: 404 });
+      let expected: number;
+      try {
+        const guide = await readSpedGuide(new Uint8Array(await storedGuide.arrayBuffer()), row.state, month, sped.cnpj, branchStateRegistrations[filial] ?? "");
+        expected = guide.total;
+      } catch (error) {
+        return Response.json({ error: error instanceof Error ? `Não consegui conferir o total da guia anexada: ${error.message}` : "Não consegui conferir o total da guia anexada." }, { status: 422 });
+      }
+      if (amount !== expected) {
+        const format = (cents: number) => (cents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+        return Response.json({ error: `O lançamento financeiro mostra ${format(amount)}, mas o total da guia é ${format(expected)}. Confira o print antes de anexar.` }, { status: 409 });
+      }
+      validatedAmount = amount;
     }
     const previous = await getAgendaAttachment(month, filial, attachmentKind);
     const objectKey = `agenda/${month}/${filial}/${kind}/${crypto.randomUUID()}`;
@@ -70,7 +113,7 @@ export async function POST(request: Request): Promise<Response> {
       throw error;
     }
     if (previous && previous.objectKey !== objectKey) await env.BUCKET.delete(previous.objectKey).catch((error) => console.error("Falha ao remover anexo substituído:", error));
-    return Response.json({ ok: true });
+    return Response.json({ ok: true, validatedAmount });
   } catch (error) {
     console.error("Falha ao anexar documento fiscal:", error);
     return Response.json({ error: "Não foi possível salvar o anexo. Tente novamente." }, { status: 500 });
