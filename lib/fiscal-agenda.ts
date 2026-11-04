@@ -120,3 +120,11 @@ export function agendaRows(month: string, branches: Record<string, string>, peri
       ready, apuracaoDone, guideDone, financeDone, dates };
   });
 }
+
+export function agendaMonthCompleted(month: string, rows: AgendaRow[], attachments: AgendaAttachment[], steps: AgendaStep[], spedResults: SpedResult[]): boolean {
+  return rows.length > 0 && rows.every((row) => {
+    const step = steps.find((item) => item.month === month && item.filial === row.filial);
+    const sped = spedResults.find((item) => item.month === month && item.filial === row.filial);
+    return agendaReadyForReceipt(row, attachments, step) && agendaReceiptVerified(step, sped);
+  });
+}
