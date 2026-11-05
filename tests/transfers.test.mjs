@@ -69,3 +69,30 @@ test("chave ausente fica divergente; número igual em filiais diferentes não cr
   assert.equal(results[0].status, "Divergente");
   assert.equal(results[1].status, "Pendente");
 });
+
+test("recupera chave ausente na saída somente da entrada com CNPJ, série, NF e mês correspondentes", () => {
+  const docs = consolidateTransferDocuments([
+    line({ chaveNfe: "" }),
+    line({ id: "2026-11|entry", filial: "0102", direction: "Entradas", serie: "002", dataEntrada: "2026-11-03", cfop: "2152" }),
+  ], DEFAULT_TRANSFER_CFOPS);
+  const result = reconcileTransfers(docs, DEFAULT_TRANSFER_BRANCHES, [], [], "2026-11-07")[0];
+  assert.equal(result.status, "Concluída", result.reason);
+  assert.equal(result.chaveNfe, key());
+  assert.equal(result.keyRecoveredFromEntry, true);
+  assert.equal(result.origin, "0101");
+  assert.equal(result.destination, "0102");
+});
+
+test("não recupera chave de outra origem, competência ou chave ambígua", () => {
+  const output = line({ chaveNfe: "" });
+  const wrongIssuer = line({ id: "entry-wrong-issuer", filial: "0102", direction: "Entradas", cfop: "2152", chaveNfe: key("21615084000229") });
+  const wrongMonth = line({ id: "entry-wrong-month", filial: "0102", direction: "Entradas", cfop: "2152", chaveNfe: key().replace("2611", "2610") });
+  for (const entry of [wrongIssuer, wrongMonth]) {
+    const docs = consolidateTransferDocuments([output, entry], DEFAULT_TRANSFER_CFOPS);
+    assert.equal(reconcileTransfers(docs, DEFAULT_TRANSFER_BRANCHES, [], [], "2026-11-07")[0].status, "Divergente");
+  }
+  const first = line({ id: "entry-one", filial: "0102", direction: "Entradas", cfop: "2152" });
+  const second = line({ id: "entry-two", filial: "0103", direction: "Entradas", cfop: "2152", chaveNfe: key().replace("1123456780", "2123456780") });
+  const docs = consolidateTransferDocuments([output, first, second], DEFAULT_TRANSFER_CFOPS);
+  assert.equal(reconcileTransfers(docs, DEFAULT_TRANSFER_BRANCHES, [], [], "2026-11-07")[0].status, "Divergente");
+});

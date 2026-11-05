@@ -12,6 +12,7 @@ export type TransferDocument = {
 };
 export type TransferResult = {
   id: string; chaveNfe: string; documento: string; serie: string; dataEmissao: string | null;
+  keyRecoveredFromEntry: boolean;
   dataSaida: string | null; dataEntrada: string | null; origin: string; destination: string | null;
   originUf: string; destinationUf: string | null; amount: number; entryAmount: number | null;
   cfopsOut: string[]; cfopsIn: string[]; daysElapsed: number | null; status: TransferStatus;
@@ -100,6 +101,18 @@ function compatibleCfops(output: TransferDocument, input: TransferDocument, orig
   return out.length === output.transferCfops.length && incoming.length === input.transferCfops.length && sameSet(out, incoming);
 }
 
+function nfeIdentity(cnpj: string, serie: string, documento: string, emission: string | null): string | null {
+  if (!emission || !/^\d{4}-\d{2}-\d{2}$/.test(emission)) return null;
+  const seriesNumber = Number(serie);
+  const invoiceNumber = Number(documento);
+  if (!Number.isSafeInteger(seriesNumber) || !Number.isSafeInteger(invoiceNumber)) return null;
+  return `${cnpj}|${seriesNumber}|${invoiceNumber}|${emission.slice(2, 4)}${emission.slice(5, 7)}`;
+}
+
+function nfeIdentityFromKey(key: string): string {
+  return `${key.slice(6, 20)}|${Number(key.slice(22, 25))}|${Number(key.slice(25, 34))}|${key.slice(2, 6)}`;
+}
+
 export function reconcileTransfers(
   documents: TransferDocument[], branches: TransferBranch[], canceledKeys: string[], canceledDocuments: string[], today: string,
 ): TransferResult[] {
@@ -116,14 +129,23 @@ export function reconcileTransfers(
   }
   const collapsed = [...byIdentity.values()];
   const entries = new Map<string, TransferDocument[]>();
+  const entryKeysByIdentity = new Map<string, Set<string>>();
   for (const doc of collapsed.filter((item) => item.direction === "in" && validNfeKey(item.chaveNfe))) {
     const group = entries.get(doc.chaveNfe) ?? [];
     group.push(doc);
     entries.set(doc.chaveNfe, group);
+    const identity = nfeIdentityFromKey(doc.chaveNfe);
+    const keys = entryKeysByIdentity.get(identity) ?? new Set<string>();
+    keys.add(doc.chaveNfe);
+    entryKeysByIdentity.set(identity, keys);
   }
   return collapsed.filter((doc) => doc.direction === "out").map((output) => {
     const origin = active.get(output.filial)!;
-    const possible = validNfeKey(output.chaveNfe) ? entries.get(output.chaveNfe) ?? [] : [];
+    const identity = !output.chaveNfe && !output.keyIssue ? nfeIdentity(origin.cnpj, output.serie, output.documento, output.dataEmissao) : null;
+    const candidateKeys = identity ? [...(entryKeysByIdentity.get(identity) ?? [])] : [];
+    const keyRecoveredFromEntry = !output.chaveNfe && candidateKeys.length === 1;
+    const resolvedKey = keyRecoveredFromEntry ? candidateKeys[0] : output.chaveNfe;
+    const possible = validNfeKey(resolvedKey) ? entries.get(resolvedKey) ?? [] : [];
     const other = possible.filter((item) => item.filial !== output.filial);
     const input = other.length === 1 ? other[0] : null;
     const destination = input ? active.get(input.filial)! : null;
@@ -132,9 +154,10 @@ export function reconcileTransfers(
     let status: TransferStatus;
     let reason: string;
     if (output.keyIssue) { status = "Divergente"; reason = output.keyIssue; }
-    else if (!validNfeKey(output.chaveNfe)) { status = "Divergente"; reason = "Chave NF-e ausente ou inválida; não é possível conciliar pelo número da nota."; }
-    else if (output.chaveNfe.slice(6, 20) !== origin.cnpj) { status = "Divergente"; reason = "CNPJ emitente da chave NF-e não corresponde à filial de saída."; }
-    else if (Number(output.chaveNfe.slice(22, 25)) !== Number(output.serie) || Number(output.chaveNfe.slice(25, 34)) !== Number(output.documento)) {
+    else if (candidateKeys.length > 1) { status = "Divergente"; reason = "Mais de uma chave de entrada corresponde ao CNPJ, série, número e mês da saída; conciliação ambígua."; }
+    else if (!validNfeKey(resolvedKey)) { status = "Divergente"; reason = "Chave NF-e ausente ou inválida na saída e sem chave única correspondente na entrada da base disponível."; }
+    else if (resolvedKey.slice(6, 20) !== origin.cnpj) { status = "Divergente"; reason = "CNPJ emitente da chave NF-e não corresponde à filial de saída."; }
+    else if (Number(resolvedKey.slice(22, 25)) !== Number(output.serie) || Number(resolvedKey.slice(25, 34)) !== Number(output.documento)) {
       status = "Divergente"; reason = "Série ou número da nota diverge da chave NF-e.";
     }
     else if (elapsed === null || !Number.isFinite(elapsed) || elapsed < 0) { status = "Divergente"; reason = "Data de saída/emissão ausente ou posterior à data atual."; }
@@ -144,7 +167,7 @@ export function reconcileTransfers(
       status = elapsed <= 5 ? "Em trânsito" : "Pendente";
       reason = "Entrada não localizada em outra filial na base SFT disponível.";
     }
-    else if (input.keyIssue || input.chaveNfe !== output.chaveNfe) { status = "Divergente"; reason = "Identificação da chave NF-e diverge nos itens da entrada."; }
+    else if (input.keyIssue || input.chaveNfe !== resolvedKey) { status = "Divergente"; reason = "Identificação da chave NF-e diverge nos itens da entrada."; }
     else if (documentIdentity(input.filial, input.serie, input.documento).split("|").slice(1).join("|") !==
       documentIdentity(output.filial, output.serie, output.documento).split("|").slice(1).join("|")) {
       status = "Divergente"; reason = "Número ou série da entrada não corresponde à saída.";
@@ -152,10 +175,12 @@ export function reconcileTransfers(
     else if (!compatibleCfops(output, input, origin, destination)) { status = "Divergente"; reason = "CFOPs de saída e entrada incompatíveis com a transferência entre as UFs."; }
     else if (input.amount !== output.amount) { status = "Divergente"; reason = "Valor contábil da entrada difere do valor da saída."; }
     else if (input.dataEntrada < outDate!) { status = "Divergente"; reason = "Data de entrada anterior à saída da nota."; }
-    else { status = "Concluída"; reason = "Chave, filiais, CFOPs e valores conciliados."; }
+    else { status = "Concluída"; reason = keyRecoveredFromEntry
+      ? "Chave obtida da entrada: CNPJ da origem, série, NF, mês, filiais, CFOPs e valores conciliados. A chave está vazia na saída da SFT."
+      : "Chave, filiais, CFOPs e valores conciliados."; }
     return {
-      id: `${output.filial}|${output.chaveNfe || `${output.serie}|${output.documento}|${output.month}`}`,
-      chaveNfe: output.chaveNfe, documento: output.documento, serie: output.serie,
+      id: `${output.filial}|${resolvedKey || `${output.serie}|${output.documento}|${output.month}`}`,
+      chaveNfe: resolvedKey, keyRecoveredFromEntry, documento: output.documento, serie: output.serie,
       dataEmissao: output.dataEmissao, dataSaida: outDate, dataEntrada: input?.dataEntrada ?? null,
       origin: output.filial, destination: input?.filial ?? (other.length > 1 ? other.map((item) => item.filial).join(", ") : null),
       originUf: origin.uf, destinationUf: destination?.uf ?? null, amount: output.amount, entryAmount: input?.amount ?? null,
