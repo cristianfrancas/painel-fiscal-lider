@@ -82,7 +82,11 @@ export function ToolboxDashboard({ branches, fiscal, agenda, modality, keyCounts
           try {
             const { readFinanceImageAmount } = await import("@/lib/finance-image-ocr");
             form.set("recognizedAmount", String(await readFinanceImageAmount(file)));
-          } catch {
+          } catch (error) {
+            if (error instanceof Error && error.message.includes("mais de um lançamento")) {
+              setMessage({ ok: false, text: error.message });
+              return;
+            }
             setManualFinance({ filial, file, amount: "" });
             setMessage({ ok: true, text: `Não consegui ler o valor na imagem de ${filial}. Digite o Vlr. Título abaixo e confirme; a imagem será anexada após a conferência com a guia.` });
             return;
