@@ -247,6 +247,7 @@ export function PublicDashboard({ data, records, storageAvailable, isOwner, canA
           <div className="flex flex-wrap items-center gap-3">
             <span className="header-date">{userEmail} · Dados até {dateLabel(data.lastDataDate)}</span>
             {canAccessFiscal && <a href="/fiscal" className="admin-link">Apuração Fiscal</a>}
+            <a href="/transferencias" className="admin-link">Transferências</a>
             {canAccessToolbox && <a href="/toolbox" className="admin-link">TOOLBOX</a>}
             {isOwner && <a href="/admin" className="admin-link"><LockKeyhole size={15} /> Administração</a>}
             {!isOwner && <a href="/trocar-senha" className="admin-link">Trocar senha</a>}

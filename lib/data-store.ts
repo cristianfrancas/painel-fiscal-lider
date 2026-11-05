@@ -7,6 +7,7 @@ import { getCfopAlert, type CfopAlert } from "@/lib/cfop-alerts";
 import { agendaGroupClosedAt, agendaGroupForState, branchStates, type AgendaAttachment, type AgendaAttachmentKind, type AgendaGroup, type AgendaPeriod, type AgendaStep } from "@/lib/fiscal-agenda";
 import type { NfeKeyRecord } from "@/lib/nfe-keys";
 import { sd2LookupKey, type Sd2ImportInfo, type Sd2OrderContext, type Sd2OrderRecord } from "@/lib/sd2-orders";
+import { documentIdentity } from "@/lib/transfers";
 
 export const branches: Record<string, string> = {
   ...seed.branches,
@@ -378,6 +379,7 @@ export async function deleteFiscalLine(id: string): Promise<FiscalLine | null> {
   statements.push(env.DB.prepare("UPDATE fiscal_periods SET rows = CASE WHEN rows > 0 THEN rows - 1 ELSE 0 END WHERE month = ?").bind(month));
   statements.push(env.DB.prepare("DELETE FROM fiscal_cfop_reviews WHERE id = ?").bind(id));
   statements.push(env.DB.prepare("DELETE FROM agenda_steps WHERE key = ?").bind(`${month}|${found.filial}`));
+  statements.push(env.DB.prepare("DELETE FROM transfer_month_docs WHERE month = ?").bind(month));
   await env.DB.batch(statements);
   return found;
 }
@@ -390,6 +392,7 @@ export async function saveUnifiedImport(
   fiscalMonth: string | null,
   fiscalRows: number,
   info: Omit<ImportLog, "id" | "uploadedAt"> & { uploadedBy: string },
+  transfer?: { month: string | null; extraLines: FiscalLine[]; canceledExtra: Cancellation[] },
 ): Promise<ImportLog & { preservedBranches: string[] }> {
   if (!env.DB) throw new Error("Banco de dados indisponível.");
   const uploadedAt = new Date().toISOString();
@@ -457,6 +460,22 @@ export async function saveUnifiedImport(
         "INSERT INTO fiscal_periods (month, filename, imported_at, rows) VALUES (?, ?, ?, ?) ON CONFLICT(month) DO UPDATE SET filename=excluded.filename, imported_at=excluded.imported_at, rows=excluded.rows",
       ).bind(month, info.filename, uploadedAt, closedCodes.length ? monthLines.length : fiscalRows));
     }
+  }
+  if (transfer?.month) {
+    const month = transfer.month;
+    const extraLines = transfer.extraLines.filter((line) => line.month === month);
+    statements.push(env.DB.prepare("DELETE FROM transfer_extra_line_chunks WHERE month = ?").bind(month));
+    for (let index = 0; index < extraLines.length; index += 150) {
+      const chunk = extraLines.slice(index, index + 150);
+      const chunkIndex = Math.floor(index / 150);
+      statements.push(env.DB.prepare("INSERT INTO transfer_extra_line_chunks (key, month, chunk_index, payload) VALUES (?, ?, ?, ?)")
+        .bind(`${month}|${chunkIndex}`, month, chunkIndex, JSON.stringify(chunk)));
+    }
+    statements.push(env.DB.prepare("DELETE FROM transfer_month_docs WHERE month = ?").bind(month));
+  }
+  for (const record of transfer?.canceledExtra ?? []) {
+    statements.push(env.DB.prepare("INSERT INTO transfer_canceled_documents (key, nfe_key, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET nfe_key=CASE WHEN excluded.nfe_key <> '' THEN excluded.nfe_key ELSE transfer_canceled_documents.nfe_key END, updated_at=excluded.updated_at")
+      .bind(documentIdentity(record.filial, record.serie, record.documento), record.chaveNfe ?? "", uploadedAt));
   }
   statements.push(env.DB.prepare(
     "INSERT INTO imports (id, filename, uploaded_at, source_rows, documents, inserted, updated, uploaded_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",

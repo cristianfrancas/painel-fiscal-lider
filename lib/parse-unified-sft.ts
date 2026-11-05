@@ -27,6 +27,7 @@ export type FiscalLine = {
   direction: "Entradas" | "Saídas";
   dataEntrada: string;
   dataEmissao: string | null;
+  dataSaida?: string | null;
   documento: string;
   serie: string;
   cliente: string;
@@ -165,6 +166,7 @@ export function parseUnifiedSft(bytes: ArrayBuffer, branchNames: Record<string, 
   const missing = fiscalFields.filter((name) => !columns.has(name));
   if (missing.length) throw new Error(`A SFT não contém as colunas: ${missing.join(", ")}.`);
   const at = (row: string[], name: string) => row[columns.get(name)!]?.trim() ?? "";
+  const saidaColumn = columns.has("Data Saída") ? "Data Saída" : columns.has("Data Saida") ? "Data Saida" : null;
   const canceled: string[][] = [];
   const aggregates = new Map<string, FiscalSummary>();
   const fiscalLines: FiscalLine[] = [];
@@ -243,6 +245,7 @@ export function parseUnifiedSft(bytes: ArrayBuffer, branchNames: Record<string, 
       direction,
       dataEntrada,
       dataEmissao: isoDate(at(row, "Data Emissão"), "Data Emissão", rowNumber, false),
+      dataSaida: saidaColumn ? isoDate(at(row, saidaColumn), saidaColumn, rowNumber, false) : null,
       documento: at(row, "Doc. Fiscal"),
       serie: at(row, "Série NF"),
       cliente: at(row, "Cli/Forn."),

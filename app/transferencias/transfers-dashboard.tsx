@@ -1,0 +1,163 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import { Download, LockKeyhole, Search } from "lucide-react";
+import { reconcileTransfers, type TransferBranch, type TransferResult, type TransferStatus } from "@/lib/transfers";
+import type { TransferData } from "@/lib/transfer-store";
+import { createTransferWorkbook } from "@/lib/transfer-xlsx";
+
+type Props = { data: TransferData; isOwner: boolean; canAccessFiscal: boolean; canAccessToolbox: boolean; userEmail: string; signOutPath: string };
+type Filters = { from: string; to: string; origin: string; destination: string; uf: string; nf: string; key: string; cfop: string; status: string; days: string };
+const initialFilters: Filters = { from: "", to: "", origin: "", destination: "", uf: "", nf: "", key: "", cfop: "", status: "", days: "" };
+const money = (cents: number) => (cents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+const dateLabel = (value: string | null) => value ? `${value.slice(8, 10)}/${value.slice(5, 7)}/${value.slice(0, 4)}` : "—";
+const branchLabel = (branch: TransferBranch | undefined) => branch ? `${branch.code} · ${branch.city}/${branch.uf}` : "Não identificado";
+function todayBrazil(): string {
+  const values = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" })
+    .formatToParts(new Date()).map((part) => [part.type, part.value]));
+  return `${values.year}-${values.month}-${values.day}`;
+}
+
+export function TransfersDashboard({ data, isOwner, canAccessFiscal, canAccessToolbox, userEmail, signOutPath }: Props) {
+  const router = useRouter();
+  const [day, setDay] = useState(todayBrazil);
+  const [filters, setFilters] = useState<Filters>(initialFilters);
+  const [tab, setTab] = useState<"completed" | "open">("open");
+  const [page, setPage] = useState(0);
+  const [selectedId, setSelectedId] = useState("");
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  const [outgoingText, setOutgoingText] = useState(data.cfops.outgoing.join(", "));
+  const [incomingText, setIncomingText] = useState(data.cfops.incoming.join(", "));
+  const [branchForm, setBranchForm] = useState<TransferBranch>({ code: "", cnpj: "", city: "", uf: "", ie: "", active: true });
+  useEffect(() => {
+    const timer = window.setInterval(() => { const next = todayBrazil(); setDay((previous) => previous === next ? previous : next); }, 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  useEffect(() => {
+    if (!data.remainingMonths) return;
+    const timer = window.setTimeout(() => router.refresh(), 900);
+    return () => window.clearTimeout(timer);
+  }, [data.remainingMonths, data.documents.length, router]);
+
+  const branches = useMemo(() => new Map(data.branches.map((branch) => [branch.code, branch])), [data.branches]);
+  const results = useMemo(() => reconcileTransfers(data.documents, data.branches, data.canceledKeys, data.canceledDocuments, day),
+    [data.documents, data.branches, data.canceledKeys, data.canceledDocuments, day]);
+  const filtered = useMemo(() => results.filter((item) => {
+    const destinationCodes = item.destination?.split(", ") ?? [];
+    return (!filters.from || (item.dataEmissao ?? "") >= filters.from) && (!filters.to || (item.dataEmissao ?? "") <= filters.to) &&
+      (!filters.origin || item.origin === filters.origin) && (!filters.destination || destinationCodes.includes(filters.destination)) &&
+      (!filters.uf || item.originUf === filters.uf || item.destinationUf === filters.uf) &&
+      (!filters.nf || item.documento.includes(filters.nf.trim())) && (!filters.key || item.chaveNfe.includes(filters.key.trim())) &&
+      (!filters.cfop || [...item.cfopsOut, ...item.cfopsIn].includes(filters.cfop)) &&
+      (!filters.status || item.status === filters.status) &&
+      (!filters.days || item.daysElapsed !== null && item.daysElapsed >= Number(filters.days));
+  }), [results, filters]);
+  const totals = useMemo(() => ({
+    all: filtered.length,
+    completed: filtered.filter((item) => item.status === "Concluída").length,
+    transit: filtered.filter((item) => item.status === "Em trânsito").length,
+    overdue: filtered.filter((item) => item.status === "Pendente").length,
+    divergent: filtered.filter((item) => item.status === "Divergente").length,
+    overdueValue: filtered.filter((item) => item.status === "Pendente").reduce((sum, item) => sum + item.amount, 0),
+  }), [filtered]);
+  const visible = useMemo(() => filtered.filter((item) => tab === "completed" ? item.status === "Concluída" : item.status !== "Concluída"), [filtered, tab]);
+  const pageSize = 50;
+  const pageCount = Math.max(1, Math.ceil(visible.length / pageSize));
+  const pageRows = visible.slice(Math.min(page, pageCount - 1) * pageSize, (Math.min(page, pageCount - 1) + 1) * pageSize);
+  const selected = visible.find((item) => item.id === selectedId);
+  const ufs = [...new Set(data.branches.map((branch) => branch.uf))].sort();
+  const cfops = [...new Set([...data.cfops.outgoing, ...data.cfops.incoming])].sort();
+  const coverageMonth = filters.from && filters.to && filters.from.slice(0, 7) === filters.to.slice(0, 7) ? filters.from.slice(0, 7) : data.months[0];
+  const missingBranches = coverageMonth && data.coverage[coverageMonth] ? data.branches.filter((branch) => branch.active && !data.coverage[coverageMonth].includes(branch.code)) : [];
+  const updateFilter = (name: keyof Filters, value: string) => { setFilters((old) => ({ ...old, [name]: value })); setPage(0); setSelectedId(""); };
+
+  function downloadExcel() {
+    const header = ["NF", "Série", "Chave NF-e", "Emissão", "Saída", "Origem", "CNPJ origem", "UF origem", "Destino", "CNPJ destino", "UF destino", "Valor saída", "Valor entrada", "Data entrada", "Dias decorridos", "Situação", "CFOP saída", "CFOP entrada", "Motivo", "Linhas da saída", "Linhas de entrada"];
+    const rows = visible.map((item) => {
+      const origin = branches.get(item.origin); const destination = item.destination ? branches.get(item.destination) : undefined;
+      const destinationLabel = item.destination ? item.destination.split(", ").map((code) => branchLabel(branches.get(code))).join("; ") : "Não identificado";
+      return [item.documento, item.serie, item.chaveNfe, dateLabel(item.dataEmissao), dateLabel(item.dataSaida), branchLabel(origin), origin?.cnpj ?? "", item.originUf,
+        destinationLabel, destination?.cnpj ?? "", item.destinationUf ?? "", item.amount / 100,
+        item.entryAmount === null ? null : item.entryAmount / 100, dateLabel(item.dataEntrada),
+        item.daysElapsed, item.status, item.cfopsOut.join(", "), item.cfopsIn.join(", "), item.reason,
+        item.output.items.map((part) => `${part.sourceRow}: item ${part.item}, CFOP ${part.cfop}, ${money(part.amount)}`).join(" | "),
+        item.matches.flatMap((match) => match.items.map((part) => `${match.filial}/${part.sourceRow}: item ${part.item}, CFOP ${part.cfop}, ${money(part.amount)}`)).join(" | ")];
+    });
+    const workbook = createTransferWorkbook([header, ...rows]);
+    const url = URL.createObjectURL(new Blob([new Uint8Array(workbook)], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+    const anchor = document.createElement("a"); anchor.href = url; anchor.download = `Transferencias_${tab === "completed" ? "concluidas" : "pendentes"}_${day}.xlsx`;
+    anchor.click(); window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  async function saveConfig(action: "cfops" | "branch") {
+    setBusy(true); setMessage(null);
+    try {
+      const payload = action === "cfops" ? { action, cfops: { outgoing: outgoingText.split(/[\s,;]+/).filter(Boolean), incoming: incomingText.split(/[\s,;]+/).filter(Boolean) } } : { action, branch: branchForm };
+      const response = await fetch("/api/transfers/config", { method: "POST", headers: { "content-type": "application/json" }, credentials: "same-origin", body: JSON.stringify(payload) });
+      const result = await response.json() as { ok?: boolean; error?: string };
+      if (!response.ok || !result.ok) throw new Error(result.error ?? "Não foi possível salvar.");
+      setMessage({ ok: true, text: action === "cfops" ? "CFOPs atualizados. O histórico será recalculado automaticamente." : "Cadastro da filial atualizado." });
+      if (action === "branch") setBranchForm({ code: "", cnpj: "", city: "", uf: "", ie: "", active: true });
+      router.refresh();
+    } catch (error) { setMessage({ ok: false, text: error instanceof Error ? error.message : "Não foi possível salvar." }); }
+    finally { setBusy(false); }
+  }
+
+  async function signOutViewer() {
+    setSigningOut(true);
+    try { const response = await fetch("/api/viewer/logout", { method: "POST", credentials: "same-origin" }); if (!response.ok) throw new Error(); window.location.assign("/entrar"); }
+    catch { setMessage({ ok: false, text: "Não foi possível sair. Tente novamente." }); setSigningOut(false); }
+  }
+
+  return <div className="min-h-screen bg-[var(--background)]">
+    <header className="site-header"><div className="site-container flex min-h-[76px] flex-wrap items-center justify-between gap-4 py-3">
+      <div className="flex items-center gap-3"><div className="brand-logo"><img src="/lider-logo.png" alt="Líder Construção a seco" /></div><h1 className="brand-title">TRANSFERÊNCIAS</h1></div>
+      <nav className="flex flex-wrap items-center gap-3" aria-label="Menu principal"><span className="header-date">{userEmail}</span><a href="/" className="admin-link">Cancelamentos</a>{canAccessFiscal && <a href="/fiscal" className="admin-link">Apuração Fiscal</a>}<a href="/transferencias" className="admin-link" aria-current="page">Transferências</a>{canAccessToolbox && <a href="/toolbox" className="admin-link">TOOLBOX</a>}{isOwner && <a href="/admin" className="admin-link"><LockKeyhole size={15} /> Administração</a>}{isOwner ? <a href={signOutPath} target="_top" className="admin-link">Sair</a> : <button type="button" className="admin-link" disabled={signingOut} onClick={() => void signOutViewer()}>{signingOut ? "Saindo…" : "Sair"}</button>}</nav>
+    </div></header>
+    <main className="site-container space-y-5 pb-16 pt-7">
+      <div><p className="section-eyebrow">CONTROLE ENTRE FILIAIS</p><h2 className="page-title">Transferências</h2><p className="toolbox-muted mt-1">Saídas e entradas conciliadas pela chave da NF-e na SFT já importada pelo ADM. Prazo: 5 dias corridos após a saída; quando essa data não existe na SFT, usamos a emissão.</p></div>
+      {!data.storageAvailable && <p className="storage-warning" role="alert">Não foi possível carregar a base de transferências. Tente novamente mais tarde.</p>}
+      {data.storageAvailable && <>
+        {data.remainingMonths > 0 && <p className="storage-warning" role="status">Carregando histórico: faltam {data.remainingMonths} competência(s). Os indicadores abaixo serão atualizados automaticamente.</p>}
+        <p className="toolbox-muted">Base disponível: {data.months.length ? `${data.months.at(-1)} a ${data.months[0]}` : "sem linhas fiscais armazenadas"}. Entradas não encontradas são classificadas apenas com os dados disponíveis; a SFT pode ser atualizada normalmente no ADM. O valor é a soma do Vlr Contábil dos itens com CFOP de transferência.</p>
+        {missingBranches.length > 0 && <p className="storage-warning" role="status">Sem linhas da SFT para {coverageMonth}: {missingBranches.map(branchLabel).join("; ")}. A ausência de entrada dessas filiais ainda não pode ser verificada nessa competência.</p>}
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          {[ ["Transferências emitidas", totals.all], ["Concluídas", totals.completed], ["Em trânsito", totals.transit], ["Pendentes vencidas", totals.overdue], ["Divergentes", totals.divergent], ["Valor pendente vencido", money(totals.overdueValue)] ].map(([label, value]) => <div className="metric-card" key={label}><p className="metric-label">{label}</p><p className="metric-value">{value}</p></div>)}
+        </div>
+        {totals.overdue > 0 && <section className="surface-card border-red-400/40"><p className="section-eyebrow">ALERTAS · {totals.overdue} PENDÊNCIA(S) VENCIDA(S)</p><div className="mt-3 grid gap-2 lg:grid-cols-2">{filtered.filter((item) => item.status === "Pendente").slice(0, 6).map((item) => <button type="button" className="text-left toolbox-alert" key={item.id} onClick={() => { setTab("open"); setSelectedId(item.id); document.getElementById("transfer-results")?.scrollIntoView({ behavior: "smooth" }); }}>NF {item.documento} · {branchLabel(branches.get(item.origin))} · {money(item.amount)} · {item.daysElapsed} dias — entrada não localizada na base disponível.</button>)}</div></section>}
+        <section className="surface-card"><div className="surface-heading"><div><p className="section-eyebrow">PESQUISA</p><h3>Filtrar transferências</h3></div><Search size={19} /></div>
+          <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+            <label className="filter-label">Emissão de<input className="clear-input mt-1 w-full" type="date" value={filters.from} onChange={(event) => updateFilter("from", event.target.value)} /></label>
+            <label className="filter-label">Emissão até<input className="clear-input mt-1 w-full" type="date" value={filters.to} onChange={(event) => updateFilter("to", event.target.value)} /></label>
+            <label className="filter-label">Origem<select className="clear-input mt-1 w-full" value={filters.origin} onChange={(event) => updateFilter("origin", event.target.value)}><option value="">Todas</option>{data.branches.filter((branch) => branch.active).map((branch) => <option key={branch.code} value={branch.code}>{branchLabel(branch)}</option>)}</select></label>
+            <label className="filter-label">Destino<select className="clear-input mt-1 w-full" value={filters.destination} onChange={(event) => updateFilter("destination", event.target.value)}><option value="">Todos</option>{data.branches.filter((branch) => branch.active).map((branch) => <option key={branch.code} value={branch.code}>{branchLabel(branch)}</option>)}</select></label>
+            <label className="filter-label">UF origem/destino<select className="clear-input mt-1 w-full" value={filters.uf} onChange={(event) => updateFilter("uf", event.target.value)}><option value="">Todas</option>{ufs.map((uf) => <option key={uf} value={uf}>{uf}</option>)}</select></label>
+            <label className="filter-label">Número da NF<input className="clear-input mt-1 w-full" value={filters.nf} onChange={(event) => updateFilter("nf", event.target.value)} placeholder="Ex.: 22509" /></label>
+            <label className="filter-label">Chave NF-e<input className="clear-input mt-1 w-full" value={filters.key} onChange={(event) => updateFilter("key", event.target.value)} placeholder="44 dígitos ou parte" /></label>
+            <label className="filter-label">CFOP<select className="clear-input mt-1 w-full" value={filters.cfop} onChange={(event) => updateFilter("cfop", event.target.value)}><option value="">Todos</option>{cfops.map((cfop) => <option key={cfop} value={cfop}>{cfop}</option>)}</select></label>
+            <label className="filter-label">Situação<select className="clear-input mt-1 w-full" value={filters.status} onChange={(event) => updateFilter("status", event.target.value)}><option value="">Todas</option>{(["Concluída", "Em trânsito", "Pendente", "Divergente"] as TransferStatus[]).map((status) => <option key={status} value={status}>{status}</option>)}</select></label>
+            <label className="filter-label">Dias decorridos (mín.)<input className="clear-input mt-1 w-full" type="number" min="0" value={filters.days} onChange={(event) => updateFilter("days", event.target.value)} placeholder="Ex.: 6" /></label>
+          </div><button type="button" className="toolbox-action mt-4" onClick={() => { setFilters(initialFilters); setPage(0); setSelectedId(""); }}>Limpar filtros</button>
+        </section>
+        <section id="transfer-results" className="surface-card"><div className="surface-heading flex-wrap gap-3"><div><p className="section-eyebrow">RESULTADOS</p><h3>Notas por situação</h3></div><button type="button" className="primary-button inline-flex items-center gap-2" disabled={!visible.length} onClick={downloadExcel}><Download size={16} /> Exportar Excel</button></div>
+          <div className="public-tabs mt-4 flex flex-wrap gap-2"><button type="button" className={tab === "open" ? "primary-button" : "toolbox-action"} onClick={() => { setTab("open"); setPage(0); setSelectedId(""); }}>Pendentes · {filtered.filter((item) => item.status !== "Concluída").length}</button><button type="button" className={tab === "completed" ? "primary-button" : "toolbox-action"} onClick={() => { setTab("completed"); setPage(0); setSelectedId(""); }}>Concluídas · {totals.completed}</button></div>
+          {!visible.length ? <p className="toolbox-muted mt-5">Nenhuma transferência encontrada com os filtros atuais.</p> : <><div className="admin-table-scroll mt-4"><table className="toolbox-table"><thead><tr><th>NF / Série</th><th>Chave NF-e</th><th>Emissão</th><th>Origem</th><th>Destino</th><th>Valor</th><th>Entrada</th><th>Dias</th><th>Situação</th><th>Detalhes</th></tr></thead><tbody>{pageRows.map((item) => <tr key={item.id}><td><strong>{item.documento}</strong><small>Série {item.serie}</small></td><td className="font-mono text-xs">{item.chaveNfe || "Ausente"}</td><td>{dateLabel(item.dataEmissao)}</td><td>{branchLabel(branches.get(item.origin))}</td><td>{item.destination ? item.destination.split(", ").map((code) => branchLabel(branches.get(code))).join("; ") : "Não identificado"}</td><td>{money(item.amount)}</td><td>{dateLabel(item.dataEntrada)}</td><td>{item.daysElapsed ?? "—"}</td><td><span className={`transfer-status transfer-status-${item.status === "Concluída" ? "done" : item.status === "Em trânsito" ? "transit" : item.status === "Pendente" ? "overdue" : "divergent"}`}>{item.status}</span></td><td><button type="button" className="toolbox-action" onClick={() => setSelectedId(selectedId === item.id ? "" : item.id)} aria-expanded={selectedId === item.id}>Ver</button></td></tr>)}</tbody></table></div><div className="mt-4 flex flex-wrap items-center justify-between gap-3"><span className="toolbox-muted">{visible.length.toLocaleString("pt-BR")} nota(s) · página {Math.min(page, pageCount - 1) + 1} de {pageCount}</span><div className="flex gap-2"><button type="button" className="toolbox-action" disabled={page <= 0} onClick={() => setPage(page - 1)}>Anterior</button><button type="button" className="toolbox-action" disabled={page + 1 >= pageCount} onClick={() => setPage(page + 1)}>Próxima</button></div></div></>}
+          {selected && <TransferDetails item={selected} branches={branches} />}
+        </section>
+        {isOwner && <section className="surface-card"><details><summary className="cursor-pointer font-semibold">Configuração de CFOPs e filiais · administrador</summary><p className="toolbox-muted mt-3">As mudanças de CFOP recalculam automaticamente os meses disponíveis. Filiais desativadas deixam de participar da conciliação, sem apagar seus dados.</p>
+          {message && <p className={message.ok ? "upload-success mt-3" : "upload-error mt-3"} role={message.ok ? "status" : "alert"}>{message.text}</p>}
+          <div className="mt-4 grid gap-4 lg:grid-cols-2"><div><label className="filter-label" htmlFor="transfer-outgoing">CFOPs de saída</label><textarea id="transfer-outgoing" className="clear-input mt-1 min-h-24 w-full" value={outgoingText} onChange={(event) => setOutgoingText(event.target.value)} /><label className="filter-label mt-3 block" htmlFor="transfer-incoming">CFOPs de entrada</label><textarea id="transfer-incoming" className="clear-input mt-1 min-h-24 w-full" value={incomingText} onChange={(event) => setIncomingText(event.target.value)} /><button type="button" className="primary-button mt-3" disabled={busy} onClick={() => void saveConfig("cfops")}>Salvar CFOPs</button></div>
+          <div><p className="filter-label">Cadastro de filiais</p><div className="max-h-44 overflow-y-auto rounded-lg border border-white/15 p-2">{data.branches.map((branch) => <div className="flex items-center justify-between gap-2 py-1" key={branch.code}><span>{branchLabel(branch)} · {branch.active ? "Ativa" : "Inativa"}</span><button type="button" className="toolbox-action" onClick={() => setBranchForm(branch)}>Editar</button></div>)}</div><div className="mt-3 grid grid-cols-2 gap-2"><input className="clear-input" aria-label="Código da filial" placeholder="Código SFT (0106)" value={branchForm.code} onChange={(event) => setBranchForm({ ...branchForm, code: event.target.value })} /><input className="clear-input" aria-label="CNPJ da filial" placeholder="CNPJ" value={branchForm.cnpj} onChange={(event) => setBranchForm({ ...branchForm, cnpj: event.target.value })} /><input className="clear-input" aria-label="Cidade da filial" placeholder="Cidade" value={branchForm.city} onChange={(event) => setBranchForm({ ...branchForm, city: event.target.value })} /><input className="clear-input" aria-label="UF da filial" placeholder="UF" value={branchForm.uf} onChange={(event) => setBranchForm({ ...branchForm, uf: event.target.value })} /><input className="clear-input col-span-2" aria-label="Inscrição estadual da filial" placeholder="Inscrição estadual" value={branchForm.ie} onChange={(event) => setBranchForm({ ...branchForm, ie: event.target.value })} /></div><label className="filter-label mt-2 flex items-center gap-2"><input type="checkbox" checked={branchForm.active} onChange={(event) => setBranchForm({ ...branchForm, active: event.target.checked })} /> Filial ativa</label><button type="button" className="primary-button mt-3" disabled={busy} onClick={() => void saveConfig("branch")}>Salvar filial</button></div></div>
+        </details></section>}
+        {!isOwner && message && <p className={message.ok ? "upload-success" : "upload-error"} role="alert">{message.text}</p>}
+      </>}
+    </main>
+  </div>;
+}
+
+function TransferDetails({ item, branches }: { item: TransferResult; branches: Map<string, TransferBranch> }) {
+  return <div className="mt-5 rounded-xl border border-white/15 p-4"><p className="section-eyebrow">DETALHES DA CONCILIAÇÃO</p><h4 className="mt-1 text-lg font-semibold">NF {item.documento} · Série {item.serie}</h4><p className="toolbox-muted mt-2">{item.reason}</p><p className="mt-3 break-all font-mono text-xs">Chave: {item.chaveNfe || "Ausente"}</p><div className="mt-4 grid gap-4 lg:grid-cols-2">{([item.output, ...(item.matches.length ? item.matches : [null])] as const).map((doc, index) => <div className="rounded-lg border border-white/10 p-3" key={index}><strong>{index === 0 ? "Saída" : "Entrada"}</strong>{doc ? <><p className="toolbox-muted mt-1">{branchLabel(branches.get(doc.filial))} · {money(doc.amount)} · CFOP {doc.transferCfops.join(", ")}</p><p className="toolbox-muted">Emissão: {dateLabel(doc.dataEmissao)}{index === 0 ? ` · Saída: ${dateLabel(doc.dataSaida ?? doc.dataEmissao)}` : ""} · Escriturado: {dateLabel(doc.dataEntrada)}</p><div className="admin-table-scroll mt-2 max-h-52 overflow-y-auto"><table className="toolbox-table"><thead><tr><th>Linha SFT</th><th>Item</th><th>CFOP</th><th>Vlr Contábil</th></tr></thead><tbody>{doc.items.map((part) => <tr key={part.id}><td>{part.sourceRow}</td><td>{part.item}</td><td>{part.cfop}</td><td>{money(part.amount)}</td></tr>)}</tbody></table></div></> : <p className="toolbox-muted mt-2">Nenhum registro de entrada localizado na base disponível.</p>}</div>)}</div></div>;
+}

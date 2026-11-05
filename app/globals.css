@@ -387,3 +387,9 @@ body {
   .metric-value.text-\[\#bd4856\] { color: #e58b9a; }
   .matrix-table td:last-child { background: #263c5b; color: #edf3fb; }
 }
+
+.transfer-status { display: inline-flex; align-items: center; border-radius: 999px; padding: 5px 10px; font-size: 12px; font-weight: 700; white-space: nowrap; }
+.transfer-status-done { background: #17613e; color: #e5ffef; }
+.transfer-status-transit { background: #174b87; color: #e8f3ff; }
+.transfer-status-overdue { background: #8e2535; color: #fff0f1; }
+.transfer-status-divergent { background: #87611c; color: #fff4cf; }

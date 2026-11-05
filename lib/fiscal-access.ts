@@ -31,3 +31,7 @@ export async function getToolboxActor(): Promise<FiscalActor | null> {
   const actor = await getPortalActor();
   return actor?.toolboxAccess ? actor : null;
 }
+
+export async function getTransfersActor(): Promise<FiscalActor | null> {
+  return getPortalActor();
+}

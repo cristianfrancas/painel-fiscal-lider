@@ -161,6 +161,40 @@ export const agendaAttachments = sqliteTable("agenda_attachments", {
   amountSource: text("amount_source"),
 }, (table) => [index("idx_agenda_attachments_month").on(table.month, table.filial)]);
 
+export const transferBranches = sqliteTable("transfer_branches", {
+  code: text("code").primaryKey(),
+  cnpj: text("cnpj").notNull(),
+  city: text("city").notNull(),
+  uf: text("uf").notNull(),
+  ie: text("ie").notNull(),
+  active: integer("active").notNull(),
+});
+
+export const transferSettings = sqliteTable("transfer_settings", {
+  key: text("key").primaryKey(),
+  payload: text("payload").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const transferMonthDocs = sqliteTable("transfer_month_docs", {
+  month: text("month").primaryKey(),
+  payload: text("payload").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const transferExtraLineChunks = sqliteTable("transfer_extra_line_chunks", {
+  key: text("key").primaryKey(),
+  month: text("month").notNull(),
+  chunkIndex: integer("chunk_index").notNull(),
+  payload: text("payload").notNull(),
+}, (table) => [index("idx_transfer_extra_month").on(table.month, table.chunkIndex)]);
+
+export const transferCanceledDocuments = sqliteTable("transfer_canceled_documents", {
+  key: text("key").primaryKey(),
+  nfeKey: text("nfe_key").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
 export const nfeKeys = sqliteTable("nfe_keys", {
   key: text("key").primaryKey(),
   filial: text("filial").notNull(),
