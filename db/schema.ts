@@ -157,6 +157,8 @@ export const agendaAttachments = sqliteTable("agenda_attachments", {
   size: integer("size").notNull(),
   uploadedAt: text("uploaded_at").notNull(),
   uploadedBy: text("uploaded_by").notNull(),
+  validatedAmount: integer("validated_amount"),
+  amountSource: text("amount_source"),
 }, (table) => [index("idx_agenda_attachments_month").on(table.month, table.filial)]);
 
 export const nfeKeys = sqliteTable("nfe_keys", {

@@ -127,7 +127,7 @@ export async function getAgendaData(): Promise<{ closures: AgendaPeriod[]; steps
     const [closureRows, stepRows, attachmentRows] = await Promise.all([
       env.DB.prepare("SELECT month, closed_at AS closedAt, closed_by AS closedBy, scsp_closed_at AS scspClosedAt, prrs_closed_at AS prrsClosedAt FROM agenda_periods ORDER BY month DESC").all<AgendaPeriod>(),
       env.DB.prepare("SELECT month, filial, apuracao_at AS apuracaoAt, guide_at AS guideAt, finance_at AS financeAt, receipt_verified_at AS receiptVerifiedAt FROM agenda_steps ORDER BY month DESC, filial").all<AgendaStep>(),
-      env.DB.prepare("SELECT month, filial, kind, filename, mime_type AS mimeType, size, uploaded_at AS uploadedAt FROM agenda_attachments ORDER BY month DESC, filial").all<AgendaAttachment>(),
+      env.DB.prepare("SELECT month, filial, kind, filename, mime_type AS mimeType, size, uploaded_at AS uploadedAt, validated_amount AS validatedAmount, amount_source AS amountSource FROM agenda_attachments ORDER BY month DESC, filial").all<AgendaAttachment>(),
     ]);
     return { closures: closureRows.results, steps: stepRows.results, attachments: attachmentRows.results, storageAvailable: true };
   } catch (error) {
@@ -138,15 +138,15 @@ export async function getAgendaData(): Promise<{ closures: AgendaPeriod[]; steps
 
 export async function getAgendaAttachment(month: string, filial: string, kind: AgendaAttachmentKind): Promise<StoredAgendaAttachment | null> {
   if (!env.DB) throw new Error("Banco de dados indisponível.");
-  return env.DB.prepare("SELECT month, filial, kind, object_key AS objectKey, filename, mime_type AS mimeType, size, uploaded_at AS uploadedAt, uploaded_by AS uploadedBy FROM agenda_attachments WHERE key = ?")
+  return env.DB.prepare("SELECT month, filial, kind, object_key AS objectKey, filename, mime_type AS mimeType, size, uploaded_at AS uploadedAt, uploaded_by AS uploadedBy, validated_amount AS validatedAmount, amount_source AS amountSource FROM agenda_attachments WHERE key = ?")
     .bind(`${month}|${filial}|${kind}`).first<StoredAgendaAttachment>();
 }
 
 export async function saveAgendaAttachment(attachment: StoredAgendaAttachment): Promise<void> {
   if (!env.DB) throw new Error("Banco de dados indisponível.");
   await env.DB.batch([
-    env.DB.prepare("INSERT INTO agenda_attachments (key, month, filial, kind, object_key, filename, mime_type, size, uploaded_at, uploaded_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET object_key=excluded.object_key, filename=excluded.filename, mime_type=excluded.mime_type, size=excluded.size, uploaded_at=excluded.uploaded_at, uploaded_by=excluded.uploaded_by")
-      .bind(`${attachment.month}|${attachment.filial}|${attachment.kind}`, attachment.month, attachment.filial, attachment.kind, attachment.objectKey, attachment.filename, attachment.mimeType, attachment.size, attachment.uploadedAt, attachment.uploadedBy),
+    env.DB.prepare("INSERT INTO agenda_attachments (key, month, filial, kind, object_key, filename, mime_type, size, uploaded_at, uploaded_by, validated_amount, amount_source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET object_key=excluded.object_key, filename=excluded.filename, mime_type=excluded.mime_type, size=excluded.size, uploaded_at=excluded.uploaded_at, uploaded_by=excluded.uploaded_by, validated_amount=excluded.validated_amount, amount_source=excluded.amount_source")
+      .bind(`${attachment.month}|${attachment.filial}|${attachment.kind}`, attachment.month, attachment.filial, attachment.kind, attachment.objectKey, attachment.filename, attachment.mimeType, attachment.size, attachment.uploadedAt, attachment.uploadedBy, attachment.validatedAmount, attachment.amountSource),
     env.DB.prepare("UPDATE agenda_steps SET finance_at = NULL WHERE key = ?")
       .bind(`${attachment.month}|${attachment.filial}`),
   ]);

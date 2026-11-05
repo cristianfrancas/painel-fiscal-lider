@@ -84,6 +84,9 @@ export async function createAgendaReport(input: ReportInput): Promise<Uint8Array
   draw("ANEXOS", margin, 11, bold, blue); y -= 20;
   draw(`Guia: ${input.guide.metadata.filename}`, margin, 8, normal, gray); y -= 15;
   draw(`LANÇAMENTO FINANCEIRO: ${input.finance.metadata.filename}`, margin, 8, normal, gray); y -= 20;
+  if (input.finance.metadata.amountSource === "manual" && input.finance.metadata.validatedAmount !== null) {
+    draw(`Valor informado manualmente: ${money(input.finance.metadata.validatedAmount)} (conferido com o total da guia)`, margin, 8, normal, gray); y -= 16;
+  }
   draw("As páginas seguintes contêm a guia e o comprovante visual do lançamento financeiro.", margin, 8, normal, gray);
 
   if (input.guide.metadata.mimeType === "application/pdf") {

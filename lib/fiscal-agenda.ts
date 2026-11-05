@@ -11,6 +11,7 @@ export type AgendaAttachmentKind = "guide" | "finance";
 export type AgendaAttachment = {
   month: string; filial: string; kind: AgendaAttachmentKind;
   filename: string; mimeType: string; size: number; uploadedAt: string;
+  validatedAmount: number | null; amountSource: "ocr" | "manual" | null;
 };
 
 export function currentAgendaAttachment(attachments: AgendaAttachment[], step: AgendaStep | undefined, kind: AgendaAttachmentKind): AgendaAttachment | undefined {

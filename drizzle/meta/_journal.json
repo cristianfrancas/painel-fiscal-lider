@@ -162,6 +162,13 @@
       "when": 1793733107157,
       "tag": "0022_strange_reaper",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "6",
+      "when": 1793887803320,
+      "tag": "0023_gigantic_master_mold",
+      "breakpoints": true
     }
   ]
 }

@@ -61,6 +61,7 @@ export async function POST(request: Request): Promise<Response> {
       .find((item) => item.filial === filial);
     if (!row?.guideDone) return Response.json({ error: "Confirme a guia na Apuração Fiscal antes de anexá-la." }, { status: 409 });
     let validatedAmount: number | undefined;
+    let amountSource: "ocr" | "manual" | null = null;
     if (kind === "guide") {
       const sped = fiscal.spedResults.find((item) => item.month === month && item.filial === filial);
       if (!sped || row.result === null || row.result >= 0) return Response.json({ error: "A apuração e o SPED desta filial precisam estar conferidos antes de anexar a guia." }, { status: 409 });
@@ -81,9 +82,20 @@ export async function POST(request: Request): Promise<Response> {
       return Response.json({ error: "Anexe a guia antes da imagem do financeiro." }, { status: 409 });
     }
     if (kind === "finance") {
-      const amountText = form.get("recognizedAmount");
-      const amount = typeof amountText === "string" && /^\d{1,12}$/.test(amountText) ? Number(amountText) : NaN;
-      if (!Number.isSafeInteger(amount) || amount <= 0) return Response.json({ error: "Não foi possível ler o valor do lançamento financeiro. Envie um print nítido com Vlr. Título visível." }, { status: 422 });
+      const manualText = form.get("manualAmount");
+      const recognizedText = form.get("recognizedAmount");
+      if (manualText !== null && recognizedText !== null) return Response.json({ error: "Informe o valor de uma única forma." }, { status: 400 });
+      let amount = NaN;
+      if (typeof manualText === "string") {
+        const value = manualText.trim();
+        if (!/^(?:\d{1,9}|\d{1,3}(?:\.\d{3})+),\d{2}$/.test(value)) return Response.json({ error: "Digite o valor em reais com duas casas decimais, por exemplo 1.234,56." }, { status: 400 });
+        amount = Number(value.replaceAll(".", "").replace(",", ""));
+        amountSource = "manual";
+      } else if (typeof recognizedText === "string" && /^\d{1,12}$/.test(recognizedText)) {
+        amount = Number(recognizedText);
+        amountSource = "ocr";
+      }
+      if (!Number.isSafeInteger(amount) || amount <= 0) return Response.json({ error: "Não foi possível conferir o valor do lançamento. Informe manualmente o valor com a imagem anexada." }, { status: 422 });
       const sped = fiscal.spedResults.find((item) => item.month === month && item.filial === filial);
       const guideAttachment = await getAgendaAttachment(month, filial, "guide");
       const currentGuide = currentAgendaAttachment(agenda.attachments, step, "guide");
@@ -99,7 +111,7 @@ export async function POST(request: Request): Promise<Response> {
       }
       if (amount !== expected) {
         const format = (cents: number) => (cents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
-        return Response.json({ error: `O lançamento financeiro mostra ${format(amount)}, mas o total da guia é ${format(expected)}. Confira o print antes de anexar.` }, { status: 409 });
+        return Response.json({ error: `O valor ${amountSource === "manual" ? "informado" : "lido"} do lançamento financeiro é ${format(amount)}, mas o total da guia é ${format(expected)}. Confira a imagem e a guia antes de anexar.` }, { status: 409 });
       }
       validatedAmount = amount;
     }
@@ -107,13 +119,13 @@ export async function POST(request: Request): Promise<Response> {
     const objectKey = `agenda/${month}/${filial}/${kind}/${crypto.randomUUID()}`;
     await env.BUCKET.put(objectKey, bytes, { httpMetadata: { contentType: mimeType } });
     try {
-      await saveAgendaAttachment({ month, filial, kind: attachmentKind, objectKey, filename: file.name.replace(/[\\/\x00-\x1f]/g, "_").slice(0, 180) || "anexo", mimeType, size: bytes.length, uploadedAt: new Date().toISOString(), uploadedBy: user.email });
+      await saveAgendaAttachment({ month, filial, kind: attachmentKind, objectKey, filename: file.name.replace(/[\\/\x00-\x1f]/g, "_").slice(0, 180) || "anexo", mimeType, size: bytes.length, uploadedAt: new Date().toISOString(), uploadedBy: user.email, validatedAmount: validatedAmount ?? null, amountSource });
     } catch (error) {
       await env.BUCKET.delete(objectKey).catch(() => undefined);
       throw error;
     }
     if (previous && previous.objectKey !== objectKey) await env.BUCKET.delete(previous.objectKey).catch((error) => console.error("Falha ao remover anexo substituído:", error));
-    return Response.json({ ok: true, validatedAmount });
+    return Response.json({ ok: true, validatedAmount, amountSource });
   } catch (error) {
     console.error("Falha ao anexar documento fiscal:", error);
     return Response.json({ error: "Não foi possível salvar o anexo. Tente novamente." }, { status: 500 });
