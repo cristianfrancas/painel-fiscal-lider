@@ -3,7 +3,7 @@ import { getMergedRecords } from "@/lib/data-store";
 import type { FiscalLine } from "@/lib/parse-unified-sft";
 import {
   DEFAULT_TRANSFER_BRANCHES, DEFAULT_TRANSFER_CFOPS, consolidateTransferDocuments,
-  documentIdentity, normalizeCfop, validNfeKey,
+  datedDocumentIdentity, normalizeCfop, validNfeKey,
   type TransferBranch, type TransferCfops, type TransferDocument,
 } from "@/lib/transfers";
 
@@ -112,11 +112,12 @@ export async function getTransferData(maxBackfillMonths = 2): Promise<TransferDa
     const canceledDocuments = new Set<string>();
     for (const record of cancellations.records) {
       if (!record.dataCancelamento) continue;
-      canceledDocuments.add(documentIdentity(record.filial, record.serie, record.documento));
+      const identity = datedDocumentIdentity(record.filial, record.serie, record.documento, record.dataEmissao);
+      if (identity) canceledDocuments.add(identity);
       if (validNfeKey(record.chaveNfe ?? "")) canceledKeys.add(record.chaveNfe!);
     }
     for (const record of canceledExtra.results) {
-      canceledDocuments.add(record.key);
+      if (record.key.split("|").length === 4) canceledDocuments.add(record.key);
       if (validNfeKey(record.nfeKey)) canceledKeys.add(record.nfeKey);
     }
     const parsedMonths = Object.fromEntries(months.map((month) => {

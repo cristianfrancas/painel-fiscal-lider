@@ -7,7 +7,7 @@ import { getCfopAlert, type CfopAlert } from "@/lib/cfop-alerts";
 import { agendaGroupClosedAt, agendaGroupForState, branchStates, type AgendaAttachment, type AgendaAttachmentKind, type AgendaGroup, type AgendaPeriod, type AgendaStep } from "@/lib/fiscal-agenda";
 import type { NfeKeyRecord } from "@/lib/nfe-keys";
 import { sd2LookupKey, type Sd2ImportInfo, type Sd2OrderContext, type Sd2OrderRecord } from "@/lib/sd2-orders";
-import { documentIdentity } from "@/lib/transfers";
+import { datedDocumentIdentity } from "@/lib/transfers";
 
 export const branches: Record<string, string> = {
   ...seed.branches,
@@ -474,8 +474,10 @@ export async function saveUnifiedImport(
     statements.push(env.DB.prepare("DELETE FROM transfer_month_docs WHERE month = ?").bind(month));
   }
   for (const record of transfer?.canceledExtra ?? []) {
+    const identity = datedDocumentIdentity(record.filial, record.serie, record.documento, record.dataEmissao);
+    if (!identity) continue;
     statements.push(env.DB.prepare("INSERT INTO transfer_canceled_documents (key, nfe_key, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET nfe_key=CASE WHEN excluded.nfe_key <> '' THEN excluded.nfe_key ELSE transfer_canceled_documents.nfe_key END, updated_at=excluded.updated_at")
-      .bind(documentIdentity(record.filial, record.serie, record.documento), record.chaveNfe ?? "", uploadedAt));
+      .bind(identity, record.chaveNfe ?? "", uploadedAt));
   }
   statements.push(env.DB.prepare(
     "INSERT INTO imports (id, filename, uploaded_at, source_rows, documents, inserted, updated, uploaded_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",

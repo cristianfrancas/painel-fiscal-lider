@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { DEFAULT_TRANSFER_BRANCHES, DEFAULT_TRANSFER_CFOPS, consolidateTransferDocuments, documentIdentity, reconcileTransfers } from "../lib/transfers.ts";
+import { DEFAULT_TRANSFER_BRANCHES, DEFAULT_TRANSFER_CFOPS, consolidateTransferDocuments, datedDocumentIdentity, reconcileTransfers } from "../lib/transfers.ts";
 
 function key(cnpj = "21615084000148", doc = "000007372") {
   return `412611${cnpj}55002${doc}1123456780`;
@@ -59,7 +59,21 @@ test("valor, CFOP e identificação inconsistentes nunca concluem", () => {
 test("cancelamento posterior retira a nota de todos os resultados", () => {
   const docs = consolidateTransferDocuments(entries(), DEFAULT_TRANSFER_CFOPS);
   assert.equal(reconcileTransfers(docs, DEFAULT_TRANSFER_BRANCHES, [key()], [], "2026-11-07").length, 0);
-  assert.equal(reconcileTransfers(docs, DEFAULT_TRANSFER_BRANCHES, [], [documentIdentity("0101", "2", "000007372")], "2026-11-07").length, 0);
+  assert.equal(reconcileTransfers(docs, DEFAULT_TRANSFER_BRANCHES, [], [datedDocumentIdentity("0101", "2", "000007372", "2026-11-01")], "2026-11-07").length, 0);
+});
+
+test("cancelamento de outra nota com mesmo número não elimina entrada posterior", () => {
+  const transferKey = key("21615084000814", "000021717");
+  const docs = consolidateTransferDocuments([
+    line({ id: "2026-09|output", month: "2026-09", filial: "0108", dataEntrada: "2026-09-30", dataEmissao: "2026-09-30",
+      documento: "000021717", chaveNfe: transferKey, accounting: 10650000 }),
+    line({ id: "2026-09|input", month: "2026-09", filial: "0103", direction: "Entradas", dataEntrada: "2026-09-30",
+      dataEmissao: "2026-09-30", documento: "000021717", chaveNfe: transferKey, cfop: "2152", accounting: 10650000 }),
+  ], DEFAULT_TRANSFER_CFOPS);
+  const canceledEarlier = datedDocumentIdentity("0103", "2", "000021717", "2026-06-11");
+  const result = reconcileTransfers(docs, DEFAULT_TRANSFER_BRANCHES, [], [canceledEarlier], "2026-11-05")[0];
+  assert.equal(result.status, "Concluída", result.reason);
+  assert.equal(result.destination, "0103");
 });
 
 test("chave ausente fica divergente; número igual em filiais diferentes não cria conciliação", () => {

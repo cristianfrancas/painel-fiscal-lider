@@ -46,6 +46,10 @@ export function documentIdentity(filial: string, serie: string, documento: strin
   return `${filial}|${serie.replace(/^0+(?=\d)/, "").toUpperCase()}|${number}`;
 }
 
+export function datedDocumentIdentity(filial: string, serie: string, documento: string, emission: string | null): string | null {
+  return emission ? `${documentIdentity(filial, serie, documento)}|${emission}` : null;
+}
+
 export function consolidateTransferDocuments(lines: FiscalLine[], cfops: TransferCfops): TransferDocument[] {
   const outgoing = new Set(cfops.outgoing.map(normalizeCfop));
   const incoming = new Set(cfops.incoming.map(normalizeCfop));
@@ -120,7 +124,7 @@ export function reconcileTransfers(
   const canceledKeySet = new Set(canceledKeys.filter(validNfeKey));
   const canceledDocSet = new Set(canceledDocuments);
   const eligible = documents.filter((doc) => active.has(doc.filial) && !canceledKeySet.has(doc.chaveNfe) &&
-    !canceledDocSet.has(documentIdentity(doc.filial, doc.serie, doc.documento)));
+    !canceledDocSet.has(datedDocumentIdentity(doc.filial, doc.serie, doc.documento, doc.dataEmissao) ?? ""));
   const byIdentity = new Map<string, TransferDocument>();
   for (const doc of eligible) {
     const identity = `${doc.direction}|${doc.filial}|${validNfeKey(doc.chaveNfe) ? doc.chaveNfe : `${doc.month}|${documentIdentity(doc.filial, doc.serie, doc.documento)}`}`;
