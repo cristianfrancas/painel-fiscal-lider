@@ -14,11 +14,12 @@ export async function POST(request: Request): Promise<Response> {
   try {
     const body = await request.formData();
     const file = body.get("file"), filename = body.get("filename"), count = Number(body.get("sourceRows"));
+    const reprocess = body.get("reprocess") === "true";
     if (!(file instanceof File) || !file.name.endsWith(".csv") || file.size < 1 || file.size > maxBytes ||
       typeof filename !== "string" || !filename.toLowerCase().endsWith(".csv") || !Number.isSafeInteger(count) || count < 1) {
       return Response.json({ error: "Arquivo histórico inválido." }, { status: 400 });
     }
-    const info = await saveTransferHistory(await file.text(), filename, count);
+    const info = await saveTransferHistory(await file.text(), filename, count, reprocess);
     return Response.json({ ok: true, ...info });
   } catch (error) {
     if (error instanceof Error && /^(A |O |CSV |Cabeçalho|Número |Filial |NF |Data |Vlr |Identificação)/.test(error.message)) {

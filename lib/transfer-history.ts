@@ -52,9 +52,9 @@ export function parseTransferHistory(input: string, cfops: TransferCfops, knownB
   const header = iterator.next().value;
   if (!header || HISTORY_COLUMNS.some((name, index) => header[index]?.trim() !== name)) throw new Error("Cabeçalho da base histórica inválido.");
   const selected = new Set([...cfops.incoming, ...cfops.outgoing].map(normalizeCfop));
+  const incoming = new Set(cfops.incoming.map(normalizeCfop));
   const rowsByMonth = new Map<string, FiscalLine[]>();
   const canceledKeys = new Set<string>(), canceledDocuments = new Set<string>(), seen = new Set<string>();
-  const excludedKeys = new Set<string>();
   let sourceRows = 0, transferRows = 0;
   for (const row of iterator) {
     if (row.length !== HISTORY_COLUMNS.length) throw new Error(`Número de colunas inválido no registro histórico ${sourceRows + 1}.`);
@@ -62,10 +62,9 @@ export function parseTransferHistory(input: string, cfops: TransferCfops, knownB
     const sourceRow = Number(source);
     if (!Number.isSafeInteger(sourceRow) || sourceRow < 2 || !/^[a-f0-9]{16}$/i.test(signature)) throw new Error(`Identificação inválida no registro histórico ${sourceRows + 1}.`);
     sourceRows = Math.max(sourceRows, sourceRow - 1);
-    if (HISTORY_EXCLUDED_BRANCHES.has(filial)) {
-      if (!/\d/.test(cancel) && selected.has(normalizeCfop(rawCfop)) && validNfeKey(chave)) excludedKeys.add(chave);
-      continue;
-    }
+    // Estas filiais não geram saídas próprias no histórico, mas suas entradas
+    // continuam disponíveis para conciliar as saídas das demais filiais.
+    if (HISTORY_EXCLUDED_BRANCHES.has(filial) && !incoming.has(normalizeCfop(rawCfop))) continue;
     if (!knownBranches.has(filial)) throw new Error(`Filial ${filial} não cadastrada na linha ${sourceRow}.`);
     if (!documento || !serie) throw new Error(`NF ou série vazia na linha ${sourceRow}.`);
     const emissionDate = date(emissao, "Data Emissão", sourceRow, false);
@@ -94,7 +93,7 @@ export function parseTransferHistory(input: string, cfops: TransferCfops, knownB
   }
   const months = new Map<string, HistoryMonth>();
   for (const [month, lines] of rowsByMonth) {
-    const included = lines.filter((line) => !excludedKeys.has(line.chaveNfe));
+    const included = lines;
     if (!included.length) continue;
     transferRows += included.length;
     months.set(month, { documents: consolidateTransferDocuments(included, cfops),

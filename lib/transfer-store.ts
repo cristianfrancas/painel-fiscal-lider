@@ -24,17 +24,19 @@ export async function getTransferHistoryInfo(): Promise<TransferHistoryInfo | nu
   return { ...row, months: months.results.map((item) => item.month) };
 }
 
-export async function saveTransferHistory(input: string, filename: string, sourceRows: number): Promise<TransferHistoryInfo> {
+export async function saveTransferHistory(input: string, filename: string, sourceRows: number, reprocess = false): Promise<TransferHistoryInfo> {
   if (!env.DB) throw new Error("Banco de dados indisponível.");
-  if (await getTransferHistoryInfo()) throw new Error("A SFT histórica já foi importada. Este envio é único.");
+  const existing = await getTransferHistoryInfo();
+  if (existing && (!reprocess || existing.filename !== filename)) throw new Error("A base histórica já existe. Reprocesse apenas o mesmo arquivo.");
+  if (!existing && reprocess) throw new Error("Ainda não há base histórica para reprocessar.");
   const config = await getTransferConfig();
   if (!config.storageAvailable) throw new Error("Configuração de transferências indisponível.");
   const parsed = parseTransferHistory(input, config.cfops, new Set(config.branches.map((branch) => branch.code)));
   const importedAt = new Date().toISOString();
-  const statements = [...parsed.months.entries()].map(([month, payload]) => env.DB!.prepare(
+  const statements = [env.DB.prepare("DELETE FROM transfer_history_months"), ...[...parsed.months.entries()].map(([month, payload]) => env.DB!.prepare(
     "INSERT INTO transfer_history_months (month, payload, updated_at) VALUES (?, ?, ?)",
-  ).bind(month, JSON.stringify(payload), importedAt));
-  statements.push(env.DB.prepare("INSERT INTO transfer_history_import (id, filename, imported_at, source_rows, transfer_rows, documents, canceled_payload) VALUES (1, ?, ?, ?, ?, ?, ?)")
+  ).bind(month, JSON.stringify(payload), importedAt))];
+  statements.push(env.DB.prepare("INSERT INTO transfer_history_import (id, filename, imported_at, source_rows, transfer_rows, documents, canceled_payload) VALUES (1, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET filename=excluded.filename, imported_at=excluded.imported_at, source_rows=excluded.source_rows, transfer_rows=excluded.transfer_rows, documents=excluded.documents, canceled_payload=excluded.canceled_payload")
     .bind(filename.slice(0, 180), importedAt, sourceRows, parsed.transferRows, parsed.documents,
       JSON.stringify({ keys: parsed.canceledKeys, documents: parsed.canceledDocuments })));
   await env.DB.batch(statements);

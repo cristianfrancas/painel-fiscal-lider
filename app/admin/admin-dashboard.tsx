@@ -159,7 +159,12 @@ export function AdminDashboard({ records, branches, history, transferHistory, tr
   }
 
   async function uploadHistorical() {
-    if (!historicalFile || historicalInfo) return;
+    if (!historicalFile) return;
+    if (historicalInfo && historicalFile.name !== historicalInfo.filename) {
+      setHistoricalFeedback({ ok: false, text: `Selecione o mesmo arquivo da base atual: ${historicalInfo.filename}.` });
+      return;
+    }
+    const reprocess = Boolean(historicalInfo);
     setHistoricalBusy(true); setHistoricalProgress(0); setHistoricalFeedback(null);
     try {
       const projected = await projectTransferSft(historicalFile, transferCfops, setHistoricalProgress);
@@ -167,11 +172,12 @@ export function AdminDashboard({ records, branches, history, transferHistory, tr
       form.set("file", new File([projected.blob], "transferencias-historico.csv", { type: "text/csv" }));
       form.set("filename", historicalFile.name);
       form.set("sourceRows", String(projected.sourceRows));
+      form.set("reprocess", String(reprocess));
       const response = await fetch("/api/transfers/history", { method: "POST", body: form, credentials: "same-origin" });
       const result = await response.json() as TransferHistoryInfo & { error?: string };
       if (!response.ok) throw new Error(result.error ?? "Não foi possível importar a base histórica.");
       setHistoricalInfo(result); setHistoricalFile(null);
-      setHistoricalFeedback({ ok: true, text: `${integer.format(result.documents)} documentos de transferência de ${result.months.length} mês(es) importados. Os demais painéis não foram alterados.` });
+      setHistoricalFeedback({ ok: true, text: `${integer.format(result.documents)} documentos de transferência de ${result.months.length} mês(es) ${reprocess ? "reprocessados" : "importados"}. Os demais painéis não foram alterados.` });
       router.refresh();
     } catch (error) {
       setHistoricalFeedback({ ok: false, text: error instanceof Error ? error.message : "Não foi possível importar a base histórica." });
@@ -250,8 +256,9 @@ export function AdminDashboard({ records, branches, history, transferHistory, tr
           <TabsList variant="line" className="public-tabs"><TabsTrigger value="enviar">Adicionar SFT</TabsTrigger><TabsTrigger value="base">Base Geral</TabsTrigger><TabsTrigger value="drilldown">Drilldown</TabsTrigger><TabsTrigger value="acessos">Acessos</TabsTrigger></TabsList>
           <TabsContent value="enviar" className="space-y-5">
             <section className="surface-card admin-upload-card"><div className="upload-icon"><FileUp size={28} /></div><div><p className="section-eyebrow">UM ARQUIVO · QUATRO ÁREAS</p><h3>Enviar SFT única</h3><p>As linhas com Data Cancel preenchida atualizam Cancelamentos. As linhas sem essa data formam a Apuração Fiscal, exceto série R. Todas as linhas da série R ficam guardadas fora da apuração; somente documentos sem Data Cancel preenchida e com Valor ICMS diferente de zero aparecem em Erro de Modalidade na TOOLBOX. Cancelamentos são atualizados por NF, sem duplicação. Para a apuração, envie a SFT completa de um único mês de entrada. Um reenvio atualiza as filiais ainda abertas desse mês, preservando as já fechadas e os saldos anteriores manuais. A SFT do mês seguinte inicia uma nova apuração sem alterar a anterior. Os CFOPs de transferência também atualizam a nova função Transferências, inclusive entre meses; Campo Grande e Tubarão entram apenas nesse controle. Tamanho máximo: {maxUploadMegabytes} MB.</p></div><div className="upload-controls"><input id="sft-file" type="file" accept=".csv,text/csv" onChange={fileChanged} disabled={!storageAvailable || uploading} /><button onClick={upload} disabled={!file || !storageAvailable || uploading} className="primary-button">{uploading ? "Importando…" : "Importar CSV"}</button></div>{feedback && <p className={feedback.ok ? "upload-success" : "upload-error"} role="status">{feedback.text}</p>}</section>
-            <section className="surface-card admin-upload-card"><div className="upload-icon"><FileUp size={28} /></div><div><p className="section-eyebrow">SOMENTE TRANSFERÊNCIAS · ENVIO ÚNICO</p><h3>Base histórica de transferências</h3><p>Importe a SFT completa do início do ano. O navegador extrai apenas as transferências e os cancelamentos necessários para conciliá-las, mesmo em arquivos grandes. As filiais 0109 Tubarão e 0106 Campo Grande são excluídas deste histórico. Essa base alimenta somente Transferências. Apuração Fiscal, Cancelamentos, Erro de Modalidade e os demais painéis continuam usando exclusivamente o envio mensal acima. Os próximos meses seguem pelo envio mensal normal.</p></div>
-              {historicalInfo ? <p className="upload-success">Base histórica importada: {historicalInfo.filename} · {historicalInfo.months[0]} a {historicalInfo.months.at(-1)} · {integer.format(historicalInfo.documents)} documentos. Este envio único está encerrado.</p> : <div className="upload-controls"><input aria-label="SFT histórica de transferências" type="file" accept=".csv,text/csv" disabled={!storageAvailable || historicalBusy} onChange={(event) => { setHistoricalFile(event.target.files?.[0] ?? null); setHistoricalFeedback(null); }} /><button type="button" className="primary-button" disabled={!historicalFile || !storageAvailable || historicalBusy} onClick={() => void uploadHistorical()}>{historicalBusy ? `Preparando ${historicalProgress}%…` : "Importar histórico"}</button></div>}
+            <section className="surface-card admin-upload-card"><div className="upload-icon"><FileUp size={28} /></div><div><p className="section-eyebrow">SOMENTE TRANSFERÊNCIAS · ENVIO ÚNICO</p><h3>Base histórica de transferências</h3><p>Importe a SFT completa do início do ano. O navegador extrai apenas as transferências e os cancelamentos necessários para conciliá-las, mesmo em arquivos grandes. Tubarão (0109) e Campo Grande (0106) ficam fora das saídas exibidas neste histórico; suas entradas servem para identificar chaves e conciliar notas emitidas pelas outras filiais. Essa base alimenta somente Transferências. Apuração Fiscal, Cancelamentos e os demais painéis continuam usando exclusivamente o envio mensal acima. Os próximos meses seguem pelo envio mensal normal.</p></div>
+              {historicalInfo && <p className="upload-success">Base histórica importada: {historicalInfo.filename} · {historicalInfo.months[0]} a {historicalInfo.months.at(-1)} · {integer.format(historicalInfo.documents)} documentos. Para aplicar correções, reprocesse somente este mesmo arquivo.</p>}
+              <div className="upload-controls"><input aria-label="SFT histórica de transferências" type="file" accept=".csv,text/csv" disabled={!storageAvailable || historicalBusy} onChange={(event) => { setHistoricalFile(event.target.files?.[0] ?? null); setHistoricalFeedback(null); }} /><button type="button" className="primary-button" disabled={!historicalFile || !storageAvailable || historicalBusy} onClick={() => void uploadHistorical()}>{historicalBusy ? `Preparando ${historicalProgress}%…` : historicalInfo ? "Reprocessar a mesma SFT" : "Importar histórico"}</button></div>
               {historicalBusy && <progress className="w-full" value={historicalProgress} max={100} aria-label="Leitura da SFT histórica" />}
               {historicalFeedback && <p className={historicalFeedback.ok ? "upload-success" : "upload-error"} role="status">{historicalFeedback.text}</p>}
             </section>
