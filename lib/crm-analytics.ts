@@ -46,6 +46,7 @@ export function canonicalCrmSeller(value: string): string {
   const name = value.trim().replace(/\s+/g, " ").toLocaleUpperCase("pt-BR");
   if (name === "CRISTIANE PRETZEL" || name === "CRISTIANE PRESTZEL") return "CRISTIANE PRESTZEL";
   if (name === "LUIZ GUSTAVO") return "LUIZ GUSTAVO";
+  if (name === "ELIZIANE APARECIDA G BUENO" || name === "ELIZIANE APARECIDA GARCIA BUENO") return "ELIZIANE APARECIDA GARCIA BUENO";
   return value;
 }
 

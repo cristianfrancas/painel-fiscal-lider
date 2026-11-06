@@ -23,3 +23,19 @@ test("grafias duplicadas consolidam ranking, filtro e base sem perder vendas", (
   assert.equal(selected.totals.faturamento, 300);
   assert.deepEqual(selected.table.rows.map((row) => row.vendedor), ["CRISTIANE PRESTZEL", "CRISTIANE PRESTZEL"]);
 });
+
+test("Eliziane abreviada e nome completo aparecem como uma vendedora", () => {
+  const entries = [
+    entry("ELIZIANE APARECIDA G BUENO", "555", 120),
+    entry("ELIZIANE APARECIDA GARCIA BUENO", "666", 280),
+  ];
+  const report = analyzeCrm(entries, filters);
+  assert.deepEqual(report.sellers, ["ELIZIANE APARECIDA GARCIA BUENO"]);
+  assert.equal(report.sellerRanking[0].faturamento, 400);
+
+  const selected = analyzeCrm(entries, { ...filters, vendedor: "ELIZIANE APARECIDA GARCIA BUENO", aba: "base" });
+  assert.equal(selected.table.total, 2);
+  assert.deepEqual(selected.table.rows.map((row) => row.vendedor), [
+    "ELIZIANE APARECIDA GARCIA BUENO", "ELIZIANE APARECIDA GARCIA BUENO",
+  ]);
+});
