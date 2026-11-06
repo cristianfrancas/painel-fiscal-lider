@@ -1,0 +1,13 @@
+import { redirect } from "next/navigation";
+import { getCrmActor } from "@/lib/fiscal-access";
+import { CrmDashboard } from "./crm-dashboard";
+
+export const dynamic = "force-dynamic";
+
+export default async function CrmPage() {
+  const actor = await getCrmActor();
+  if (!actor) redirect("/entrar");
+  if (actor.mustChangePassword) redirect("/trocar-senha");
+  return <CrmDashboard isOwner={actor.owner} userEmail={actor.username} canAccessFiscal={actor.fiscalAccess}
+    canAccessToolbox={actor.toolboxAccess} signOutPath={actor.signOutPath} />;
+}

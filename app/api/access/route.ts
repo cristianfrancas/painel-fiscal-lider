@@ -2,7 +2,7 @@ import { getChatGPTUser } from "@/app/chatgpt-auth";
 import { isOwner } from "@/lib/access";
 import {
   createViewerAccount, listViewerAccounts, normalizeUsername, resetViewerPassword,
-  setViewerActive, setViewerAdjustmentAccess, setViewerFiscalAccess, setViewerToolboxAccess, validPassword, validUsername,
+  setViewerActive, setViewerAdjustmentAccess, setViewerCrmAccess, setViewerFiscalAccess, setViewerToolboxAccess, validPassword, validUsername,
 } from "@/lib/viewer-auth";
 
 export const dynamic = "force-dynamic";
@@ -48,7 +48,7 @@ export async function PATCH(request: Request): Promise<Response> {
   const denied = await authorize(request);
   if (denied) return denied;
   try {
-    const body = await request.json() as { username?: unknown; action?: unknown; password?: unknown; active?: unknown; fiscalAccess?: unknown; adjustmentAccess?: unknown; toolboxAccess?: unknown };
+    const body = await request.json() as { username?: unknown; action?: unknown; password?: unknown; active?: unknown; fiscalAccess?: unknown; adjustmentAccess?: unknown; toolboxAccess?: unknown; crmAccess?: unknown };
     const username = typeof body.username === "string" ? normalizeUsername(body.username) : "";
     if (!validUsername(username)) return Response.json({ error: "Usuário inválido." }, { status: 400 });
     if (!(await listViewerAccounts()).some((account) => account.username === username)) {
@@ -70,6 +70,8 @@ export async function PATCH(request: Request): Promise<Response> {
       await setViewerAdjustmentAccess(username, body.adjustmentAccess);
     } else if (body.action === "set_toolbox_access" && typeof body.toolboxAccess === "boolean") {
       await setViewerToolboxAccess(username, body.toolboxAccess);
+    } else if (body.action === "set_crm_access" && typeof body.crmAccess === "boolean") {
+      await setViewerCrmAccess(username, body.crmAccess);
     } else {
       return Response.json({ error: "Ação inválida." }, { status: 400 });
     }

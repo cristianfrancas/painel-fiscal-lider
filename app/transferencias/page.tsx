@@ -11,5 +11,5 @@ export default async function TransfersPage() {
   if (actor.mustChangePassword) redirect("/trocar-senha");
   const [data, exclusions] = await Promise.all([getTransferData(), actor.owner ? getTransferExclusions() : Promise.resolve([])]);
   return <TransfersDashboard data={data} exclusions={exclusions} isOwner={actor.owner} canAccessFiscal={actor.fiscalAccess}
-    canAccessToolbox={actor.toolboxAccess} userEmail={actor.username} signOutPath={actor.signOutPath} />;
+    canAccessToolbox={actor.toolboxAccess} canAccessCrm={actor.crmAccess} userEmail={actor.username} signOutPath={actor.signOutPath} />;
 }

@@ -1,0 +1,29 @@
+import { analyzeCrm } from "@/lib/crm-analytics";
+import { crmColumns, crmValue } from "@/lib/crm-columns";
+import { crmFilters } from "@/lib/crm-query";
+import { getCrmData } from "@/lib/crm-store";
+import { getCrmActor } from "@/lib/fiscal-access";
+
+export const dynamic = "force-dynamic";
+const csvCell = (value: unknown) => `"${String(value ?? "").replaceAll('"', '""')}"`;
+
+export async function GET(request: Request): Promise<Response> {
+  const actor = await getCrmActor();
+  if (!actor || actor.mustChangePassword) return Response.json({ error: "Acesso ao CRM não autorizado." }, { status: 403 });
+  try {
+    const filters = crmFilters(new URL(request.url), true);
+    if (filters.aba === "executivo") return Response.json({ error: "Selecione uma tabela para exportar." }, { status: 400 });
+    const { entries } = await getCrmData();
+    const report = analyzeCrm(entries, filters);
+    const columns = crmColumns(filters.aba, report.selectedMonths ?? []);
+    const body = [columns.map((column) => csvCell(column.label)).join(";"),
+      ...report.table.rows.map((row) => columns.map((column) => {
+        const value = crmValue(row, column.key);
+        return csvCell(typeof value === "number" ? value.toString().replace(".", ",") : value);
+      }).join(";"))].join("\r\n");
+    return new Response(`\uFEFF${body}`, { headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="crm-${filters.aba}-${filters.de || "inicio"}-${filters.ate || "atual"}.csv"`, "Cache-Control": "no-store" } });
+  } catch (error) {
+    console.error("Falha ao exportar o CRM:", error);
+    return Response.json({ error: "Não foi possível exportar o CRM." }, { status: 503 });
+  }
+}

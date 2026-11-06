@@ -108,13 +108,14 @@ function csvNfeKey(value: string): string {
   return /^\d{44}$/.test(value) ? `"=""${value}"""` : csvField(value);
 }
 
-export function PublicDashboard({ data, records, storageAvailable, isOwner, canAccessFiscal, canAccessToolbox, userEmail, signOutPath }: {
+export function PublicDashboard({ data, records, storageAvailable, isOwner, canAccessFiscal, canAccessToolbox, canAccessCrm, userEmail, signOutPath }: {
   data: PublicData;
   records: QueryRecord[];
   storageAvailable: boolean;
   isOwner: boolean;
   canAccessFiscal: boolean;
   canAccessToolbox: boolean;
+  canAccessCrm: boolean;
   userEmail: string;
   signOutPath: string;
 }) {
@@ -248,7 +249,7 @@ export function PublicDashboard({ data, records, storageAvailable, isOwner, canA
             <span className="header-date">{userEmail} · Dados até {dateLabel(data.lastDataDate)}</span>
             {canAccessFiscal && <a href="/fiscal" className="admin-link">Apuração Fiscal</a>}
             <a href="/transferencias" className="admin-link">Transferências</a>
-            {canAccessToolbox && <a href="/toolbox" className="admin-link">TOOLBOX</a>}
+            {canAccessToolbox && <a href="/toolbox" className="admin-link">TOOLBOX</a>}{canAccessCrm && <a href="/crm" className="admin-link">CRM</a>}
             {isOwner && <a href="/admin" className="admin-link"><LockKeyhole size={15} /> Administração</a>}
             {!isOwner && <a href="/trocar-senha" className="admin-link">Trocar senha</a>}
             {isOwner ? <a href={signOutPath} target="_top" className="admin-link">Sair</a> : <button type="button" className="admin-link" onClick={() => void signOutViewer()} disabled={signingOut}>{signingOut ? "Saindo…" : "Sair"}</button>}

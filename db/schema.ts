@@ -36,6 +36,7 @@ export const viewerAccounts = sqliteTable("viewer_accounts", {
   fiscalAccess: integer("fiscal_access").notNull().default(0),
   adjustmentAccess: integer("adjustment_access").notNull().default(0),
   toolboxAccess: integer("toolbox_access").notNull().default(0),
+  crmAccess: integer("crm_access").notNull().default(0),
   mustChangePassword: integer("must_change_password").notNull().default(1),
   failedAttempts: integer("failed_attempts").notNull().default(0),
   lockedUntil: text("locked_until"),
@@ -331,3 +332,12 @@ export const parcelamentoAttachments = sqliteTable("parcelamento_attachments", {
   uploadedAt: text("uploaded_at").notNull(),
   uploadedBy: text("uploaded_by").notNull(),
 }, (table) => [index("idx_parcelamento_attachments_row").on(table.rowId)]);
+
+export const crmMonths = sqliteTable("crm_months", {
+  month: text("month").primaryKey(),
+  payload: text("payload").notNull(),
+  filename: text("filename").notNull(),
+  rowCount: integer("row_count").notNull(),
+  updatedAt: text("updated_at").notNull(),
+  updatedBy: text("updated_by").notNull(),
+});
