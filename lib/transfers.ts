@@ -50,6 +50,14 @@ export function datedDocumentIdentity(filial: string, serie: string, documento: 
   return emission ? `${documentIdentity(filial, serie, documento)}|${emission}` : null;
 }
 
+export function transferExclusionKey(doc: TransferDocument): string {
+  return `${documentIdentity(doc.filial, doc.serie, doc.documento)}|${doc.dataEmissao ?? doc.month}`;
+}
+
+export function visibleTransferDocuments(documents: TransferDocument[], excluded: ReadonlySet<string>): TransferDocument[] {
+  return documents.filter((doc) => doc.direction === "in" || !excluded.has(transferExclusionKey(doc)));
+}
+
 export function consolidateTransferDocuments(lines: FiscalLine[], cfops: TransferCfops): TransferDocument[] {
   const outgoing = new Set(cfops.outgoing.map(normalizeCfop));
   const incoming = new Set(cfops.incoming.map(normalizeCfop));

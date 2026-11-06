@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { DEFAULT_TRANSFER_BRANCHES, DEFAULT_TRANSFER_CFOPS, consolidateTransferDocuments, datedDocumentIdentity, reconcileTransfers } from "../lib/transfers.ts";
+import { DEFAULT_TRANSFER_BRANCHES, DEFAULT_TRANSFER_CFOPS, consolidateTransferDocuments, datedDocumentIdentity, reconcileTransfers, transferExclusionKey, visibleTransferDocuments } from "../lib/transfers.ts";
 
 function key(cnpj = "21615084000148", doc = "000007372") {
   return `412611${cnpj}55002${doc}1123456780`;
@@ -60,6 +60,17 @@ test("cancelamento posterior retira a nota de todos os resultados", () => {
   const docs = consolidateTransferDocuments(entries(), DEFAULT_TRANSFER_CFOPS);
   assert.equal(reconcileTransfers(docs, DEFAULT_TRANSFER_BRANCHES, [key()], [], "2026-11-07").length, 0);
   assert.equal(reconcileTransfers(docs, DEFAULT_TRANSFER_BRANCHES, [], [datedDocumentIdentity("0101", "2", "000007372", "2026-11-01")], "2026-11-07").length, 0);
+});
+
+test("exclusão oculta apenas a saída escolhida e sobrevive à recuperação da chave", () => {
+  const docs = consolidateTransferDocuments(entries(), DEFAULT_TRANSFER_CFOPS);
+  const output = docs.find((doc) => doc.direction === "out");
+  const key = transferExclusionKey(output);
+  assert.equal(transferExclusionKey({ ...output, chaveNfe: "" }), key);
+  const visible = visibleTransferDocuments(docs, new Set([key]));
+  assert.equal(visible.some((doc) => doc.direction === "out"), false);
+  assert.equal(visible.some((doc) => doc.direction === "in"), true);
+  assert.equal(reconcileTransfers(visible, DEFAULT_TRANSFER_BRANCHES, [], [], "2026-11-07").length, 0);
 });
 
 test("cancelamento de outra nota com mesmo número não elimina entrada posterior", () => {

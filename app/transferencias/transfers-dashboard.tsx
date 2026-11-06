@@ -3,11 +3,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Download, LockKeyhole, Search } from "lucide-react";
-import { reconcileTransfers, type TransferBranch, type TransferResult, type TransferStatus } from "@/lib/transfers";
-import type { TransferData } from "@/lib/transfer-store";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { reconcileTransfers, transferExclusionKey, type TransferBranch, type TransferResult, type TransferStatus } from "@/lib/transfers";
+import type { TransferData, TransferExclusion } from "@/lib/transfer-store";
 import { createTransferWorkbook } from "@/lib/transfer-xlsx";
 
-type Props = { data: TransferData; isOwner: boolean; canAccessFiscal: boolean; canAccessToolbox: boolean; userEmail: string; signOutPath: string };
+type Props = { data: TransferData; exclusions: TransferExclusion[]; isOwner: boolean; canAccessFiscal: boolean; canAccessToolbox: boolean; userEmail: string; signOutPath: string };
 type Filters = { from: string; to: string; origin: string; destination: string; uf: string; nf: string; key: string; cfop: string; status: string; days: string };
 const initialFilters: Filters = { from: "", to: "", origin: "", destination: "", uf: "", nf: "", key: "", cfop: "", status: "", days: "" };
 const money = (cents: number) => (cents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
@@ -19,13 +20,16 @@ function todayBrazil(): string {
   return `${values.year}-${values.month}-${values.day}`;
 }
 
-export function TransfersDashboard({ data, isOwner, canAccessFiscal, canAccessToolbox, userEmail, signOutPath }: Props) {
+export function TransfersDashboard({ data, exclusions, isOwner, canAccessFiscal, canAccessToolbox, userEmail, signOutPath }: Props) {
   const router = useRouter();
   const [day, setDay] = useState(todayBrazil);
   const [filters, setFilters] = useState<Filters>(initialFilters);
   const [tab, setTab] = useState<"completed" | "open">("open");
   const [page, setPage] = useState(0);
   const [selectedId, setSelectedId] = useState("");
+  const [toExclude, setToExclude] = useState<TransferResult | null>(null);
+  const [exclusionBusy, setExclusionBusy] = useState(false);
+  const [exclusionMessage, setExclusionMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
@@ -106,6 +110,20 @@ export function TransfersDashboard({ data, isOwner, canAccessFiscal, canAccessTo
     finally { setBusy(false); }
   }
 
+  async function changeExclusion(action: "exclude" | "restore", key: string) {
+    setExclusionBusy(true); setExclusionMessage(null);
+    try {
+      const response = await fetch("/api/transfers/exclusions", { method: "POST", headers: { "content-type": "application/json" },
+        credentials: "same-origin", body: JSON.stringify({ action, key }) });
+      const result = await response.json() as { ok?: boolean; error?: string };
+      if (!response.ok || !result.ok) throw new Error(result.error ?? "Não foi possível atualizar a transferência.");
+      setToExclude(null); setSelectedId("");
+      setExclusionMessage({ ok: true, text: action === "exclude" ? "Registro excluído apenas de Transferências. Você pode restaurá-lo abaixo." : "Registro restaurado em Transferências." });
+      router.refresh();
+    } catch (error) { setExclusionMessage({ ok: false, text: error instanceof Error ? error.message : "Não foi possível atualizar a transferência." }); }
+    finally { setExclusionBusy(false); }
+  }
+
   async function signOutViewer() {
     setSigningOut(true);
     try { const response = await fetch("/api/viewer/logout", { method: "POST", credentials: "same-origin" }); if (!response.ok) throw new Error(); window.location.assign("/entrar"); }
@@ -143,10 +161,15 @@ export function TransfersDashboard({ data, isOwner, canAccessFiscal, canAccessTo
           </div><button type="button" className="toolbox-action mt-4" onClick={() => { setFilters(initialFilters); setPage(0); setSelectedId(""); }}>Limpar filtros</button>
         </section>
         <section id="transfer-results" className="surface-card"><div className="surface-heading flex-wrap gap-3"><div><p className="section-eyebrow">RESULTADOS</p><h3>Notas por situação</h3></div><button type="button" className="primary-button inline-flex items-center gap-2" disabled={!visible.length} onClick={downloadExcel}><Download size={16} /> Exportar Excel</button></div>
+          {exclusionMessage && <p className={`${exclusionMessage.ok ? "upload-success" : "upload-error"} mt-4`} role={exclusionMessage.ok ? "status" : "alert"}>{exclusionMessage.text}</p>}
           <div className="public-tabs mt-4 flex flex-wrap gap-2"><button type="button" className={tab === "open" ? "primary-button" : "toolbox-action"} onClick={() => { setTab("open"); setPage(0); setSelectedId(""); }}>Pendentes · {filtered.filter((item) => item.status !== "Concluída").length}</button><button type="button" className={tab === "completed" ? "primary-button" : "toolbox-action"} onClick={() => { setTab("completed"); setPage(0); setSelectedId(""); }}>Concluídas · {totals.completed}</button></div>
-          {!visible.length ? <p className="toolbox-muted mt-5">Nenhuma transferência encontrada com os filtros atuais.</p> : <><div className="admin-table-scroll mt-4"><table className="toolbox-table"><thead><tr><th>NF / Série</th><th>Chave NF-e</th><th>Emissão</th><th>Origem</th><th>Destino</th><th>Valor</th><th>Entrada</th><th>Dias</th><th>Situação</th><th>Detalhes</th></tr></thead><tbody>{pageRows.map((item) => <tr key={item.id}><td><strong>{item.documento}</strong><small>Série {item.serie}</small></td><td className="font-mono text-xs">{item.chaveNfe || "Ausente"}{item.keyRecoveredFromEntry && <small className="block font-sans">Localizada na entrada</small>}</td><td>{dateLabel(item.dataEmissao)}</td><td>{branchLabel(branches.get(item.origin))}</td><td>{item.destination ? item.destination.split(", ").map((code) => branchLabel(branches.get(code))).join("; ") : "Não identificado"}</td><td>{money(item.amount)}</td><td>{dateLabel(item.dataEntrada)}</td><td>{item.daysElapsed ?? "—"}</td><td><span className={`transfer-status transfer-status-${item.status === "Concluída" ? "done" : item.status === "Em trânsito" ? "transit" : item.status === "Pendente" ? "overdue" : "divergent"}`}>{item.status}</span></td><td><button type="button" className="toolbox-action" onClick={() => setSelectedId(selectedId === item.id ? "" : item.id)} aria-expanded={selectedId === item.id}>Ver</button></td></tr>)}</tbody></table></div><div className="mt-4 flex flex-wrap items-center justify-between gap-3"><span className="toolbox-muted">{visible.length.toLocaleString("pt-BR")} nota(s) · página {Math.min(page, pageCount - 1) + 1} de {pageCount}</span><div className="flex gap-2"><button type="button" className="toolbox-action" disabled={page <= 0} onClick={() => setPage(page - 1)}>Anterior</button><button type="button" className="toolbox-action" disabled={page + 1 >= pageCount} onClick={() => setPage(page + 1)}>Próxima</button></div></div></>}
+          {!visible.length ? <p className="toolbox-muted mt-5">Nenhuma transferência encontrada com os filtros atuais.</p> : <><div className="admin-table-scroll mt-4"><table className="toolbox-table"><thead><tr><th>NF / Série</th><th>Chave NF-e</th><th>Emissão</th><th>Origem</th><th>Destino</th><th>Valor</th><th>Entrada</th><th>Dias</th><th>Situação</th><th>{isOwner ? "Ações" : "Detalhes"}</th></tr></thead><tbody>{pageRows.map((item) => <tr key={item.id}><td><strong>{item.documento}</strong><small>Série {item.serie}</small></td><td className="font-mono text-xs">{item.chaveNfe || "Ausente"}{item.keyRecoveredFromEntry && <small className="block font-sans">Localizada na entrada</small>}</td><td>{dateLabel(item.dataEmissao)}</td><td>{branchLabel(branches.get(item.origin))}</td><td>{item.destination ? item.destination.split(", ").map((code) => branchLabel(branches.get(code))).join("; ") : "Não identificado"}</td><td>{money(item.amount)}</td><td>{dateLabel(item.dataEntrada)}</td><td>{item.daysElapsed ?? "—"}</td><td><span className={`transfer-status transfer-status-${item.status === "Concluída" ? "done" : item.status === "Em trânsito" ? "transit" : item.status === "Pendente" ? "overdue" : "divergent"}`}>{item.status}</span></td><td><button type="button" className="toolbox-action" onClick={() => setSelectedId(selectedId === item.id ? "" : item.id)} aria-expanded={selectedId === item.id}>Ver</button>{isOwner && <button type="button" className="toolbox-action ml-2" disabled={exclusionBusy} onClick={() => setToExclude(item)}>Excluir</button>}</td></tr>)}</tbody></table></div><div className="mt-4 flex flex-wrap items-center justify-between gap-3"><span className="toolbox-muted">{visible.length.toLocaleString("pt-BR")} nota(s) · página {Math.min(page, pageCount - 1) + 1} de {pageCount}</span><div className="flex gap-2"><button type="button" className="toolbox-action" disabled={page <= 0} onClick={() => setPage(page - 1)}>Anterior</button><button type="button" className="toolbox-action" disabled={page + 1 >= pageCount} onClick={() => setPage(page + 1)}>Próxima</button></div></div></>}
           {selected && <TransferDetails item={selected} branches={branches} />}
         </section>
+        {isOwner && <AlertDialog open={Boolean(toExclude)} onOpenChange={(open) => { if (!open) setToExclude(null); }}>
+          <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Excluir esta NF de Transferências?</AlertDialogTitle><AlertDialogDescription>NF {toExclude?.documento} · série {toExclude?.serie} · {branchLabel(branches.get(toExclude?.origin ?? ""))}. Ela sairá da lista, dos indicadores e da exportação de Transferências. A SFT, a Apuração Fiscal e os Cancelamentos não serão alterados. Você poderá restaurar o registro.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel disabled={exclusionBusy}>Cancelar</AlertDialogCancel><AlertDialogAction variant="destructive" disabled={exclusionBusy || !toExclude} onClick={() => { if (toExclude) void changeExclusion("exclude", transferExclusionKey(toExclude.output)); }}>Excluir de Transferências</AlertDialogAction></AlertDialogFooter></AlertDialogContent>
+        </AlertDialog>}
+        {isOwner && <section className="surface-card"><details><summary className="cursor-pointer font-semibold">Registros excluídos · {exclusions.length} · administrador</summary><p className="toolbox-muted mt-3">Estes registros estão ocultos apenas em Transferências. Restaure uma NF para voltar a mostrá-la nos resultados e na exportação.</p>{exclusions.length ? <div className="admin-table-scroll mt-4 max-h-72 overflow-y-auto"><table className="toolbox-table"><thead><tr><th>NF / Série</th><th>Origem</th><th>Emissão</th><th>Excluído em</th><th>Ação</th></tr></thead><tbody>{exclusions.map((item) => <tr key={item.key}><td><strong>{item.documento} / {item.serie}</strong></td><td>{branchLabel(branches.get(item.filial))}</td><td>{dateLabel(item.dataEmissao)}</td><td>{new Date(item.excludedAt).toLocaleString("pt-BR")}</td><td><button type="button" className="toolbox-action" disabled={exclusionBusy} onClick={() => void changeExclusion("restore", item.key)}>Restaurar</button></td></tr>)}</tbody></table></div> : <p className="toolbox-muted mt-3">Nenhum registro excluído.</p>}</details></section>}
         {isOwner && <section className="surface-card"><details><summary className="cursor-pointer font-semibold">Configuração de CFOPs e filiais · administrador</summary><p className="toolbox-muted mt-3">As mudanças de CFOP recalculam automaticamente os meses disponíveis. Filiais desativadas deixam de participar da conciliação, sem apagar seus dados.</p>
           {message && <p className={message.ok ? "upload-success mt-3" : "upload-error mt-3"} role={message.ok ? "status" : "alert"}>{message.text}</p>}
           <div className="mt-4 grid gap-4 lg:grid-cols-2"><div><label className="filter-label" htmlFor="transfer-outgoing">CFOPs de saída</label><textarea id="transfer-outgoing" className="clear-input mt-1 min-h-24 w-full" value={outgoingText} onChange={(event) => setOutgoingText(event.target.value)} /><label className="filter-label mt-3 block" htmlFor="transfer-incoming">CFOPs de entrada</label><textarea id="transfer-incoming" className="clear-input mt-1 min-h-24 w-full" value={incomingText} onChange={(event) => setIncomingText(event.target.value)} /><button type="button" className="primary-button mt-3" disabled={busy} onClick={() => void saveConfig("cfops")}>Salvar CFOPs</button></div>

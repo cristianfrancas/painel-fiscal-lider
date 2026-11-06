@@ -4,7 +4,7 @@ import type { FiscalLine } from "@/lib/parse-unified-sft";
 import { mergeTransferDocuments, parseTransferHistory, type HistoryMonth, type TransferHistoryInfo } from "@/lib/transfer-history";
 import {
   DEFAULT_TRANSFER_BRANCHES, DEFAULT_TRANSFER_CFOPS, consolidateTransferDocuments,
-  datedDocumentIdentity, normalizeCfop, validNfeKey,
+  datedDocumentIdentity, normalizeCfop, transferExclusionKey, validNfeKey, visibleTransferDocuments,
   type TransferBranch, type TransferCfops, type TransferDocument,
 } from "@/lib/transfers";
 
@@ -14,6 +14,32 @@ export type TransferData = {
   remainingMonths: number; storageAvailable: boolean;
   history: TransferHistoryInfo | null;
 };
+
+export type TransferExclusion = {
+  key: string; filial: string; documento: string; serie: string; dataEmissao: string | null;
+  chaveNfe: string; excludedAt: string; excludedBy: string;
+};
+
+export async function getTransferExclusions(): Promise<TransferExclusion[]> {
+  if (!env.DB) throw new Error("Banco de dados indisponível.");
+  const rows = await env.DB.prepare("SELECT payload FROM transfer_settings WHERE key LIKE 'hidden:%' ORDER BY updated_at DESC")
+    .all<{ payload: string }>();
+  return rows.results.map((row) => JSON.parse(row.payload) as TransferExclusion);
+}
+
+export async function excludeTransfer(doc: TransferDocument, user: string): Promise<void> {
+  if (!env.DB || doc.direction !== "out") throw new Error("Transferência inválida.");
+  const key = transferExclusionKey(doc);
+  const exclusion: TransferExclusion = { key, filial: doc.filial, documento: doc.documento, serie: doc.serie,
+    dataEmissao: doc.dataEmissao, chaveNfe: doc.chaveNfe, excludedAt: new Date().toISOString(), excludedBy: user };
+  await env.DB.prepare("INSERT INTO transfer_settings (key, payload, updated_at) VALUES (?, ?, ?)")
+    .bind(`hidden:${key}`, JSON.stringify(exclusion), exclusion.excludedAt).run();
+}
+
+export async function restoreTransfer(key: string): Promise<void> {
+  if (!env.DB) throw new Error("Banco de dados indisponível.");
+  await env.DB.prepare("DELETE FROM transfer_settings WHERE key = ?").bind(`hidden:${key}`).run();
+}
 
 export async function getTransferHistoryInfo(): Promise<TransferHistoryInfo | null> {
   if (!env.DB) return null;
@@ -118,7 +144,7 @@ export async function getTransferData(maxBackfillMonths = 2): Promise<TransferDa
   const empty = { ...config, documents: [], canceledKeys: [], canceledDocuments: [], months: [], coverage: {}, remainingMonths: 0, storageAvailable: false, history: null };
   if (!config.storageAvailable || !env.DB) return empty;
   try {
-    const [sourceMonths, cacheRows, canceledExtra, cancellations, historyMonths, historyImport] = await Promise.all([
+    const [sourceMonths, cacheRows, canceledExtra, cancellations, historyMonths, historyImport, excludedRows] = await Promise.all([
       env.DB.prepare("SELECT month FROM fiscal_line_chunks UNION SELECT month FROM transfer_extra_line_chunks ORDER BY month DESC").all<{ month: string }>(),
       env.DB.prepare("SELECT month, payload FROM transfer_month_docs ORDER BY month DESC").all<{ month: string; payload: string }>(),
       env.DB.prepare("SELECT key, nfe_key AS nfeKey FROM transfer_canceled_documents").all<{ key: string; nfeKey: string }>(),
@@ -126,6 +152,7 @@ export async function getTransferData(maxBackfillMonths = 2): Promise<TransferDa
       env.DB.prepare("SELECT month, payload FROM transfer_history_months ORDER BY month DESC").all<{ month: string; payload: string }>(),
       env.DB.prepare("SELECT filename, imported_at AS importedAt, source_rows AS sourceRows, transfer_rows AS transferRows, documents, canceled_payload AS canceledPayload FROM transfer_history_import WHERE id = 1")
         .first<Omit<TransferHistoryInfo, "months"> & { canceledPayload: string }>(),
+      env.DB.prepare("SELECT key FROM transfer_settings WHERE key LIKE 'hidden:%'").all<{ key: string }>(),
     ]);
     if (!cancellations.storageAvailable) return empty;
     const signature = JSON.stringify(config.cfops);
@@ -167,7 +194,9 @@ export async function getTransferData(maxBackfillMonths = 2): Promise<TransferDa
     }));
     return {
       ...config,
-      documents: months.flatMap((month) => mergeTransferDocuments(parsedMonths[month].documents ?? [], history.get(month)?.documents ?? [])),
+      documents: visibleTransferDocuments(
+        months.flatMap((month) => mergeTransferDocuments(parsedMonths[month].documents ?? [], history.get(month)?.documents ?? [])),
+        new Set(excludedRows.results.map((row) => row.key.slice("hidden:".length)))),
       canceledKeys: [...canceledKeys], canceledDocuments: [...canceledDocuments], months,
       coverage: Object.fromEntries(months.map((month) => [month, [...new Set([...(parsedMonths[month].branches ?? []), ...(history.get(month)?.branches ?? [])])].sort()])),
       remainingMonths: Math.max(0, missing.length - maxBackfillMonths), storageAvailable: true,
