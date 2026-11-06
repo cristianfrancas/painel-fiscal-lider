@@ -1,13 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Download, LockKeyhole, Search } from "lucide-react";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { canFetchTransferDanfe, reconcileTransfers, transferExclusionKey, type TransferBranch, type TransferResult, type TransferStatus } from "@/lib/transfers";
 import type { TransferData, TransferExclusion } from "@/lib/transfer-store";
 import { createTransferWorkbook } from "@/lib/transfer-xlsx";
-import type { PDFDocumentLoadingTask, RenderTask } from "pdfjs-dist";
 
 type Props = { data: TransferData; exclusions: TransferExclusion[]; isOwner: boolean; canAccessFiscal: boolean; canAccessToolbox: boolean; canAccessCrm: boolean; userEmail: string; signOutPath: string };
 type Filters = { from: string; to: string; origin: string; destination: string; uf: string; nf: string; key: string; cfop: string; status: string; days: string };
@@ -232,47 +231,16 @@ function TransferDetails({ item, branches, onDanfe, danfeBusy, danfeMessage, dan
 }
 
 function DanfePdfPreview({ file }: { file: Blob }) {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const [page, setPage] = useState(1);
-  const [pageCount, setPageCount] = useState(0);
-  const [error, setError] = useState("");
-
+  const [url, setUrl] = useState("");
   useEffect(() => {
-    let disposed = false;
-    let renderTask: RenderTask | null = null;
-    let loadingTask: PDFDocumentLoadingTask | null = null;
-    void (async () => {
-      try {
-        const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
-        pdfjs.GlobalWorkerOptions.workerSrc = new URL("pdfjs-dist/legacy/build/pdf.worker.min.mjs", import.meta.url).toString();
-        loadingTask = pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()), useSystemFonts: true });
-        const pdf = await loadingTask.promise;
-        if (disposed) return;
-        setPageCount(pdf.numPages);
-        const pdfPage = await pdf.getPage(page);
-        if (disposed || !canvasRef.current) return;
-        const viewport = pdfPage.getViewport({ scale: 1.35 });
-        const canvas = canvasRef.current;
-        const context = canvas.getContext("2d");
-        if (!context) throw new Error("Canvas indisponível.");
-        const ratio = window.devicePixelRatio || 1;
-        canvas.width = Math.ceil(viewport.width * ratio);
-        canvas.height = Math.ceil(viewport.height * ratio);
-        canvas.style.width = `${viewport.width}px`;
-        canvas.style.height = `${viewport.height}px`;
-        renderTask = pdfPage.render({ canvas, canvasContext: context, viewport, transform: [ratio, 0, 0, ratio, 0, 0] });
-        await renderTask.promise;
-        if (!disposed) setError("");
-      } catch (cause) {
-        if (!disposed) setError(cause instanceof Error ? cause.message : "Não foi possível mostrar a prévia do PDF.");
-      }
-    })();
-    return () => { disposed = true; renderTask?.cancel(); void loadingTask?.destroy(); };
-  }, [file, page]);
+    const objectUrl = URL.createObjectURL(file);
+    setUrl(objectUrl);
+    return () => URL.revokeObjectURL(objectUrl);
+  }, [file]);
 
   return <div className="mt-3 rounded-lg border border-white/15 p-3" aria-label="Visualização do DANFE">
-    {error ? <p className="upload-error" role="alert">Prévia indisponível: {error}. Use Baixar PDF.</p> : !pageCount && <p className="toolbox-muted">Carregando prévia do DANFE…</p>}
-    {pageCount > 1 && <div className="mb-3 flex items-center gap-3"><button type="button" className="toolbox-action" disabled={page <= 1} onClick={() => setPage(page - 1)}>Página anterior</button><span>Página {page} de {pageCount}</span><button type="button" className="toolbox-action" disabled={page >= pageCount} onClick={() => setPage(page + 1)}>Próxima página</button></div>}
-    <div className="max-h-[75vh] overflow-auto"><canvas ref={canvasRef} className="max-w-none bg-white" aria-label={`Página ${page} do DANFE`} /></div>
+    {url ? <><iframe src={url} title="DANFE em PDF" className="h-[75vh] min-h-[480px] w-full rounded bg-white" />
+      <a href={url} target="_blank" rel="noopener noreferrer" className="toolbox-action mt-3 inline-flex">Abrir PDF em outra aba</a></>
+      : <p className="toolbox-muted">Carregando DANFE…</p>}
   </div>;
 }
