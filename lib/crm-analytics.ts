@@ -42,6 +42,13 @@ export const CRM_SELLER_CRITERIA = [
   ["Faturamento", "Soma da coluna Total C/ Frete", "Os filtros de período, filial e vendedor afetam todas as métricas"],
 ];
 
+export function canonicalCrmSeller(value: string): string {
+  const name = value.trim().replace(/\s+/g, " ").toLocaleUpperCase("pt-BR");
+  if (name === "CRISTIANE PRETZEL" || name === "CRISTIANE PRESTZEL") return "CRISTIANE PRESTZEL";
+  if (name === "LUIZ GUSTAVO") return "LUIZ GUSTAVO";
+  return value;
+}
+
 const number = (value: number) => Number.isFinite(value) ? value : 0;
 const idx = (month: string) => Number(month.slice(0, 4)) * 12 + Number(month.slice(4, 6));
 const monthFrom = (index: number) => `${Math.floor((index - 1) / 12)}${String((index - 1) % 12 + 1).padStart(2, "0")}`;
@@ -78,6 +85,13 @@ function page<T>(rows: T[], pageNumber: number, size: number) {
 }
 
 export function analyzeCrm(entries: CrmEntry[], filters: CrmFilters) {
+  entries = entries.map((entry) => {
+    const name = canonicalCrmSeller(entry.row[6]);
+    if (name === entry.row[6]) return entry;
+    const row = [...entry.row] as CrmRow;
+    row[6] = name;
+    return { mes: entry.mes, row };
+  });
   const allMonths = [...new Set(entries.map((entry) => entry.mes))].sort();
   const allBranches = [...new Set(entries.map((entry) => entry.row[0]))].sort((a, b) => a.localeCompare(b, "pt-BR"));
   const allSellers = [...new Set(entries.map((entry) => entry.row[6]))].sort((a, b) => a.localeCompare(b, "pt-BR"));

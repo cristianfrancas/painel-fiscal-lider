@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { crmSeed } from "@/lib/crm-seed";
-import type { CrmEntry, CrmRow } from "@/lib/crm-analytics";
+import { canonicalCrmSeller, type CrmEntry, type CrmRow } from "@/lib/crm-analytics";
 
 type MonthOverride = { month: string; payload: string; filename: string; rowCount: number; updatedAt: string };
 let seedCache: Promise<Map<string, CrmRow[]>> | null = null;
@@ -45,6 +45,13 @@ export async function getCrmData(): Promise<{ entries: CrmEntry[]; imports: Omit
 
 export async function saveCrmMonth(month: string, rows: CrmRow[], filename: string, username: string): Promise<void> {
   if (!env.DB) throw new Error("Banco de dados indisponível.");
+  const normalized = rows.map((row) => {
+    const name = canonicalCrmSeller(row[6]);
+    if (name === row[6]) return row;
+    const copy = [...row] as CrmRow;
+    copy[6] = name;
+    return copy;
+  });
   await env.DB.prepare("INSERT INTO crm_months (month, payload, filename, row_count, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(month) DO UPDATE SET payload=excluded.payload, filename=excluded.filename, row_count=excluded.row_count, updated_at=excluded.updated_at, updated_by=excluded.updated_by")
-    .bind(month, JSON.stringify(rows), filename, rows.length, new Date().toISOString(), username).run();
+    .bind(month, JSON.stringify(normalized), filename, rows.length, new Date().toISOString(), username).run();
 }
