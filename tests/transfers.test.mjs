@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { DEFAULT_TRANSFER_BRANCHES, DEFAULT_TRANSFER_CFOPS, consolidateTransferDocuments, datedDocumentIdentity, reconcileTransfers, transferExclusionKey, visibleTransferDocuments } from "../lib/transfers.ts";
+import { DEFAULT_TRANSFER_BRANCHES, DEFAULT_TRANSFER_CFOPS, canFetchTransferDanfe, consolidateTransferDocuments, datedDocumentIdentity, reconcileTransfers, transferExclusionKey, visibleTransferDocuments } from "../lib/transfers.ts";
 
 function key(cnpj = "21615084000148", doc = "000007372") {
   return `412611${cnpj}55002${doc}1123456780`;
@@ -37,6 +37,14 @@ test("prazo de cinco dias corridos inclui o quinto dia e vence no sexto", () => 
   const docs = consolidateTransferDocuments([line()], DEFAULT_TRANSFER_CFOPS);
   assert.equal(reconcileTransfers(docs, DEFAULT_TRANSFER_BRANCHES, [], [], "2026-11-06")[0].status, "Em trânsito");
   assert.equal(reconcileTransfers(docs, DEFAULT_TRANSFER_BRANCHES, [], [], "2026-11-07")[0].status, "Pendente");
+});
+
+test("DANFE só pode ser consultado para transferência não concluída com chave válida", () => {
+  const open = reconcileTransfers(consolidateTransferDocuments([line()], DEFAULT_TRANSFER_CFOPS), DEFAULT_TRANSFER_BRANCHES, [], [], "2026-11-07")[0];
+  const completed = reconcileTransfers(consolidateTransferDocuments(entries(), DEFAULT_TRANSFER_CFOPS), DEFAULT_TRANSFER_BRANCHES, [], [], "2026-11-07")[0];
+  assert.equal(canFetchTransferDanfe(open), true);
+  assert.equal(canFetchTransferDanfe(completed), false);
+  assert.equal(canFetchTransferDanfe({ ...open, chaveNfe: "" }), false);
 });
 
 test("usa Data Saída quando disponível e emissão quando ausente", () => {

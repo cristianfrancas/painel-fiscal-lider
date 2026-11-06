@@ -4,12 +4,13 @@ import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Download, LockKeyhole, Search } from "lucide-react";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
-import { reconcileTransfers, transferExclusionKey, type TransferBranch, type TransferResult, type TransferStatus } from "@/lib/transfers";
+import { canFetchTransferDanfe, reconcileTransfers, transferExclusionKey, type TransferBranch, type TransferResult, type TransferStatus } from "@/lib/transfers";
 import type { TransferData, TransferExclusion } from "@/lib/transfer-store";
 import { createTransferWorkbook } from "@/lib/transfer-xlsx";
 
 type Props = { data: TransferData; exclusions: TransferExclusion[]; isOwner: boolean; canAccessFiscal: boolean; canAccessToolbox: boolean; canAccessCrm: boolean; userEmail: string; signOutPath: string };
 type Filters = { from: string; to: string; origin: string; destination: string; uf: string; nf: string; key: string; cfop: string; status: string; days: string };
+type DanfePreview = { id: string; url: string };
 const initialFilters: Filters = { from: "", to: "", origin: "", destination: "", uf: "", nf: "", key: "", cfop: "", status: "", days: "" };
 const money = (cents: number) => (cents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const dateLabel = (value: string | null) => value ? `${value.slice(8, 10)}/${value.slice(5, 7)}/${value.slice(0, 4)}` : "—";
@@ -30,6 +31,9 @@ export function TransfersDashboard({ data, exclusions, isOwner, canAccessFiscal,
   const [toExclude, setToExclude] = useState<TransferResult | null>(null);
   const [exclusionBusy, setExclusionBusy] = useState(false);
   const [exclusionMessage, setExclusionMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const [danfeBusy, setDanfeBusy] = useState("");
+  const [danfeMessage, setDanfeMessage] = useState<{ id: string; text: string; error: boolean } | null>(null);
+  const [danfePreview, setDanfePreview] = useState<DanfePreview | null>(null);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
@@ -45,6 +49,7 @@ export function TransfersDashboard({ data, exclusions, isOwner, canAccessFiscal,
     const timer = window.setTimeout(() => router.refresh(), 900);
     return () => window.clearTimeout(timer);
   }, [data.remainingMonths, data.documents.length, router]);
+  useEffect(() => () => { if (danfePreview) URL.revokeObjectURL(danfePreview.url); }, [danfePreview]);
 
   const branches = useMemo(() => new Map(data.branches.map((branch) => [branch.code, branch])), [data.branches]);
   const results = useMemo(() => reconcileTransfers(data.documents, data.branches, data.canceledKeys, data.canceledDocuments, day),
@@ -124,6 +129,39 @@ export function TransfersDashboard({ data, exclusions, isOwner, canAccessFiscal,
     finally { setExclusionBusy(false); }
   }
 
+  async function openDanfe(item: TransferResult, mode: "view" | "download") {
+    if (!canFetchTransferDanfe(item) || danfeBusy) return;
+    setDanfeBusy(item.id); setDanfeMessage({ id: item.id, text: "Consultando NF-e pelo Meu Danfe…", error: false });
+    try {
+      for (let attempt = 0; attempt < 10; attempt += 1) {
+        const response = await fetch("/api/transfers/danfe", { method: "POST", headers: { "content-type": "application/json" },
+          credentials: "same-origin", body: JSON.stringify({ id: item.id }) });
+        if (response.status === 202) {
+          if (attempt === 9) break;
+          const pending = await response.json() as { retryAfterMs?: number };
+          await new Promise((resolve) => window.setTimeout(resolve, Math.max(2000, Math.min(pending.retryAfterMs ?? 2500, 5000))));
+          continue;
+        }
+        if (!response.ok) {
+          const failure = await response.json() as { error?: string };
+          throw new Error(failure.error ?? "Não foi possível consultar o DANFE.");
+        }
+        if (!response.headers.get("content-type")?.includes("application/pdf")) throw new Error("O serviço não retornou um PDF.");
+        const url = URL.createObjectURL(await response.blob());
+        if (mode === "view") setDanfePreview({ id: item.id, url });
+        else {
+          const anchor = document.createElement("a"); anchor.href = url; anchor.download = `DANFE_${item.documento}.pdf`; anchor.click();
+          window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+        }
+        setDanfeMessage(null);
+        return;
+      }
+      setDanfeMessage({ id: item.id, text: "A busca ainda está em andamento. Clique novamente em instantes.", error: false });
+    } catch (error) {
+      setDanfeMessage({ id: item.id, text: error instanceof Error ? error.message : "Não foi possível consultar o DANFE.", error: true });
+    } finally { setDanfeBusy(""); }
+  }
+
   async function signOutViewer() {
     setSigningOut(true);
     try { const response = await fetch("/api/viewer/logout", { method: "POST", credentials: "same-origin" }); if (!response.ok) throw new Error(); window.location.assign("/entrar"); }
@@ -164,7 +202,9 @@ export function TransfersDashboard({ data, exclusions, isOwner, canAccessFiscal,
           {exclusionMessage && <p className={`${exclusionMessage.ok ? "upload-success" : "upload-error"} mt-4`} role={exclusionMessage.ok ? "status" : "alert"}>{exclusionMessage.text}</p>}
           <div className="public-tabs mt-4 flex flex-wrap gap-2"><button type="button" className={tab === "open" ? "primary-button" : "toolbox-action"} onClick={() => { setTab("open"); setPage(0); setSelectedId(""); }}>Pendentes · {filtered.filter((item) => item.status !== "Concluída").length}</button><button type="button" className={tab === "completed" ? "primary-button" : "toolbox-action"} onClick={() => { setTab("completed"); setPage(0); setSelectedId(""); }}>Concluídas · {totals.completed}</button></div>
           {!visible.length ? <p className="toolbox-muted mt-5">Nenhuma transferência encontrada com os filtros atuais.</p> : <><div className="admin-table-scroll mt-4"><table className="toolbox-table"><thead><tr><th>NF / Série</th><th>Chave NF-e</th><th>Emissão</th><th>Origem</th><th>Destino</th><th>Valor</th><th>Entrada</th><th>Dias</th><th>Situação</th><th>{isOwner ? "Ações" : "Detalhes"}</th></tr></thead><tbody>{pageRows.map((item) => <tr key={item.id}><td><strong>{item.documento}</strong><small>Série {item.serie}</small></td><td className="font-mono text-xs">{item.chaveNfe || "Ausente"}{item.keyRecoveredFromEntry && <small className="block font-sans">Localizada na entrada</small>}</td><td>{dateLabel(item.dataEmissao)}</td><td>{branchLabel(branches.get(item.origin))}</td><td>{item.destination ? item.destination.split(", ").map((code) => branchLabel(branches.get(code))).join("; ") : "Não identificado"}</td><td>{money(item.amount)}</td><td>{dateLabel(item.dataEntrada)}</td><td>{item.daysElapsed ?? "—"}</td><td><span className={`transfer-status transfer-status-${item.status === "Concluída" ? "done" : item.status === "Em trânsito" ? "transit" : item.status === "Pendente" ? "overdue" : "divergent"}`}>{item.status}</span></td><td><button type="button" className="toolbox-action" onClick={() => setSelectedId(selectedId === item.id ? "" : item.id)} aria-expanded={selectedId === item.id}>Ver</button>{isOwner && <button type="button" className="toolbox-action ml-2" disabled={exclusionBusy} onClick={() => setToExclude(item)}>Excluir</button>}</td></tr>)}</tbody></table></div><div className="mt-4 flex flex-wrap items-center justify-between gap-3"><span className="toolbox-muted">{visible.length.toLocaleString("pt-BR")} nota(s) · página {Math.min(page, pageCount - 1) + 1} de {pageCount}</span><div className="flex gap-2"><button type="button" className="toolbox-action" disabled={page <= 0} onClick={() => setPage(page - 1)}>Anterior</button><button type="button" className="toolbox-action" disabled={page + 1 >= pageCount} onClick={() => setPage(page + 1)}>Próxima</button></div></div></>}
-          {selected && <TransferDetails item={selected} branches={branches} />}
+          {selected && <TransferDetails item={selected} branches={branches} onDanfe={openDanfe}
+            danfeBusy={danfeBusy === selected.id} danfeMessage={danfeMessage?.id === selected.id ? danfeMessage : null}
+            danfePreview={danfePreview?.id === selected.id ? danfePreview : null} onCloseDanfe={() => setDanfePreview(null)} />}
         </section>
         {isOwner && <AlertDialog open={Boolean(toExclude)} onOpenChange={(open) => { if (!open) setToExclude(null); }}>
           <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Excluir esta NF de Transferências?</AlertDialogTitle><AlertDialogDescription>NF {toExclude?.documento} · série {toExclude?.serie} · {branchLabel(branches.get(toExclude?.origin ?? ""))}. Ela sairá da lista, dos indicadores e da exportação de Transferências. A SFT, a Apuração Fiscal e os Cancelamentos não serão alterados. Você poderá restaurar o registro.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel disabled={exclusionBusy}>Cancelar</AlertDialogCancel><AlertDialogAction variant="destructive" disabled={exclusionBusy || !toExclude} onClick={() => { if (toExclude) void changeExclusion("exclude", transferExclusionKey(toExclude.output)); }}>Excluir de Transferências</AlertDialogAction></AlertDialogFooter></AlertDialogContent>
@@ -181,6 +221,11 @@ export function TransfersDashboard({ data, exclusions, isOwner, canAccessFiscal,
   </div>;
 }
 
-function TransferDetails({ item, branches }: { item: TransferResult; branches: Map<string, TransferBranch> }) {
-  return <div className="mt-5 rounded-xl border border-white/15 p-4"><p className="section-eyebrow">DETALHES DA CONCILIAÇÃO</p><h4 className="mt-1 text-lg font-semibold">NF {item.documento} · Série {item.serie}</h4><p className="toolbox-muted mt-2">{item.reason}</p><p className="mt-3 break-all font-mono text-xs">Chave: {item.chaveNfe || "Ausente"}</p><div className="mt-4 grid gap-4 lg:grid-cols-2">{([item.output, ...(item.matches.length ? item.matches : [null])] as const).map((doc, index) => <div className="rounded-lg border border-white/10 p-3" key={index}><strong>{index === 0 ? "Saída" : "Entrada"}</strong>{doc ? <><p className="toolbox-muted mt-1">{branchLabel(branches.get(doc.filial))} · {money(doc.amount)} · CFOP {doc.transferCfops.join(", ")}</p><p className="toolbox-muted">Emissão: {dateLabel(doc.dataEmissao)}{index === 0 ? ` · Saída: ${dateLabel(doc.dataSaida ?? doc.dataEmissao)}` : ""} · Escriturado: {dateLabel(doc.dataEntrada)}</p><div className="admin-table-scroll mt-2 max-h-52 overflow-y-auto"><table className="toolbox-table"><thead><tr><th>Linha SFT</th><th>Item</th><th>CFOP</th><th>Vlr Contábil</th></tr></thead><tbody>{doc.items.map((part) => <tr key={part.id}><td>{part.sourceRow}</td><td>{part.item}</td><td>{part.cfop}</td><td>{money(part.amount)}</td></tr>)}</tbody></table></div></> : <p className="toolbox-muted mt-2">Nenhum registro de entrada localizado na base disponível.</p>}</div>)}</div></div>;
+function TransferDetails({ item, branches, onDanfe, danfeBusy, danfeMessage, danfePreview, onCloseDanfe }: {
+  item: TransferResult; branches: Map<string, TransferBranch>;
+  onDanfe: (item: TransferResult, mode: "view" | "download") => Promise<void>;
+  danfeBusy: boolean; danfeMessage: { text: string; error: boolean } | null;
+  danfePreview: DanfePreview | null; onCloseDanfe: () => void;
+}) {
+  return <div className="mt-5 rounded-xl border border-white/15 p-4"><p className="section-eyebrow">DETALHES DA CONCILIAÇÃO</p><h4 className="mt-1 text-lg font-semibold">NF {item.documento} · Série {item.serie}</h4><p className="toolbox-muted mt-2">{item.reason}</p><p className="mt-3 break-all font-mono text-xs">Chave: {item.chaveNfe || "Ausente"}</p>{item.status !== "Concluída" && (canFetchTransferDanfe(item) ? <div className="mt-4 flex flex-wrap items-center gap-2"><button type="button" className="primary-button" disabled={danfeBusy} onClick={() => void onDanfe(item, "view")}>{danfeBusy ? "Consultando…" : "Visualizar DANFE"}</button><button type="button" className="toolbox-action" disabled={danfeBusy} onClick={() => void onDanfe(item, "download")}>Baixar PDF</button><small className="toolbox-muted">A primeira busca por chave pode consumir créditos do Meu Danfe.</small></div> : <p className="toolbox-muted mt-3">DANFE indisponível: chave NF-e ausente ou inválida.</p>)}{item.status !== "Concluída" && danfeMessage && <p className={danfeMessage.error ? "upload-error mt-3" : "upload-success mt-3"} role={danfeMessage.error ? "alert" : "status"}>{danfeMessage.text}</p>}{item.status !== "Concluída" && danfePreview && <div className="mt-4"><button type="button" className="toolbox-action" onClick={onCloseDanfe}>Fechar visualização</button><iframe className="mt-3 h-[75vh] w-full rounded-lg border border-white/15" src={danfePreview.url} title="Visualização do DANFE" /></div>}<div className="mt-4 grid gap-4 lg:grid-cols-2">{([item.output, ...(item.matches.length ? item.matches : [null])] as const).map((doc, index) => <div className="rounded-lg border border-white/10 p-3" key={index}><strong>{index === 0 ? "Saída" : "Entrada"}</strong>{doc ? <><p className="toolbox-muted mt-1">{branchLabel(branches.get(doc.filial))} · {money(doc.amount)} · CFOP {doc.transferCfops.join(", ")}</p><p className="toolbox-muted">Emissão: {dateLabel(doc.dataEmissao)}{index === 0 ? ` · Saída: ${dateLabel(doc.dataSaida ?? doc.dataEmissao)}` : ""} · Escriturado: {dateLabel(doc.dataEntrada)}</p><div className="admin-table-scroll mt-2 max-h-52 overflow-y-auto"><table className="toolbox-table"><thead><tr><th>Linha SFT</th><th>Item</th><th>CFOP</th><th>Vlr Contábil</th></tr></thead><tbody>{doc.items.map((part) => <tr key={part.id}><td>{part.sourceRow}</td><td>{part.item}</td><td>{part.cfop}</td><td>{money(part.amount)}</td></tr>)}</tbody></table></div></> : <p className="toolbox-muted mt-2">Nenhum registro de entrada localizado na base disponível.</p>}</div>)}</div></div>;
 }
