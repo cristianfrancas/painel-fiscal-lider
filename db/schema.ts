@@ -195,6 +195,22 @@ export const transferCanceledDocuments = sqliteTable("transfer_canceled_document
   updatedAt: text("updated_at").notNull(),
 });
 
+export const transferHistoryMonths = sqliteTable("transfer_history_months", {
+  month: text("month").primaryKey(),
+  payload: text("payload").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const transferHistoryImport = sqliteTable("transfer_history_import", {
+  id: integer("id").primaryKey(),
+  filename: text("filename").notNull(),
+  importedAt: text("imported_at").notNull(),
+  sourceRows: integer("source_rows").notNull(),
+  transferRows: integer("transfer_rows").notNull(),
+  documents: integer("documents").notNull(),
+  canceledPayload: text("canceled_payload").notNull(),
+});
+
 export const nfeKeys = sqliteTable("nfe_keys", {
   key: text("key").primaryKey(),
   filial: text("filial").notNull(),

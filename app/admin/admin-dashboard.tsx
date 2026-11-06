@@ -8,12 +8,17 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { brl, dateLabel, integer, monthLabel, type Cancellation } from "@/lib/dashboard";
 import type { ImportLog } from "@/lib/data-store";
+import type { TransferHistoryInfo } from "@/lib/transfer-history";
+import { projectTransferSft } from "@/lib/project-transfer-sft";
+import type { TransferCfops } from "@/lib/transfers";
 import type { ViewerAccount } from "@/lib/viewer-auth";
 
 type Props = {
   records: Cancellation[];
   branches: Record<string, string>;
   history: ImportLog[];
+  transferHistory: TransferHistoryInfo | null;
+  transferCfops: TransferCfops;
   viewers: ViewerAccount[] | null;
   storageAvailable: boolean;
   userEmail: string;
@@ -46,9 +51,14 @@ function Detail({ item }: { item: Cancellation }) {
   );
 }
 
-export function AdminDashboard({ records, branches, history, viewers, storageAvailable, userEmail, signOutPath }: Props) {
+export function AdminDashboard({ records, branches, history, transferHistory, transferCfops, viewers, storageAvailable, userEmail, signOutPath }: Props) {
   const router = useRouter();
   const [file, setFile] = useState<File | null>(null);
+  const [historicalFile, setHistoricalFile] = useState<File | null>(null);
+  const [historicalInfo, setHistoricalInfo] = useState(transferHistory);
+  const [historicalBusy, setHistoricalBusy] = useState(false);
+  const [historicalProgress, setHistoricalProgress] = useState(0);
+  const [historicalFeedback, setHistoricalFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [activeTab, setActiveTab] = useState("enviar");
   const [uploading, setUploading] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
@@ -148,6 +158,26 @@ export function AdminDashboard({ records, branches, history, viewers, storageAva
     }
   }
 
+  async function uploadHistorical() {
+    if (!historicalFile || historicalInfo) return;
+    setHistoricalBusy(true); setHistoricalProgress(0); setHistoricalFeedback(null);
+    try {
+      const projected = await projectTransferSft(historicalFile, transferCfops, setHistoricalProgress);
+      const form = new FormData();
+      form.set("file", new File([projected.blob], "transferencias-historico.csv", { type: "text/csv" }));
+      form.set("filename", historicalFile.name);
+      form.set("sourceRows", String(projected.sourceRows));
+      const response = await fetch("/api/transfers/history", { method: "POST", body: form, credentials: "same-origin" });
+      const result = await response.json() as TransferHistoryInfo & { error?: string };
+      if (!response.ok) throw new Error(result.error ?? "Não foi possível importar a base histórica.");
+      setHistoricalInfo(result); setHistoricalFile(null);
+      setHistoricalFeedback({ ok: true, text: `${integer.format(result.documents)} documentos de transferência de ${result.months.length} mês(es) importados. Os demais painéis não foram alterados.` });
+      router.refresh();
+    } catch (error) {
+      setHistoricalFeedback({ ok: false, text: error instanceof Error ? error.message : "Não foi possível importar a base histórica." });
+    } finally { setHistoricalBusy(false); }
+  }
+
   function fileChanged(event: ChangeEvent<HTMLInputElement>) {
     const selectedFile = event.target.files?.[0] ?? null;
     if (selectedFile && selectedFile.size > maxUploadBytes) {
@@ -220,6 +250,11 @@ export function AdminDashboard({ records, branches, history, viewers, storageAva
           <TabsList variant="line" className="public-tabs"><TabsTrigger value="enviar">Adicionar SFT</TabsTrigger><TabsTrigger value="base">Base Geral</TabsTrigger><TabsTrigger value="drilldown">Drilldown</TabsTrigger><TabsTrigger value="acessos">Acessos</TabsTrigger></TabsList>
           <TabsContent value="enviar" className="space-y-5">
             <section className="surface-card admin-upload-card"><div className="upload-icon"><FileUp size={28} /></div><div><p className="section-eyebrow">UM ARQUIVO · QUATRO ÁREAS</p><h3>Enviar SFT única</h3><p>As linhas com Data Cancel preenchida atualizam Cancelamentos. As linhas sem essa data formam a Apuração Fiscal, exceto série R. Todas as linhas da série R ficam guardadas fora da apuração; somente documentos sem Data Cancel preenchida e com Valor ICMS diferente de zero aparecem em Erro de Modalidade na TOOLBOX. Cancelamentos são atualizados por NF, sem duplicação. Para a apuração, envie a SFT completa de um único mês de entrada. Um reenvio atualiza as filiais ainda abertas desse mês, preservando as já fechadas e os saldos anteriores manuais. A SFT do mês seguinte inicia uma nova apuração sem alterar a anterior. Os CFOPs de transferência também atualizam a nova função Transferências, inclusive entre meses; Campo Grande e Tubarão entram apenas nesse controle. Tamanho máximo: {maxUploadMegabytes} MB.</p></div><div className="upload-controls"><input id="sft-file" type="file" accept=".csv,text/csv" onChange={fileChanged} disabled={!storageAvailable || uploading} /><button onClick={upload} disabled={!file || !storageAvailable || uploading} className="primary-button">{uploading ? "Importando…" : "Importar CSV"}</button></div>{feedback && <p className={feedback.ok ? "upload-success" : "upload-error"} role="status">{feedback.text}</p>}</section>
+            <section className="surface-card admin-upload-card"><div className="upload-icon"><FileUp size={28} /></div><div><p className="section-eyebrow">SOMENTE TRANSFERÊNCIAS · ENVIO ÚNICO</p><h3>Base histórica de transferências</h3><p>Importe a SFT completa do início do ano. O navegador extrai apenas as transferências e os cancelamentos necessários para conciliá-las, mesmo em arquivos grandes. As filiais 0109 Tubarão e 0106 Campo Grande são excluídas deste histórico. Essa base alimenta somente Transferências. Apuração Fiscal, Cancelamentos, Erro de Modalidade e os demais painéis continuam usando exclusivamente o envio mensal acima. Os próximos meses seguem pelo envio mensal normal.</p></div>
+              {historicalInfo ? <p className="upload-success">Base histórica importada: {historicalInfo.filename} · {historicalInfo.months[0]} a {historicalInfo.months.at(-1)} · {integer.format(historicalInfo.documents)} documentos. Este envio único está encerrado.</p> : <div className="upload-controls"><input aria-label="SFT histórica de transferências" type="file" accept=".csv,text/csv" disabled={!storageAvailable || historicalBusy} onChange={(event) => { setHistoricalFile(event.target.files?.[0] ?? null); setHistoricalFeedback(null); }} /><button type="button" className="primary-button" disabled={!historicalFile || !storageAvailable || historicalBusy} onClick={() => void uploadHistorical()}>{historicalBusy ? `Preparando ${historicalProgress}%…` : "Importar histórico"}</button></div>}
+              {historicalBusy && <progress className="w-full" value={historicalProgress} max={100} aria-label="Leitura da SFT histórica" />}
+              {historicalFeedback && <p className={historicalFeedback.ok ? "upload-success" : "upload-error"} role="status">{historicalFeedback.text}</p>}
+            </section>
             <section className="surface-card"><div className="surface-heading"><div><p className="section-eyebrow">HISTÓRICO</p><h3>Últimos envios</h3></div></div>{history.length ? <div className="admin-table-scroll"><Table><TableHeader><TableRow><TableHead>Arquivo</TableHead><TableHead>Data</TableHead><TableHead className="text-right">Linhas</TableHead><TableHead className="text-right">NFs</TableHead><TableHead className="text-right">Novas</TableHead><TableHead className="text-right">Atualizadas</TableHead></TableRow></TableHeader><TableBody>{history.map((item) => <TableRow key={item.id}><TableCell className="font-medium">{item.filename}</TableCell><TableCell>{new Date(item.uploadedAt).toLocaleString("pt-BR")}</TableCell><TableCell className="text-right">{integer.format(item.sourceRows)}</TableCell><TableCell className="text-right">{integer.format(item.documents)}</TableCell><TableCell className="text-right">{integer.format(item.inserted)}</TableCell><TableCell className="text-right">{integer.format(item.updated)}</TableCell></TableRow>)}</TableBody></Table></div> : <p className="empty-note">Ainda não há envios feitos pelo site.</p>}</section>
             <section className="surface-card clear-card">
               <div><p className="section-eyebrow">RECOMEÇAR A BASE</p><h3>Limpar todos os cancelamentos</h3><p>Remove a base atual e o histórico de envios para receber uma SFT com todo o período. As contas de consulta continuam cadastradas. Esta ação não pode ser desfeita pelo painel.</p></div>

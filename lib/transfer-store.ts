@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { getMergedRecords } from "@/lib/data-store";
 import type { FiscalLine } from "@/lib/parse-unified-sft";
+import { mergeTransferDocuments, parseTransferHistory, type HistoryMonth, type TransferHistoryInfo } from "@/lib/transfer-history";
 import {
   DEFAULT_TRANSFER_BRANCHES, DEFAULT_TRANSFER_CFOPS, consolidateTransferDocuments,
   datedDocumentIdentity, normalizeCfop, validNfeKey,
@@ -11,7 +12,35 @@ export type TransferData = {
   branches: TransferBranch[]; cfops: TransferCfops; documents: TransferDocument[];
   canceledKeys: string[]; canceledDocuments: string[]; months: string[]; coverage: Record<string, string[]>;
   remainingMonths: number; storageAvailable: boolean;
+  history: TransferHistoryInfo | null;
 };
+
+export async function getTransferHistoryInfo(): Promise<TransferHistoryInfo | null> {
+  if (!env.DB) return null;
+  const row = await env.DB.prepare("SELECT filename, imported_at AS importedAt, source_rows AS sourceRows, transfer_rows AS transferRows, documents FROM transfer_history_import WHERE id = 1")
+    .first<Omit<TransferHistoryInfo, "months">>();
+  if (!row) return null;
+  const months = await env.DB.prepare("SELECT month FROM transfer_history_months ORDER BY month").all<{ month: string }>();
+  return { ...row, months: months.results.map((item) => item.month) };
+}
+
+export async function saveTransferHistory(input: string, filename: string, sourceRows: number): Promise<TransferHistoryInfo> {
+  if (!env.DB) throw new Error("Banco de dados indisponível.");
+  if (await getTransferHistoryInfo()) throw new Error("A SFT histórica já foi importada. Este envio é único.");
+  const config = await getTransferConfig();
+  if (!config.storageAvailable) throw new Error("Configuração de transferências indisponível.");
+  const parsed = parseTransferHistory(input, config.cfops, new Set(config.branches.map((branch) => branch.code)));
+  const importedAt = new Date().toISOString();
+  const statements = [...parsed.months.entries()].map(([month, payload]) => env.DB!.prepare(
+    "INSERT INTO transfer_history_months (month, payload, updated_at) VALUES (?, ?, ?)",
+  ).bind(month, JSON.stringify(payload), importedAt));
+  statements.push(env.DB.prepare("INSERT INTO transfer_history_import (id, filename, imported_at, source_rows, transfer_rows, documents, canceled_payload) VALUES (1, ?, ?, ?, ?, ?, ?)")
+    .bind(filename.slice(0, 180), importedAt, sourceRows, parsed.transferRows, parsed.documents,
+      JSON.stringify({ keys: parsed.canceledKeys, documents: parsed.canceledDocuments })));
+  await env.DB.batch(statements);
+  return { filename: filename.slice(0, 180), importedAt, sourceRows, transferRows: parsed.transferRows,
+    documents: parsed.documents, months: [...parsed.months.keys()].sort() };
+}
 
 export async function getTransferConfig(): Promise<{ branches: TransferBranch[]; cfops: TransferCfops; storageAvailable: boolean }> {
   if (!env.DB) return { branches: DEFAULT_TRANSFER_BRANCHES, cfops: DEFAULT_TRANSFER_CFOPS, storageAvailable: false };
@@ -84,14 +113,17 @@ async function readMonthTransferLines(month: string, cfops: TransferCfops): Prom
 
 export async function getTransferData(maxBackfillMonths = 2): Promise<TransferData> {
   const config = await getTransferConfig();
-  const empty = { ...config, documents: [], canceledKeys: [], canceledDocuments: [], months: [], coverage: {}, remainingMonths: 0, storageAvailable: false };
+  const empty = { ...config, documents: [], canceledKeys: [], canceledDocuments: [], months: [], coverage: {}, remainingMonths: 0, storageAvailable: false, history: null };
   if (!config.storageAvailable || !env.DB) return empty;
   try {
-    const [sourceMonths, cacheRows, canceledExtra, cancellations] = await Promise.all([
+    const [sourceMonths, cacheRows, canceledExtra, cancellations, historyMonths, historyImport] = await Promise.all([
       env.DB.prepare("SELECT month FROM fiscal_line_chunks UNION SELECT month FROM transfer_extra_line_chunks ORDER BY month DESC").all<{ month: string }>(),
       env.DB.prepare("SELECT month, payload FROM transfer_month_docs ORDER BY month DESC").all<{ month: string; payload: string }>(),
       env.DB.prepare("SELECT key, nfe_key AS nfeKey FROM transfer_canceled_documents").all<{ key: string; nfeKey: string }>(),
       getMergedRecords(),
+      env.DB.prepare("SELECT month, payload FROM transfer_history_months ORDER BY month DESC").all<{ month: string; payload: string }>(),
+      env.DB.prepare("SELECT filename, imported_at AS importedAt, source_rows AS sourceRows, transfer_rows AS transferRows, documents, canceled_payload AS canceledPayload FROM transfer_history_import WHERE id = 1")
+        .first<Omit<TransferHistoryInfo, "months"> & { canceledPayload: string }>(),
     ]);
     if (!cancellations.storageAvailable) return empty;
     const signature = JSON.stringify(config.cfops);
@@ -99,8 +131,10 @@ export async function getTransferData(maxBackfillMonths = 2): Promise<TransferDa
       try { return (JSON.parse(row.payload) as { cfops?: string }).cfops === signature; }
       catch { return false; }
     }).map((row) => [row.month, row.payload]));
-    const months = sourceMonths.results.map((row) => row.month);
-    const missing = months.filter((month) => !cached.has(month));
+    const liveMonths = sourceMonths.results.map((row) => row.month);
+    const history = new Map(historyMonths.results.map((row) => [row.month, JSON.parse(row.payload) as HistoryMonth]));
+    const months = [...new Set([...liveMonths, ...history.keys()])].sort().reverse();
+    const missing = liveMonths.filter((month) => !cached.has(month));
     for (const month of missing.slice(0, maxBackfillMonths)) {
       const source = await readMonthTransferLines(month, config.cfops);
       const payload = JSON.stringify({ cfops: signature, documents: consolidateTransferDocuments(source.lines, config.cfops), branches: source.branches });
@@ -120,16 +154,24 @@ export async function getTransferData(maxBackfillMonths = 2): Promise<TransferDa
       if (record.key.split("|").length === 4) canceledDocuments.add(record.key);
       if (validNfeKey(record.nfeKey)) canceledKeys.add(record.nfeKey);
     }
+    if (historyImport) {
+      const canceled = JSON.parse(historyImport.canceledPayload) as { keys: string[]; documents: string[] };
+      for (const key of canceled.keys) if (validNfeKey(key)) canceledKeys.add(key);
+      for (const identity of canceled.documents) canceledDocuments.add(identity);
+    }
     const parsedMonths = Object.fromEntries(months.map((month) => {
       const parsed = JSON.parse(cached.get(month) ?? "{}") as { documents?: TransferDocument[]; branches?: string[] };
       return [month, parsed];
     }));
     return {
       ...config,
-      documents: months.flatMap((month) => parsedMonths[month].documents ?? []),
+      documents: months.flatMap((month) => mergeTransferDocuments(parsedMonths[month].documents ?? [], history.get(month)?.documents ?? [])),
       canceledKeys: [...canceledKeys], canceledDocuments: [...canceledDocuments], months,
-      coverage: Object.fromEntries(months.map((month) => [month, parsedMonths[month].branches ?? []])),
+      coverage: Object.fromEntries(months.map((month) => [month, [...new Set([...(parsedMonths[month].branches ?? []), ...(history.get(month)?.branches ?? [])])].sort()])),
       remainingMonths: Math.max(0, missing.length - maxBackfillMonths), storageAvailable: true,
+      history: historyImport ? { filename: historyImport.filename, importedAt: historyImport.importedAt,
+        sourceRows: historyImport.sourceRows, transferRows: historyImport.transferRows, documents: historyImport.documents,
+        months: [...history.keys()].sort() } : null,
     };
   } catch (error) {
     console.error("Falha ao carregar transferências:", error);
