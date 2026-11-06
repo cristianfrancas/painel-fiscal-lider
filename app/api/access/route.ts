@@ -2,7 +2,7 @@ import { getChatGPTUser } from "@/app/chatgpt-auth";
 import { isOwner } from "@/lib/access";
 import {
   createViewerAccount, listViewerAccounts, normalizeUsername, resetViewerPassword,
-  setViewerActive, setViewerAdjustmentAccess, setViewerCrmAccess, setViewerFiscalAccess, setViewerToolboxAccess, validPassword, validUsername,
+  setViewerActive, setViewerAdjustmentAccess, setViewerCrmAccess, setViewerFiscalAccess, setViewerToolboxAccess, setViewerTransfersAccess, validPassword, validUsername,
 } from "@/lib/viewer-auth";
 
 export const dynamic = "force-dynamic";
@@ -31,7 +31,7 @@ export async function POST(request: Request): Promise<Response> {
       return Response.json({ error: "O usuário deve ter de 3 a 32 caracteres: letras, números, ponto, traço ou sublinhado." }, { status: 400 });
     }
     if (!validPassword(password)) {
-      return Response.json({ error: "A senha temporária deve ter de 12 a 128 caracteres." }, { status: 400 });
+      return Response.json({ error: "A senha temporária deve ter exatamente 6 dígitos." }, { status: 400 });
     }
     if ((await listViewerAccounts()).some((account) => account.username === username)) {
       return Response.json({ error: "Este usuário já existe." }, { status: 409 });
@@ -48,7 +48,7 @@ export async function PATCH(request: Request): Promise<Response> {
   const denied = await authorize(request);
   if (denied) return denied;
   try {
-    const body = await request.json() as { username?: unknown; action?: unknown; password?: unknown; active?: unknown; fiscalAccess?: unknown; adjustmentAccess?: unknown; toolboxAccess?: unknown; crmAccess?: unknown };
+    const body = await request.json() as { username?: unknown; action?: unknown; password?: unknown; active?: unknown; fiscalAccess?: unknown; adjustmentAccess?: unknown; toolboxAccess?: unknown; crmAccess?: unknown; transfersAccess?: unknown };
     const username = typeof body.username === "string" ? normalizeUsername(body.username) : "";
     if (!validUsername(username)) return Response.json({ error: "Usuário inválido." }, { status: 400 });
     if (!(await listViewerAccounts()).some((account) => account.username === username)) {
@@ -56,7 +56,7 @@ export async function PATCH(request: Request): Promise<Response> {
     }
     if (body.action === "reset") {
       if (typeof body.password !== "string" || !validPassword(body.password)) {
-        return Response.json({ error: "A nova senha temporária deve ter de 12 a 128 caracteres." }, { status: 400 });
+        return Response.json({ error: "A nova senha temporária deve ter exatamente 6 dígitos." }, { status: 400 });
       }
       await resetViewerPassword(username, body.password);
     } else if (body.action === "set_active" && typeof body.active === "boolean") {
@@ -72,6 +72,8 @@ export async function PATCH(request: Request): Promise<Response> {
       await setViewerToolboxAccess(username, body.toolboxAccess);
     } else if (body.action === "set_crm_access" && typeof body.crmAccess === "boolean") {
       await setViewerCrmAccess(username, body.crmAccess);
+    } else if (body.action === "set_transfers_access" && typeof body.transfersAccess === "boolean") {
+      await setViewerTransfersAccess(username, body.transfersAccess);
     } else {
       return Response.json({ error: "Ação inválida." }, { status: 400 });
     }

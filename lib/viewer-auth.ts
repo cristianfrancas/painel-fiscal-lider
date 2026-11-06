@@ -24,6 +24,7 @@ export type ViewerAccount = {
   adjustmentAccess: boolean;
   toolboxAccess: boolean;
   crmAccess: boolean;
+  transfersAccess: boolean;
   mustChangePassword: boolean;
   createdAt: string;
   lastLoginAt: string | null;
@@ -35,6 +36,7 @@ export type ViewerSession = {
   adjustmentAccess: boolean;
   toolboxAccess: boolean;
   crmAccess: boolean;
+  transfersAccess: boolean;
   mustChangePassword: boolean;
 };
 
@@ -47,7 +49,7 @@ export function validUsername(value: string): boolean {
 }
 
 export function validPassword(value: string): boolean {
-  return value.length >= 12 && value.length <= 128 && value.trim().length >= 12;
+  return /^\d{6}$/.test(value);
 }
 
 function base64(bytes: Uint8Array): string {
@@ -120,9 +122,9 @@ export async function getViewerSession(): Promise<ViewerSession | null> {
   if (!token || !env.DB) return null;
   try {
     const row = await env.DB.prepare(
-      "SELECT a.username, a.fiscal_access AS fiscalAccess, a.adjustment_access AS adjustmentAccess, a.toolbox_access AS toolboxAccess, a.crm_access AS crmAccess, a.must_change_password AS mustChangePassword FROM viewer_sessions s JOIN viewer_accounts a ON a.username = s.username WHERE s.token_hash = ? AND s.expires_at > ? AND a.active = 1 LIMIT 1",
-    ).bind(await tokenHash(token), new Date().toISOString()).first<{ username: string; fiscalAccess: number; adjustmentAccess: number; toolboxAccess: number; crmAccess: number; mustChangePassword: number }>();
-    return row ? { username: row.username, fiscalAccess: Boolean(row.fiscalAccess), adjustmentAccess: Boolean(row.adjustmentAccess), toolboxAccess: Boolean(row.toolboxAccess), crmAccess: Boolean(row.crmAccess), mustChangePassword: Boolean(row.mustChangePassword) } : null;
+      "SELECT a.username, a.fiscal_access AS fiscalAccess, a.adjustment_access AS adjustmentAccess, a.toolbox_access AS toolboxAccess, a.crm_access AS crmAccess, a.transfers_access AS transfersAccess, a.must_change_password AS mustChangePassword FROM viewer_sessions s JOIN viewer_accounts a ON a.username = s.username WHERE s.token_hash = ? AND s.expires_at > ? AND a.active = 1 LIMIT 1",
+    ).bind(await tokenHash(token), new Date().toISOString()).first<{ username: string; fiscalAccess: number; adjustmentAccess: number; toolboxAccess: number; crmAccess: number; transfersAccess: number; mustChangePassword: number }>();
+    return row ? { username: row.username, fiscalAccess: Boolean(row.fiscalAccess), adjustmentAccess: Boolean(row.adjustmentAccess), toolboxAccess: Boolean(row.toolboxAccess), crmAccess: Boolean(row.crmAccess), transfersAccess: Boolean(row.transfersAccess), mustChangePassword: Boolean(row.mustChangePassword) } : null;
   } catch (error) {
     console.error("Falha ao verificar a sessão de consulta:", error);
     return null;
@@ -132,16 +134,16 @@ export async function getViewerSession(): Promise<ViewerSession | null> {
 export async function listViewerAccounts(): Promise<ViewerAccount[]> {
   if (!env.DB) throw new Error("Banco de dados indisponível.");
   const result = await env.DB.prepare(
-    "SELECT username, active, fiscal_access AS fiscalAccess, adjustment_access AS adjustmentAccess, toolbox_access AS toolboxAccess, crm_access AS crmAccess, must_change_password AS mustChangePassword, created_at AS createdAt, last_login_at AS lastLoginAt FROM viewer_accounts ORDER BY username",
-  ).all<{ username: string; active: number; fiscalAccess: number; adjustmentAccess: number; toolboxAccess: number; crmAccess: number; mustChangePassword: number; createdAt: string; lastLoginAt: string | null }>();
-  return result.results.map((row) => ({ ...row, active: Boolean(row.active), fiscalAccess: Boolean(row.fiscalAccess), adjustmentAccess: Boolean(row.adjustmentAccess), toolboxAccess: Boolean(row.toolboxAccess), crmAccess: Boolean(row.crmAccess), mustChangePassword: Boolean(row.mustChangePassword) }));
+    "SELECT username, active, fiscal_access AS fiscalAccess, adjustment_access AS adjustmentAccess, toolbox_access AS toolboxAccess, crm_access AS crmAccess, transfers_access AS transfersAccess, must_change_password AS mustChangePassword, created_at AS createdAt, last_login_at AS lastLoginAt FROM viewer_accounts ORDER BY username",
+  ).all<{ username: string; active: number; fiscalAccess: number; adjustmentAccess: number; toolboxAccess: number; crmAccess: number; transfersAccess: number; mustChangePassword: number; createdAt: string; lastLoginAt: string | null }>();
+  return result.results.map((row) => ({ ...row, active: Boolean(row.active), fiscalAccess: Boolean(row.fiscalAccess), adjustmentAccess: Boolean(row.adjustmentAccess), toolboxAccess: Boolean(row.toolboxAccess), crmAccess: Boolean(row.crmAccess), transfersAccess: Boolean(row.transfersAccess), mustChangePassword: Boolean(row.mustChangePassword) }));
 }
 
 export async function createViewerAccount(username: string, password: string): Promise<void> {
   if (!env.DB) throw new Error("Banco de dados indisponível.");
   const now = new Date().toISOString();
   await env.DB.prepare(
-    "INSERT INTO viewer_accounts (username, password_hash, active, must_change_password, failed_attempts, created_at, updated_at) VALUES (?, ?, 1, 1, 0, ?, ?)",
+    "INSERT INTO viewer_accounts (username, password_hash, active, transfers_access, must_change_password, failed_attempts, created_at, updated_at) VALUES (?, ?, 1, 0, 1, 0, ?, ?)",
   ).bind(username, await passwordHash(password), now, now).run();
 }
 
@@ -178,6 +180,12 @@ export async function setViewerCrmAccess(username: string, crmAccess: boolean): 
   if (!env.DB) throw new Error("Banco de dados indisponível.");
   await env.DB.prepare("UPDATE viewer_accounts SET crm_access = ?, updated_at = ? WHERE username = ?")
     .bind(crmAccess ? 1 : 0, new Date().toISOString(), username).run();
+}
+
+export async function setViewerTransfersAccess(username: string, transfersAccess: boolean): Promise<void> {
+  if (!env.DB) throw new Error("Banco de dados indisponível.");
+  await env.DB.prepare("UPDATE viewer_accounts SET transfers_access = ?, updated_at = ? WHERE username = ?")
+    .bind(transfersAccess ? 1 : 0, new Date().toISOString(), username).run();
 }
 
 export async function resetViewerPassword(username: string, password: string): Promise<void> {

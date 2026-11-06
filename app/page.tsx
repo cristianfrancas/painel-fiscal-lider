@@ -32,6 +32,6 @@ export default async function Home() {
     itensDetalhe: record.itensDetalhe,
   }));
   return <PublicDashboard data={data} records={queryRecords} storageAvailable={storageAvailable}
-    isOwner={owner} canAccessFiscal={owner || Boolean(viewer?.fiscalAccess)} canAccessToolbox={owner || Boolean(viewer?.toolboxAccess)} canAccessCrm={owner || Boolean(viewer?.crmAccess)}
+    isOwner={owner} canAccessFiscal={owner || Boolean(viewer?.fiscalAccess)} canAccessToolbox={owner || Boolean(viewer?.toolboxAccess)} canAccessCrm={owner || Boolean(viewer?.crmAccess)} canAccessTransfers={owner || Boolean(viewer?.transfersAccess)}
     userEmail={owner ? chatGPTUser!.email : viewer!.username} signOutPath={owner ? chatGPTSignOutPath("/") : ""} />;
 }

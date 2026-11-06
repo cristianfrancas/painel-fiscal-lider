@@ -44,10 +44,10 @@ export function ChangePassword({ username, firstAccess }: { username: string; fi
           <label htmlFor="current-password">Senha atual</label>
           <input id="current-password" type="password" autoComplete="current-password" required value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} disabled={pending} />
           <label htmlFor="new-password">Nova senha</label>
-          <input id="new-password" type="password" autoComplete="new-password" minLength={12} maxLength={128} required value={nextPassword} onChange={(event) => setNextPassword(event.target.value)} disabled={pending} />
+          <input id="new-password" type="password" inputMode="numeric" autoComplete="new-password" pattern="[0-9]{6}" minLength={6} maxLength={6} required value={nextPassword} onChange={(event) => setNextPassword(event.target.value.replace(/\D/g, "").slice(0, 6))} disabled={pending} />
           <label htmlFor="confirm-password">Confirme a nova senha</label>
-          <input id="confirm-password" type="password" autoComplete="new-password" minLength={12} maxLength={128} required value={confirmation} onChange={(event) => setConfirmation(event.target.value)} disabled={pending} />
-          <p className="auth-hint">Use pelo menos 12 caracteres. Não reutilize a senha temporária.</p>
+          <input id="confirm-password" type="password" inputMode="numeric" autoComplete="new-password" pattern="[0-9]{6}" minLength={6} maxLength={6} required value={confirmation} onChange={(event) => setConfirmation(event.target.value.replace(/\D/g, "").slice(0, 6))} disabled={pending} />
+          <p className="auth-hint">Use exatamente 6 dígitos. Não reutilize a senha temporária.</p>
           {error && <p className="upload-error" role="alert">{error}</p>}
           <button className="primary-button" type="submit" disabled={pending}>{pending ? "Salvando…" : "Salvar senha"}</button>
         </form>

@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Download, LockKeyhole, Search } from "lucide-react";
+import { ArrowLeftRight, BadgeDollarSign, Download, LayoutDashboard, LockKeyhole, Search, UsersRound, Wrench } from "lucide-react";
 import {
   Tabs,
   TabsContent,
@@ -108,7 +108,7 @@ function csvNfeKey(value: string): string {
   return /^\d{44}$/.test(value) ? `"=""${value}"""` : csvField(value);
 }
 
-export function PublicDashboard({ data, records, storageAvailable, isOwner, canAccessFiscal, canAccessToolbox, canAccessCrm, userEmail, signOutPath }: {
+export function PublicDashboard({ data, records, storageAvailable, isOwner, canAccessFiscal, canAccessToolbox, canAccessCrm, canAccessTransfers, userEmail, signOutPath }: {
   data: PublicData;
   records: QueryRecord[];
   storageAvailable: boolean;
@@ -116,6 +116,7 @@ export function PublicDashboard({ data, records, storageAvailable, isOwner, canA
   canAccessFiscal: boolean;
   canAccessToolbox: boolean;
   canAccessCrm: boolean;
+  canAccessTransfers: boolean;
   userEmail: string;
   signOutPath: string;
 }) {
@@ -248,7 +249,7 @@ export function PublicDashboard({ data, records, storageAvailable, isOwner, canA
           <div className="flex flex-wrap items-center gap-3">
             <span className="header-date">{userEmail} · Dados até {dateLabel(data.lastDataDate)}</span>
             {canAccessFiscal && <a href="/fiscal" className="admin-link">Apuração Fiscal</a>}
-            <a href="/transferencias" className="admin-link">Transferências</a>
+            {canAccessTransfers && <a href="/transferencias" className="admin-link">Transferências</a>}
             {canAccessToolbox && <a href="/toolbox" className="admin-link">TOOLBOX</a>}{canAccessCrm && <a href="/crm" className="admin-link">CRM</a>}
             {isOwner && <a href="/admin" className="admin-link"><LockKeyhole size={15} /> Administração</a>}
             {!isOwner && <a href="/trocar-senha" className="admin-link">Trocar senha</a>}
@@ -259,6 +260,17 @@ export function PublicDashboard({ data, records, storageAvailable, isOwner, canA
 
       <main className="site-container pb-16 pt-7">
         {signOutError && <p className="storage-warning" role="alert">{signOutError}</p>}
+        <section className="portal-modules" aria-label="Áreas disponíveis">
+          <div className="portal-modules-heading"><p className="section-eyebrow">ÁREAS DO PORTAL</p><h2>Acesse suas funções</h2></div>
+          <div className="portal-module-grid">
+            <a href="/" className="portal-module is-current" aria-current="page"><LayoutDashboard size={23} /><strong>Cancelamentos</strong><span>Painel, consulta e mês por filial</span></a>
+            {canAccessFiscal && <a href="/fiscal" className="portal-module"><BadgeDollarSign size={23} /><strong>Apuração Fiscal</strong><span>ICMS, SPED e ajustes</span></a>}
+            {canAccessTransfers && <a href="/transferencias" className="portal-module"><ArrowLeftRight size={23} /><strong>Transferências</strong><span>Conciliação entre filiais</span></a>}
+            {canAccessToolbox && <a href="/toolbox" className="portal-module"><Wrench size={23} /><strong>Toolbox</strong><span>Agenda e controles fiscais</span></a>}
+            {canAccessCrm && <a href="/crm" className="portal-module"><UsersRound size={23} /><strong>CRM</strong><span>Clientes e vendas</span></a>}
+            {isOwner && <a href="/admin" className="portal-module"><LockKeyhole size={23} /><strong>Administração</strong><span>Importações e usuários</span></a>}
+          </div>
+        </section>
         {!storageAvailable && (
           <p className="storage-warning" role="status">
             A base de dados está temporariamente indisponível. Tente novamente mais tarde.

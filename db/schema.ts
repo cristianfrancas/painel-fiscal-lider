@@ -37,6 +37,7 @@ export const viewerAccounts = sqliteTable("viewer_accounts", {
   adjustmentAccess: integer("adjustment_access").notNull().default(0),
   toolboxAccess: integer("toolbox_access").notNull().default(0),
   crmAccess: integer("crm_access").notNull().default(0),
+  transfersAccess: integer("transfers_access").notNull().default(1),
   mustChangePassword: integer("must_change_password").notNull().default(1),
   failedAttempts: integer("failed_attempts").notNull().default(0),
   lockedUntil: text("locked_until"),

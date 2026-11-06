@@ -9,5 +9,5 @@ export default async function CrmPage() {
   if (!actor) redirect("/entrar");
   if (actor.mustChangePassword) redirect("/trocar-senha");
   return <CrmDashboard isOwner={actor.owner} userEmail={actor.username} canAccessFiscal={actor.fiscalAccess}
-    canAccessToolbox={actor.toolboxAccess} signOutPath={actor.signOutPath} />;
+    canAccessToolbox={actor.toolboxAccess} canAccessTransfers={actor.transfersAccess} signOutPath={actor.signOutPath} />;
 }

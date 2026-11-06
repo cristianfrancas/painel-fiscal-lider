@@ -19,7 +19,7 @@ export async function POST(request: Request): Promise<Response> {
       return Response.json({ error: "Informe a senha atual." }, { status: 400 });
     }
     if (!validPassword(nextPassword)) {
-      return Response.json({ error: "A nova senha deve ter de 12 a 128 caracteres." }, { status: 400 });
+      return Response.json({ error: "A nova senha deve ter exatamente 6 dígitos." }, { status: 400 });
     }
     if (currentPassword === nextPassword) {
       return Response.json({ error: "Escolha uma senha diferente da atual." }, { status: 400 });

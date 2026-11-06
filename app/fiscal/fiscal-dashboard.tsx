@@ -25,6 +25,7 @@ type Props = {
   canAdjust: boolean;
   canAccessToolbox: boolean;
   canAccessCrm: boolean;
+  canAccessTransfers: boolean;
   signOutPath: string;
 };
 
@@ -55,7 +56,7 @@ function moneyCells(values: number[]) {
   return values.map((value, index) => <td key={index} className="whitespace-nowrap p-3 text-right tabular-nums">{currency(value)}</td>);
 }
 
-export function FiscalDashboard({ summaries, periods, balances, spedResults, agendaSteps, completedMonths, branches, storageAvailable, userEmail, isOwner, canAdjust, canAccessToolbox, canAccessCrm, signOutPath }: Props) {
+export function FiscalDashboard({ summaries, periods, balances, spedResults, agendaSteps, completedMonths, branches, storageAvailable, userEmail, isOwner, canAdjust, canAccessToolbox, canAccessCrm, canAccessTransfers, signOutPath }: Props) {
   const [month, setMonth] = useState(periods[0]?.month ?? "");
   const [filial, setFilial] = useState("all");
   const [balanceList, setBalanceList] = useState(balances);
@@ -152,7 +153,7 @@ export function FiscalDashboard({ summaries, periods, balances, spedResults, age
   return <div className="min-h-screen bg-[var(--background)]">
     <header className="site-header"><div className="site-container flex min-h-[76px] flex-wrap items-center justify-between gap-4 py-3">
       <div className="flex items-center gap-3"><div className="brand-logo"><img src="/lider-logo.png" alt="Líder Construção a seco" /></div><h1 className="brand-title">Apuração Fiscal</h1></div>
-      <div className="flex flex-wrap items-center gap-3"><span className="header-date">{userEmail}</span><a href="/" className="admin-link">Cancelamentos</a><a href="/fiscal" className="admin-link" aria-current="page">Apuração Fiscal</a><a href="/transferencias" className="admin-link">Transferências</a>{canAccessToolbox && <a href="/toolbox" className="admin-link">TOOLBOX</a>}{canAccessCrm && <a href="/crm" className="admin-link">CRM</a>}{isOwner && <a href="/admin" className="admin-link"><LockKeyhole size={15} /> Administração</a>}{isOwner ? <a href={signOutPath} target="_top" className="admin-link">Sair</a> : <button type="button" className="admin-link" onClick={() => void signOutViewer()} disabled={signingOut}>{signingOut ? "Saindo…" : "Sair"}</button>}</div>
+      <div className="flex flex-wrap items-center gap-3"><span className="header-date">{userEmail}</span><a href="/" className="admin-link">Cancelamentos</a><a href="/fiscal" className="admin-link" aria-current="page">Apuração Fiscal</a>{canAccessTransfers && <a href="/transferencias" className="admin-link">Transferências</a>}{canAccessToolbox && <a href="/toolbox" className="admin-link">TOOLBOX</a>}{canAccessCrm && <a href="/crm" className="admin-link">CRM</a>}{isOwner && <a href="/admin" className="admin-link"><LockKeyhole size={15} /> Administração</a>}{isOwner ? <a href={signOutPath} target="_top" className="admin-link">Sair</a> : <button type="button" className="admin-link" onClick={() => void signOutViewer()} disabled={signingOut}>{signingOut ? "Saindo…" : "Sair"}</button>}</div>
     </div></header>
     <main className="site-container pb-16 pt-7">
       <Tabs defaultValue="apuracao" className="gap-5">
