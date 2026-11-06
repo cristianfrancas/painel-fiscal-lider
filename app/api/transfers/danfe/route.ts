@@ -24,7 +24,7 @@ function providerError(status: number): Error {
 async function providerRequest(method: "GET" | "PUT", path: string, apiKey: string): Promise<Response> {
   return fetch(`${baseUrl}${path}`, {
     method, headers: { "Api-Key": apiKey, Accept: "application/json" },
-    signal: AbortSignal.timeout(8000), redirect: "error",
+    signal: AbortSignal.timeout(8000), redirect: "manual",
   });
 }
 
