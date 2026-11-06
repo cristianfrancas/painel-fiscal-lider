@@ -21,6 +21,9 @@ export async function POST(request: Request): Promise<Response> {
     if (!fiscal.periods.some((item) => item.month === body.month)) {
       return Response.json({ error: "Importe primeiro a SFT desse mês." }, { status: 400 });
     }
+    if (fiscal.balances.some((item) => item.month === body.month && item.filial === body.filial && item.source === "automatic")) {
+      return Response.json({ error: "O saldo anterior deste mês vem automaticamente do resultado do mês anterior." }, { status: 409 });
+    }
     const amount = Math.round(Number(body.amount.replace(",", ".")) * 100);
     if (!Number.isSafeInteger(amount)) return Response.json({ error: "Saldo fora do limite." }, { status: 400 });
     await saveFiscalBalance(body.month, body.filial, amount, user.email);

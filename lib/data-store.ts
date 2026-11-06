@@ -4,7 +4,7 @@ import type { Cancellation } from "@/lib/dashboard";
 import type { FiscalLine, FiscalSummary } from "@/lib/parse-unified-sft";
 import { consolidateModalityErrors, type ModalityError, type SeriesRLine } from "@/lib/modality-errors";
 import { getCfopAlert, type CfopAlert } from "@/lib/cfop-alerts";
-import { agendaGroupClosedAt, agendaGroupForState, branchStates, type AgendaAttachment, type AgendaAttachmentKind, type AgendaGroup, type AgendaPeriod, type AgendaStep } from "@/lib/fiscal-agenda";
+import { agendaGroupClosedAt, agendaGroupForState, branchStates, carriedFiscalBalances, type AgendaAttachment, type AgendaAttachmentKind, type AgendaGroup, type AgendaPeriod, type AgendaStep } from "@/lib/fiscal-agenda";
 import type { NfeKeyRecord } from "@/lib/nfe-keys";
 import { sd2LookupKey, type Sd2ImportInfo, type Sd2OrderContext, type Sd2OrderRecord } from "@/lib/sd2-orders";
 import { datedDocumentIdentity } from "@/lib/transfers";
@@ -113,7 +113,7 @@ export async function saveImport(
 }
 
 export type FiscalPeriod = { month: string; filename: string; importedAt: string; rows: number };
-export type FiscalBalance = { month: string; filial: string; amount: number };
+export type FiscalBalance = { month: string; filial: string; amount: number; source?: "automatic"; previousMonth?: string };
 export type SpedResult = { month: string; filial: string; payable: number; credit: number; cnpj: string; filename: string; objectKey: string | null; importedAt: string };
 export type ReviewedFiscalLine = FiscalLine & { cfopAlert: CfopAlert | null; cfopConfirmed: boolean };
 export type FiscalLinePage = { rows: ReviewedFiscalLine[]; total: number; pendingAlerts: number; monthPendingAlerts: number; page: number; pageSize: number; pages: number; available: boolean };
@@ -192,7 +192,7 @@ export async function getFiscalData(): Promise<{
       env.DB.prepare("SELECT month, filial, amount FROM fiscal_balances").all<FiscalBalance>(),
       env.DB.prepare("SELECT month, filial, payable, credit, cnpj, filename, object_key AS objectKey, imported_at AS importedAt FROM sped_results ORDER BY month DESC, filial").all<SpedResult>(),
     ]);
-    return { summaries: summaryRows.results, periods: periodRows.results, balances: balanceRows.results, spedResults: spedRows.results, storageAvailable: true };
+    return { summaries: summaryRows.results, periods: periodRows.results, balances: carriedFiscalBalances(periodRows.results, summaryRows.results, balanceRows.results), spedResults: spedRows.results, storageAvailable: true };
   } catch (error) {
     console.error("Não foi possível ler a apuração fiscal:", error);
     return { summaries: [], periods: [], balances: [], spedResults: [], storageAvailable: false };

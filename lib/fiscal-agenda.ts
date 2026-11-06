@@ -96,6 +96,28 @@ export function fiscalResult(month: string, filial: string, summaries: FiscalSum
   return balance.amount + total("Entradas", "icms") - total("Saídas", "icms") - total("Entradas", "icmsComplement");
 }
 
+function previousFiscalMonth(month: string): string {
+  const [year, number] = month.split("-").map(Number);
+  return number === 1 ? `${year - 1}-12` : `${year}-${String(number - 1).padStart(2, "0")}`;
+}
+
+export function carriedFiscalBalances(periods: FiscalPeriod[], summaries: FiscalSummary[], saved: FiscalBalance[]): FiscalBalance[] {
+  const balances = [...saved];
+  const months = new Set(periods.map((period) => period.month));
+  for (const month of [...months].sort()) {
+    const previous = previousFiscalMonth(month);
+    if (!months.has(previous)) continue;
+    const filiais = new Set(summaries.filter((row) => row.month === month).map((row) => row.filial));
+    for (const filial of filiais) {
+      if (balances.some((balance) => balance.month === month && balance.filial === filial)) continue;
+      const result = fiscalResult(previous, filial, summaries, balances);
+      if (result === null) continue;
+      balances.push({ month, filial, amount: Math.max(0, result), source: "automatic", previousMonth: previous });
+    }
+  }
+  return balances;
+}
+
 export type AgendaRow = {
   filial: string; name: string; state: string; result: number | null;
   spedMatches: boolean; spedUploaded: boolean; periodClosed: boolean;
