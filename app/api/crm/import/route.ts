@@ -28,7 +28,7 @@ export async function POST(request: Request): Promise<Response> {
       rows.push(value as CrmRow);
     }
     await saveCrmMonth(month, rows, filename, user.email);
-    return Response.json({ ok: true, month, rows: rows.length, message: `Mês ${month.slice(4)}/${month.slice(0, 4)} atualizado com ${rows.length.toLocaleString("pt-BR")} linhas. Os demais meses foram preservados.` }, { headers: { "Cache-Control": "no-store" } });
+    return Response.json({ ok: true, month, rows: rows.length, message: `Mês ${month.slice(4)}/${month.slice(0, 4)} substituído por ${rows.length.toLocaleString("pt-BR")} linhas. Nenhum registro do envio anterior desse mês foi somado; os demais meses foram preservados.` }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     console.error("Falha ao atualizar o CRM:", error);
     return Response.json({ error: "Não foi possível salvar a planilha. Tente novamente." }, { status: 503 });

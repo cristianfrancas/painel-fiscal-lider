@@ -440,7 +440,11 @@ body {
 .crm-table td:first-child { min-width: 60px; }
 .crm-numeric { text-align: right; font-variant-numeric: tabular-nums; }
 .crm-pagination { display: flex; justify-content: flex-end; align-items: center; gap: 13px; margin-top: 15px; font-size: 13px; }
-@media (max-width: 940px) { .crm-chart-grid, .crm-three-col { grid-template-columns: 1fr; } .crm-filters { grid-template-columns: repeat(2,minmax(0,1fr)); } }
+.crm-risk-filters { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 12px; }
+.crm-insight-note { color: var(--muted-foreground); font-size: 13px; line-height: 1.5; }
+.crm-attention-row { background: color-mix(in srgb, #e5a43d 13%, var(--card)); }
+.crm-metric-small { font-size: 16px !important; line-height: 1.35; }
+@media (max-width: 940px) { .crm-chart-grid, .crm-three-col { grid-template-columns: 1fr; } .crm-filters, .crm-risk-filters { grid-template-columns: repeat(2,minmax(0,1fr)); } }
 @media (max-width: 580px) { .crm-intro { align-items: start; flex-direction: column; } .crm-filters, .crm-metrics { grid-template-columns: 1fr 1fr; } .crm-table-actions { width: 100%; } .crm-table-actions input { min-width: 0; } }
 @media (max-width: 410px) { .crm-filters, .crm-metrics { grid-template-columns: 1fr; } .crm-table-actions { flex-wrap: wrap; } }
 
