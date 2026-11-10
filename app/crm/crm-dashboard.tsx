@@ -1,10 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowDownToLine, FileUp, LockKeyhole } from "lucide-react";
+import { ArrowDownToLine, FileUp, LockKeyhole, MessageCircle, NotebookPen, X } from "lucide-react";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { CRM_TABS, analyzeCrm, type CrmTab } from "@/lib/crm-analytics";
 import { crmColumns, crmValue, type CrmColumn } from "@/lib/crm-columns";
+import type { CrmConsideration } from "@/lib/crm-considerations";
 import { parseCrmWorkbook } from "@/lib/crm-import";
 
 type Report = ReturnType<typeof analyzeCrm> & { imports: { month: string; filename: string; rowCount: number; updatedAt: string }[]; storageAvailable: boolean };
@@ -22,13 +23,35 @@ function display(value: unknown, column: CrmColumn): string {
   return String(value);
 }
 
-function CrmTable({ report, tab, page, onPage }: { report: Report; tab: CrmTab; page: number; onPage: (page: number) => void }) {
+type ConsiderationScope = { fromMonth: string; toMonth: string; branch: string; sellerFilter: string };
+type ConsiderationDialog = { row: Record<string, unknown>; scope: ConsiderationScope; item: CrmConsideration | null };
+const considerationScope = (report: Report): ConsiderationScope => ({
+  fromMonth: report.filters?.de ?? "", toMonth: report.filters?.ate ?? "",
+  branch: report.filters?.filial ?? "", sellerFilter: report.filters?.vendedor ?? "",
+});
+const considerationIdentity = (seller: string, scope: ConsiderationScope) => JSON.stringify([seller, scope.fromMonth, scope.toMonth, scope.branch, scope.sellerFilter]);
+const commentIdentity = (item: CrmConsideration) => considerationIdentity(item.seller, item);
+
+function CrmTable({ report, tab, page, onPage, comments, onOpen, onList }: {
+  report: Report; tab: CrmTab; page: number; onPage: (page: number) => void;
+  comments: Map<string, CrmConsideration>; onOpen: (row: Record<string, unknown>) => void; onList: () => void;
+}) {
   const columns = crmColumns(tab, report.selectedMonths ?? []);
   if (!columns.length) return null;
   return <section className="surface-card crm-table-card">
-    <div className="surface-heading"><div><p className="section-eyebrow">{integer.format(report.table.total)} REGISTROS</p><h3>{CRM_TABS.find((item) => item.id === tab)?.label}</h3></div><span className="surface-note">Página {report.table.page} de {report.table.pages}</span></div>
-    <div className="crm-table-scroll"><table className="toolbox-table crm-table"><thead><tr>{columns.map((column) => <th key={column.key}>{column.label}</th>)}</tr></thead><tbody>
-      {report.table.rows.map((row, index) => <tr key={`${page}-${index}`}>{columns.map((column) => <td key={column.key} className={column.kind === "money" || column.kind === "number" || column.kind === "percent" ? "crm-numeric" : ""}>{display(crmValue(row, column.key), column)}</td>)}</tr>)}
+    <div className="surface-heading"><div><p className="section-eyebrow">{integer.format(report.table.total)} REGISTROS</p><div className="crm-table-title"><h3>{CRM_TABS.find((item) => item.id === tab)?.label}</h3>{tab === "ranking" && <button type="button" className="toolbox-action crm-my-comments" onClick={onList}><MessageCircle size={15} /> Meus comentários</button>}</div></div><span className="surface-note">Página {report.table.page} de {report.table.pages}</span></div>
+    <div className="crm-table-scroll"><table className="toolbox-table crm-table"><thead><tr>{columns.map((column) => <th key={column.key}>{column.label}</th>)}{tab === "ranking" && <th>Considerações</th>}</tr></thead><tbody>
+      {report.table.rows.map((row, index) => {
+        const comment = tab === "ranking" ? comments.get(considerationIdentity(String(row.vendedor), considerationScope(report))) : null;
+        return <tr key={`${page}-${index}`} className={tab === "ranking" ? "crm-comment-row" : undefined} tabIndex={tab === "ranking" ? 0 : undefined}
+          title={tab === "ranking" ? comment?.comment ?? "Clique para adicionar uma consideração" : undefined}
+          aria-label={tab === "ranking" ? `${String(row.vendedor)}. ${comment ? `Consideração: ${comment.comment}` : "Adicionar consideração"}` : undefined}
+          onClick={tab === "ranking" ? () => onOpen(row) : undefined}
+          onKeyDown={tab === "ranking" ? (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onOpen(row); } } : undefined}>
+          {columns.map((column) => <td key={column.key} className={column.kind === "money" || column.kind === "number" || column.kind === "percent" ? "crm-numeric" : ""}>{display(crmValue(row, column.key), column)}</td>)}
+          {tab === "ranking" && <td className="crm-comment-cell"><span className={comment ? "crm-comment-indicator saved" : "crm-comment-indicator"}><NotebookPen size={14} />{comment ? "Ver comentário" : "Adicionar"}</span></td>}
+        </tr>;
+      })}
     </tbody></table></div>
     {!report.table.rows.length && <p className="toolbox-muted mt-4">Nenhum resultado para os filtros selecionados.</p>}
     {report.table.pages > 1 && <div className="crm-pagination"><button type="button" className="toolbox-action" disabled={page <= 1} onClick={() => onPage(page - 1)}>Anterior</button><span>{report.table.page} / {report.table.pages}</span><button type="button" className="toolbox-action" disabled={page >= report.table.pages} onClick={() => onPage(page + 1)}>Próxima</button></div>}
@@ -52,6 +75,67 @@ export function CrmDashboard({ isOwner, userEmail, canAccessFiscal, canAccessToo
   const [uploading, setUploading] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [signingOut, setSigningOut] = useState(false);
+  const [comments, setComments] = useState<CrmConsideration[]>([]);
+  const [commentsError, setCommentsError] = useState("");
+  const [commentDialog, setCommentDialog] = useState<ConsiderationDialog | null>(null);
+  const [commentListOpen, setCommentListOpen] = useState(false);
+  const [commentDraft, setCommentDraft] = useState("");
+  const [savingComment, setSavingComment] = useState(false);
+  const [commentFeedback, setCommentFeedback] = useState("");
+
+  const commentsByRow = useMemo(() => new Map(comments.map((item) => [commentIdentity(item), item])), [comments]);
+  useEffect(() => {
+    let active = true;
+    fetch("/api/crm/considerations", { cache: "no-store" }).then(async (response) => {
+      const data = await response.json() as { items?: CrmConsideration[]; error?: string };
+      if (!response.ok) throw new Error(data.error || "Não foi possível carregar suas considerações.");
+      if (active) setComments(data.items ?? []);
+    }).catch((issue) => { if (active) setCommentsError((issue as Error).message); });
+    return () => { active = false; };
+  }, []);
+  useEffect(() => {
+    if (!commentDialog && !commentListOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => { if (event.key === "Escape") { setCommentDialog(null); setCommentListOpen(false); } };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [commentDialog, commentListOpen]);
+
+  function openComment(row: Record<string, unknown>) {
+    if (!report) return;
+    const scope = considerationScope(report);
+    const item = commentsByRow.get(considerationIdentity(String(row.vendedor), scope)) ?? null;
+    setCommentDialog({ row, scope, item }); setCommentDraft(item?.comment ?? ""); setCommentFeedback("");
+  }
+
+  function openSavedComment(item: CrmConsideration) {
+    setCommentListOpen(false);
+    setCommentDialog({ row: item.snapshot, scope: item, item });
+    setCommentDraft(item.comment); setCommentFeedback("");
+  }
+
+  async function saveComment() {
+    if (!commentDialog || savingComment || !commentDraft.trim()) return;
+    setSavingComment(true); setCommentFeedback("");
+    try {
+      const response = await fetch("/api/crm/considerations", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ seller: commentDialog.row.vendedor, ...commentDialog.scope, comment: commentDraft }) });
+      const data = await response.json() as { item?: CrmConsideration; error?: string };
+      if (!response.ok || !data.item) throw new Error(data.error || "Não foi possível salvar a consideração.");
+      const item = data.item;
+      setComments((current) => [item, ...current.filter((existing) => existing.key !== item.key)]);
+      setCommentDialog({ row: item.snapshot, scope: item, item });
+      setCommentDraft(item.comment); setCommentFeedback("Consideração salva.");
+    } catch (issue) { setCommentFeedback((issue as Error).message); }
+    finally { setSavingComment(false); }
+  }
+
+  function whatsappLink(item: CrmConsideration): string {
+    const columns = crmColumns("ranking");
+    const metrics = columns.map((column) => `${column.label}: ${display(crmValue(item.snapshot, column.key), column)}`).join("\n");
+    const period = `${monthLabel(item.fromMonth)} a ${monthLabel(item.toMonth)}`;
+    const message = `CRM · Ranking Vendedores\nPeríodo: ${period}\nFilial: ${item.branch || "Todas"}\n${metrics}\n\nConsideração: ${item.comment}`;
+    return `https://wa.me/?text=${encodeURIComponent(message)}`;
+  }
 
   const params = useMemo(() => {
     const p = new URLSearchParams({ aba: tab, pagina: String(page) });
@@ -119,7 +203,8 @@ export function CrmDashboard({ isOwner, userEmail, canAccessFiscal, canAccessToo
       {(tab === "executivo" || tab === "vendedores" || tab === "individual") && totals && <div className="crm-metrics">
         {[ ["Faturamento", brl.format(totals.faturamento)], ["Clientes", integer.format(totals.clientes)], ["Pedidos", integer.format(totals.pedidos)], ["Ticket médio", brl.format(totals.ticketMedio)], ["Ativos", integer.format(totals.ativos)], ["Atenção", integer.format(totals.atencao)], ["Inativos", integer.format(totals.inativos)], ["Novos " + (report.filters?.ate?.slice(0,4) || ""), integer.format(totals.novos)], ["Recuperados recentes", integer.format(totals.recuperados)] ].map(([label,value]) => <div className="metric-card" key={label}><p className="metric-label">{label}</p><p className="metric-value">{value}</p></div>)}
       </div>}
-      {tab !== "executivo" && <CrmTable report={report} tab={tab} page={page} onPage={setPage} />}
+      {tab === "ranking" && commentsError && <p className="upload-error" role="alert">{commentsError}</p>}
+      {tab !== "executivo" && <CrmTable report={report} tab={tab} page={page} onPage={setPage} comments={commentsByRow} onOpen={openComment} onList={() => setCommentListOpen(true)} />}
       {(tab === "executivo" || tab === "vendedores" || tab === "individual") && <div className="crm-chart-grid"><section className="surface-card"><div className="surface-heading"><h3>Evolução mensal</h3></div><div className="crm-chart"><ResponsiveContainer width="100%" height="100%"><AreaChart data={report.trend}><defs><linearGradient id="crmFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#4da4eb" stopOpacity={0.5} /><stop offset="100%" stopColor="#4da4eb" stopOpacity={0.02} /></linearGradient></defs><CartesianGrid stroke="#375574" strokeDasharray="3 5" /><XAxis dataKey="mes" tickFormatter={(value: string) => value.slice(4)+"/"+value.slice(2,4)} stroke="#9db4cc" fontSize={11} /><YAxis tickFormatter={(value: number) => `${Math.round(value/1_000_000)} mi`} stroke="#9db4cc" fontSize={11} /><Tooltip formatter={(value) => brl.format(Number(value ?? 0))} labelFormatter={(value) => monthLabel(String(value))} /><Area type="monotone" dataKey="faturamento" stroke="#4da4eb" strokeWidth={2} fill="url(#crmFill)" /></AreaChart></ResponsiveContainer></div></section>
         <section className="surface-card"><div className="surface-heading"><h3>Comparativo anual</h3></div>{comparison && <div className="crm-comparison"><div><small>Jan–{String(comparison.ateMes).padStart(2,"0")}/{comparison.anoAnterior}</small><strong>{brl.format(comparison.anterior)}</strong></div><div><small>Jan–{String(comparison.ateMes).padStart(2,"0")}/{comparison.anoAtual}</small><strong>{brl.format(comparison.atual)}</strong></div><div><small>Crescimento</small><strong className={comparison.crescimento !== null && comparison.crescimento < 0 ? "crm-negative" : "crm-positive"}>{comparison.crescimento === null ? "—" : percent.format(comparison.crescimento)}</strong></div></div>}</section></div>}
       {tab === "vendedores" && report.sellerHighlights && <div className="crm-metrics">
@@ -129,5 +214,8 @@ export function CrmDashboard({ isOwner, userEmail, canAccessFiscal, canAccessToo
       {tab === "individual" && !seller && <p className="storage-warning">Selecione um vendedor no filtro para abrir o painel individual.</p>}
       {loading && <p className="surface-note">Atualizando resultados…</p>}
     </>}
-  </main></div>;
+  </main>
+    {commentListOpen && <div className="crm-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setCommentListOpen(false); }}><section className="crm-modal" role="dialog" aria-modal="true" aria-label="Meus comentários"><div className="crm-modal-heading"><div><p className="section-eyebrow">CONSIDERAÇÕES</p><h3>Meus comentários</h3></div><button type="button" className="crm-modal-close" aria-label="Fechar" onClick={() => setCommentListOpen(false)}><X size={18} /></button></div>{comments.length ? <div className="crm-comment-list">{comments.map((item) => <button type="button" key={item.key} onClick={() => openSavedComment(item)}><strong>{item.seller}</strong><span>{monthLabel(item.fromMonth)} a {monthLabel(item.toMonth)} · {item.branch || "Todas as filiais"}{item.sellerFilter ? " · Filtro individual" : ""}</span><p>{item.comment}</p></button>)}</div> : <p className="toolbox-muted">Nenhum comentário salvo ainda.</p>}</section></div>}
+    {commentDialog && <div className="crm-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setCommentDialog(null); }}><section className="crm-modal" role="dialog" aria-modal="true" aria-label={`Considerações sobre ${String(commentDialog.row.vendedor)}`}><div className="crm-modal-heading"><div><p className="section-eyebrow">RANKING VENDEDORES · CONSIDERAÇÕES</p><h3>{String(commentDialog.row.vendedor)}</h3><p className="surface-note">{monthLabel(commentDialog.scope.fromMonth)} a {monthLabel(commentDialog.scope.toMonth)} · {commentDialog.scope.branch || "Todas as filiais"}</p></div><button type="button" className="crm-modal-close" aria-label="Fechar" onClick={() => setCommentDialog(null)}><X size={18} /></button></div><div className="crm-comment-metrics">{crmColumns("ranking").map((column) => <div key={column.key}><span>{column.label}</span><strong>{display(crmValue(commentDialog.row, column.key), column)}</strong></div>)}</div><label className="crm-comment-label" htmlFor="crm-comment-text">Sua consideração</label><textarea id="crm-comment-text" value={commentDraft} onChange={(event) => setCommentDraft(event.target.value)} maxLength={2000} rows={5} placeholder="Escreva sua análise sobre este vendedor neste período..." /><div className="crm-comment-footer"><span className="surface-note">{commentDraft.length}/2.000 caracteres</span><div><button type="button" className="primary-button" disabled={!commentDraft.trim() || savingComment} onClick={() => void saveComment()}>{savingComment ? "Salvando…" : "Salvar comentário"}</button>{commentDialog.item && <a className="toolbox-action crm-whatsapp-link" href={whatsappLink(commentDialog.item)} target="_blank" rel="noopener noreferrer">Compartilhar no WhatsApp</a>}</div></div>{commentFeedback && <p className={commentFeedback === "Consideração salva." ? "upload-success" : "upload-error"} role="status">{commentFeedback}</p>}</section></div>}
+  </div>;
 }

@@ -342,3 +342,16 @@ export const crmMonths = sqliteTable("crm_months", {
   updatedAt: text("updated_at").notNull(),
   updatedBy: text("updated_by").notNull(),
 });
+
+export const crmConsiderations = sqliteTable("crm_considerations", {
+  key: text("key").primaryKey(),
+  username: text("username").notNull(),
+  seller: text("seller").notNull(),
+  fromMonth: text("from_month").notNull(),
+  toMonth: text("to_month").notNull(),
+  branch: text("branch").notNull(),
+  sellerFilter: text("seller_filter").notNull(),
+  comment: text("comment").notNull(),
+  snapshot: text("snapshot").notNull(),
+  updatedAt: text("updated_at").notNull(),
+}, (table) => [index("idx_crm_considerations_username").on(table.username)]);
