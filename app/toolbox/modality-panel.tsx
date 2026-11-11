@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AlertTriangle, Check, Copy, Download, FileSpreadsheet, Search, Upload } from "lucide-react";
 import { brl, integer, monthLabel } from "@/lib/dashboard";
-import { buildModalityScripts } from "@/lib/sd2-orders";
+import { buildModalityScripts, sd2LookupKey } from "@/lib/sd2-orders";
 import type { ModalityData } from "@/lib/data-store";
 
 type Props = { data: ModalityData; branches: Record<string, string>; fiscalMonths: string[]; isOwner: boolean };
@@ -31,9 +31,11 @@ export function ModalityPanel({ data, branches, fiscalMonths, isOwner }: Props) 
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [copied, setCopied] = useState("");
   const period = data.periods.find((item) => item.month === month);
+  const ordersFor = (item: ModalityData["alerts"][number]) =>
+    data.sd2.ordersByDocument[sd2LookupKey(item.filial, item.serie, item.documento)] ?? [];
   const filtered = data.alerts.filter((item) =>
     item.month === month && (filial === "all" || item.filial === filial) &&
-    (!query || `${item.documento} ${item.cliente} ${item.cfops.join(" ")}`.toLocaleLowerCase("pt-BR").includes(query.trim().toLocaleLowerCase("pt-BR"))));
+    (!query || `${item.documento} ${ordersFor(item).join(" ")} ${item.cliente} ${item.cfops.join(" ")}`.toLocaleLowerCase("pt-BR").includes(query.trim().toLocaleLowerCase("pt-BR"))));
   const scripts = useMemo(() => buildModalityScripts(data.alerts, data.sd2.ordersByDocument, branches, month), [data.alerts, data.sd2.ordersByDocument, branches, month]);
   const allScriptsReady = scripts.length > 0 && scripts.every((script) => Boolean(script.text));
 
@@ -71,11 +73,12 @@ export function ModalityPanel({ data, branches, fiscalMonths, isOwner }: Props) 
         <div className="mt-4 flex flex-wrap items-end gap-3">
           <div><label className="filter-label" htmlFor="modality-month">Mês de entrada</label><select id="modality-month" className="clear-input" value={month} onChange={(event) => setMonth(event.target.value)}>{months.map((value) => <option key={value} value={value}>{monthLabel(value)}</option>)}</select></div>
           <div><label className="filter-label" htmlFor="modality-branch">Filial</label><select id="modality-branch" className="clear-input" value={filial} onChange={(event) => setFilial(event.target.value)}><option value="all">Todas as filiais</option>{Object.entries(branches).map(([code, name]) => <option key={code} value={code}>{code} · {name}</option>)}</select></div>
-          <label className="search-box min-w-60"><Search size={16} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar NF, cliente ou CFOP" aria-label="Buscar erro de modalidade" /></label>
+          <label className="search-box min-w-60"><Search size={16} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar NF, pedido, cliente ou CFOP" aria-label="Buscar erro de modalidade" /></label>
         </div>
         {!period ? <p className="storage-warning mt-4" role="status">Este mês foi importado antes da criação desta conferência. Reenvie a SFT completa do mês para carregar as linhas da série R.</p> : <>
           <div className="my-4 flex flex-wrap items-center gap-3"><span className="admin-badge"><AlertTriangle size={15} /> {integer.format(filtered.length)} documento(s) em alerta</span><span className="toolbox-muted">{integer.format(period.rows)} linha(s) de série R guardada(s) neste mês · {period.filename}</span></div>
-          <div className="admin-table-scroll"><table className="toolbox-table"><thead><tr><th>Filial</th><th>NF / Série</th><th>Entrada</th><th>Emissão</th><th>Cliente</th><th>CFOPs</th><th>Linhas com ICMS</th><th className="text-right">Valor ICMS consolidado</th></tr></thead><tbody>{filtered.map((item) => <tr key={item.key} className="bg-amber-100 text-amber-950 dark:bg-amber-900/40 dark:text-amber-50"><td><strong>{item.filial} · {branches[item.filial] ?? item.filial}</strong></td><td className="font-semibold">{item.documento} / R</td><td>{dateLabel(item.dataEntrada)}</td><td>{dateLabel(item.dataEmissao)}</td><td>{item.cliente || "—"}</td><td>{item.cfops.join(", ") || "—"}</td><td>{integer.format(item.lines)}</td><td className="text-right font-semibold tabular-nums">{money(item.icms)}{item.icms === 0 && <small className="block font-normal">Linhas opostas somam {money(item.icmsAbsolute)} em valores absolutos</small>}</td></tr>)}</tbody></table></div>
+          <p className="toolbox-muted mb-2">Pedido conforme a última SD2 importada; “—” indica que não foi localizado.</p>
+          <div className="admin-table-scroll"><table className="toolbox-table"><thead><tr><th>Filial</th><th>NF / Série</th><th>Pedido</th><th>Entrada</th><th>Emissão</th><th>Cliente</th><th>CFOPs</th><th>Linhas com ICMS</th><th className="text-right">Valor ICMS consolidado</th></tr></thead><tbody>{filtered.map((item) => <tr key={item.key} className="bg-amber-100 text-amber-950 dark:bg-amber-900/40 dark:text-amber-50"><td><strong>{item.filial} · {branches[item.filial] ?? item.filial}</strong></td><td className="font-semibold">{item.documento} / R</td><td className="font-semibold">{ordersFor(item).join(", ") || "—"}</td><td>{dateLabel(item.dataEntrada)}</td><td>{dateLabel(item.dataEmissao)}</td><td>{item.cliente || "—"}</td><td>{item.cfops.join(", ") || "—"}</td><td>{integer.format(item.lines)}</td><td className="text-right font-semibold tabular-nums">{money(item.icms)}{item.icms === 0 && <small className="block font-normal">Linhas opostas somam {money(item.icmsAbsolute)} em valores absolutos</small>}</td></tr>)}</tbody></table></div>
           {!filtered.length && <p className="empty-note">Nenhum documento não cancelado da série R com Valor ICMS diferente de zero para estes filtros.</p>}
         </>}
       </>}
