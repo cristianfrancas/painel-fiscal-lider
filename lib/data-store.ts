@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import seed from "@/data/seed.json";
-import type { Cancellation } from "@/lib/dashboard";
+import { isActiveCancellation, type Cancellation } from "@/lib/dashboard";
 import type { FiscalLine, FiscalSummary } from "@/lib/parse-unified-sft";
 import { consolidateModalityErrors, type ModalityError, type SeriesRLine } from "@/lib/modality-errors";
 import { getCfopAlert, type CfopAlert } from "@/lib/cfop-alerts";
@@ -50,11 +50,56 @@ export async function getMergedRecords(): Promise<{
   }
 }
 
+export type CancellationExclusion = {
+  key: string;
+  record: Pick<Cancellation, "filial" | "nomeFilial" | "documento" | "serie" | "dataCancelamento">;
+  excludedAt: string;
+};
+
+export async function getCancellationView(): Promise<{
+  records: Cancellation[];
+  exclusions: CancellationExclusion[];
+  storageAvailable: boolean;
+}> {
+  const merged = await getMergedRecords();
+  if (!merged.storageAvailable || !env.DB) return { records: [], exclusions: [], storageAvailable: false };
+  try {
+    const result = await env.DB.prepare("SELECT key, payload, excluded_at AS excludedAt FROM cancellation_exclusions ORDER BY excluded_at DESC")
+      .all<{ key: string; payload: string; excludedAt: string }>();
+    const keys = new Set(result.results.map((row) => row.key));
+    return {
+      records: merged.records.filter((record) => !keys.has(record.chave)),
+      exclusions: result.results.map((row) => ({ key: row.key, record: JSON.parse(row.payload) as CancellationExclusion["record"], excludedAt: row.excludedAt })),
+      storageAvailable: true,
+    };
+  } catch (error) {
+    console.error("Não foi possível ler as exclusões de cancelamentos:", error);
+    return { records: [], exclusions: [], storageAvailable: false };
+  }
+}
+
+export async function excludeCancellation(key: string, user: string): Promise<boolean> {
+  if (!env.DB) throw new Error("Banco de dados indisponível.");
+  const merged = await getMergedRecords();
+  if (!merged.storageAvailable) throw new Error("Base de cancelamentos indisponível.");
+  const record = merged.records.find((item) => item.chave === key && isActiveCancellation(item));
+  if (!record) return false;
+  await env.DB.prepare("INSERT INTO cancellation_exclusions (key, payload, excluded_at, excluded_by) VALUES (?, ?, ?, ?) ON CONFLICT(key) DO NOTHING")
+    .bind(key, JSON.stringify({ filial: record.filial, nomeFilial: record.nomeFilial, documento: record.documento, serie: record.serie, dataCancelamento: record.dataCancelamento }), new Date().toISOString(), user).run();
+  return true;
+}
+
+export async function restoreCancellation(key: string): Promise<void> {
+  if (!env.DB) throw new Error("Banco de dados indisponível.");
+  await env.DB.prepare("DELETE FROM cancellation_exclusions WHERE key = ?").bind(key).run();
+}
+
 export async function clearCancellationData(): Promise<void> {
   if (!env.DB) throw new Error("Banco de dados indisponível.");
   await env.DB.batch([
     env.DB.prepare("DELETE FROM uploaded_documents"),
     env.DB.prepare("DELETE FROM imports"),
+    env.DB.prepare("DELETE FROM cancellation_exclusions"),
     env.DB.prepare(
       "INSERT INTO site_state (key, value) VALUES ('data_cleared', '1') ON CONFLICT(key) DO UPDATE SET value = '1'",
     ),

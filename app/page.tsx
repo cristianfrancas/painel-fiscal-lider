@@ -2,7 +2,7 @@ import { redirect } from "next/navigation";
 import { chatGPTSignOutPath, getChatGPTUser } from "@/app/chatgpt-auth";
 import { isOwner } from "@/lib/access";
 import { isActiveCancellation, makePublicData, type QueryRecord } from "@/lib/dashboard";
-import { branches, getMergedRecords } from "@/lib/data-store";
+import { branches, getCancellationView } from "@/lib/data-store";
 import { getViewerSession } from "@/lib/viewer-auth";
 import { PublicDashboard } from "./public-dashboard";
 
@@ -14,7 +14,7 @@ export default async function Home() {
   const viewer = owner ? null : await getViewerSession();
   if (!owner && !viewer) redirect("/entrar");
   if (viewer?.mustChangePassword) redirect("/trocar-senha");
-  const { records, storageAvailable } = await getMergedRecords();
+  const { records, exclusions, storageAvailable } = await getCancellationView();
   const data = makePublicData(records, branches);
   const queryRecords: QueryRecord[] = records.filter(isActiveCancellation).map((record) => ({
     chave: record.chave,
@@ -31,7 +31,7 @@ export default async function Home() {
     codigosItens: record.codigosItens,
     itensDetalhe: record.itensDetalhe,
   }));
-  return <PublicDashboard data={data} records={queryRecords} storageAvailable={storageAvailable}
+  return <PublicDashboard data={data} records={queryRecords} exclusions={owner ? exclusions : []} storageAvailable={storageAvailable}
     isOwner={owner} canAccessFiscal={owner || Boolean(viewer?.fiscalAccess)} canAccessToolbox={owner || Boolean(viewer?.toolboxAccess)} canAccessCrm={owner || Boolean(viewer?.crmAccess)} canAccessTransfers={owner || Boolean(viewer?.transfersAccess)}
     userEmail={owner ? chatGPTUser!.email : viewer!.username} signOutPath={owner ? chatGPTSignOutPath("/") : ""} />;
 }

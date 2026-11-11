@@ -2,7 +2,8 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowLeftRight, BadgeDollarSign, Download, LayoutDashboard, LockKeyhole, Search, UsersRound, Wrench } from "lucide-react";
+import { ArrowLeftRight, BadgeDollarSign, Download, LayoutDashboard, LockKeyhole, Search, Trash2, UsersRound, Wrench } from "lucide-react";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import {
   Tabs,
   TabsContent,
@@ -34,6 +35,7 @@ import {
   type QueryRecord,
 } from "@/lib/dashboard";
 import { makeQueryGroups } from "@/lib/query";
+import type { CancellationExclusion } from "@/lib/data-store";
 
 type Totals = { documentos: number; itens: number; valor: number };
 const empty = (): Totals => ({ documentos: 0, itens: 0, valor: 0 });
@@ -108,9 +110,10 @@ function csvNfeKey(value: string): string {
   return /^\d{44}$/.test(value) ? `"=""${value}"""` : csvField(value);
 }
 
-export function PublicDashboard({ data, records, storageAvailable, isOwner, canAccessFiscal, canAccessToolbox, canAccessCrm, canAccessTransfers, userEmail, signOutPath }: {
+export function PublicDashboard({ data, records, exclusions, storageAvailable, isOwner, canAccessFiscal, canAccessToolbox, canAccessCrm, canAccessTransfers, userEmail, signOutPath }: {
   data: PublicData;
   records: QueryRecord[];
+  exclusions: CancellationExclusion[];
   storageAvailable: boolean;
   isOwner: boolean;
   canAccessFiscal: boolean;
@@ -132,6 +135,29 @@ export function PublicDashboard({ data, records, storageAvailable, isOwner, canA
   const [queryPage, setQueryPage] = useState(0);
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState("");
+  const [exclusionTarget, setExclusionTarget] = useState<{ action: "exclude" | "restore"; key: string; label: string } | null>(null);
+  const [exclusionBusy, setExclusionBusy] = useState(false);
+  const [exclusionError, setExclusionError] = useState("");
+
+  async function changeCancellationExclusion() {
+    if (!exclusionTarget || !isOwner) return;
+    setExclusionBusy(true);
+    setExclusionError("");
+    try {
+      const response = await fetch("/api/cancellations/exclusions", {
+        method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: exclusionTarget.action, key: exclusionTarget.key }),
+      });
+      const result = await response.json() as { error?: string };
+      if (!response.ok) throw new Error(result.error || "Não foi possível atualizar o documento.");
+      setExclusionTarget(null);
+      router.refresh();
+    } catch (error) {
+      setExclusionError(error instanceof Error ? error.message : "Não foi possível atualizar o documento.");
+    } finally {
+      setExclusionBusy(false);
+    }
+  }
 
   async function signOutViewer() {
     setSigningOut(true);
@@ -459,6 +485,7 @@ export function PublicDashboard({ data, records, storageAvailable, isOwner, canA
             </section>
           </TabsContent>
           <TabsContent value="consulta" className="space-y-5">
+            {isOwner && exclusionError && <p className="upload-error" role="alert">{exclusionError}</p>}
             <section className="surface-card">
               <div className="surface-heading">
                 <div><p className="section-eyebrow">PESQUISA DE CANCELAMENTOS</p><h3>Filtre as notas fiscais</h3></div>
@@ -480,7 +507,7 @@ export function PublicDashboard({ data, records, storageAvailable, isOwner, canA
               </div>
               <div className="admin-table-scroll">
                 <Table>
-                  <TableHeader><TableRow><TableHead>Filial</TableHead><TableHead>NF / Série</TableHead><TableHead>Emissão</TableHead><TableHead>Cancelamento</TableHead><TableHead>Chave NF-e</TableHead><TableHead className="text-right">Item nº</TableHead><TableHead>Item (código)</TableHead><TableHead className="text-right">Valor da NF</TableHead></TableRow></TableHeader>
+                  <TableHeader><TableRow><TableHead>Filial</TableHead><TableHead>NF / Série</TableHead><TableHead>Emissão</TableHead><TableHead>Cancelamento</TableHead><TableHead>Chave NF-e</TableHead><TableHead className="text-right">Item nº</TableHead><TableHead>Item (código)</TableHead><TableHead className="text-right">Valor da NF</TableHead>{isOwner && <TableHead>Ação</TableHead>}</TableRow></TableHeader>
                   <TableBody>
                     {!invalidRange && queryVisible.flatMap(({ record, rows }) => rows.map((row, index) => (
                       <TableRow key={row.key}>
@@ -492,6 +519,7 @@ export function PublicDashboard({ data, records, storageAvailable, isOwner, canA
                         <TableCell className="text-right">{row.numero ?? "—"}</TableCell>
                         <TableCell className="query-item-cell">{row.codigo ?? "Não disponível"}</TableCell>
                         <TableCell className="text-right">{index === 0 ? brl.format(record.valorCancelado) : "—"}</TableCell>
+                        {isOwner && <TableCell>{index === 0 && <button type="button" className="inline-flex items-center gap-1 text-red-600 hover:underline" onClick={() => setExclusionTarget({ action: "exclude", key: record.chave, label: `${record.nomeFilial} · NF ${record.documento} / ${record.serie}` })}><Trash2 size={14} /> Excluir NF</button>}</TableCell>}
                       </TableRow>
                     )))}
                   </TableBody>
@@ -500,8 +528,10 @@ export function PublicDashboard({ data, records, storageAvailable, isOwner, canA
               {!invalidRange && !queryResults.length && <p className="empty-note mt-4"><Search size={16} className="inline-block mr-1" /> Nenhuma NF encontrada para estes filtros.</p>}
               {!invalidRange && queryResults.length > queryPageSize && <div className="pagination"><span>Página {effectiveQueryPage + 1} de {Math.ceil(queryResults.length / queryPageSize)}</span><div><button disabled={effectiveQueryPage === 0} onClick={() => setQueryPage(effectiveQueryPage - 1)}>Anterior</button><button disabled={(effectiveQueryPage + 1) * queryPageSize >= queryResults.length} onClick={() => setQueryPage(effectiveQueryPage + 1)}>Próxima</button></div></div>}
             </section>
+            {isOwner && exclusions.length > 0 && <section className="surface-card"><details><summary className="cursor-pointer font-semibold">Documentos excluídos ({exclusions.length})</summary><p className="query-note">Esses documentos ficam fora do painel, da consulta e da exportação, inclusive após novo envio da SFT.</p><div className="mt-3 space-y-2">{exclusions.map((item) => <div key={item.key} className="flex flex-wrap items-center justify-between gap-3 border-b py-2"><span>{item.record.nomeFilial} · NF {item.record.documento} / {item.record.serie} · {dateLabel(item.record.dataCancelamento)}</span><button type="button" className="admin-link" onClick={() => setExclusionTarget({ action: "restore", key: item.key, label: `${item.record.nomeFilial} · NF ${item.record.documento} / ${item.record.serie}` })}>Restaurar</button></div>)}</div></details></section>}
           </TabsContent>
         </Tabs>
+        {isOwner && <AlertDialog open={Boolean(exclusionTarget)} onOpenChange={(open) => { if (!open && !exclusionBusy) setExclusionTarget(null); }}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>{exclusionTarget?.action === "restore" ? "Restaurar documento?" : "Excluir documento dos Cancelamentos?"}</AlertDialogTitle><AlertDialogDescription>{exclusionTarget?.label}. {exclusionTarget?.action === "restore" ? "Ele voltará ao painel, à consulta e à exportação se ainda estiver na base." : "Todos os itens desta NF sairão do painel, da consulta e da exportação. A SFT e as demais funções do site continuarão intactas. Você poderá restaurar este documento aqui depois."}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel disabled={exclusionBusy}>Cancelar</AlertDialogCancel><AlertDialogAction variant={exclusionTarget?.action === "exclude" ? "destructive" : "default"} disabled={exclusionBusy} onClick={() => void changeCancellationExclusion()}>{exclusionBusy ? "Salvando…" : exclusionTarget?.action === "restore" ? "Restaurar" : "Excluir NF"}</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>}
       </main>
     </div>
   );

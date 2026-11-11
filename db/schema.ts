@@ -7,6 +7,13 @@ export const uploadedDocuments = sqliteTable("uploaded_documents", {
   updatedAt: text("updated_at").notNull(),
 });
 
+export const cancellationExclusions = sqliteTable("cancellation_exclusions", {
+  key: text("key").primaryKey(),
+  payload: text("payload").notNull(),
+  excludedAt: text("excluded_at").notNull(),
+  excludedBy: text("excluded_by").notNull(),
+});
+
 export const imports = sqliteTable("imports", {
   id: text("id").primaryKey(),
   filename: text("filename").notNull(),

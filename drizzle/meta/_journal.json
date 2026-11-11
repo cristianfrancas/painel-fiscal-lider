@@ -204,6 +204,13 @@
       "when": 1794321098423,
       "tag": "0028_futuristic_tinkerer",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "6",
+      "when": 1794404929026,
+      "tag": "0029_boring_jackal",
+      "breakpoints": true
     }
   ]
 }
