@@ -433,6 +433,9 @@ body {
 .crm-comment-footer { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-top: 12px; }
 .crm-comment-footer > div { display: flex; flex-wrap: wrap; gap: 8px; }
 .crm-whatsapp-link { font-size: 13px; }
+.crm-delete-button { color: #b83b39; }
+.crm-delete-confirm { margin-top: 14px; padding: 12px; border: 1px solid #b83b39; border-radius: 8px; }
+.crm-delete-confirm > div { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .crm-comment-list { display: grid; gap: 9px; }
 .crm-comment-list button { width: 100%; padding: 12px; border: 1px solid var(--border); border-radius: 8px; text-align: left; }
 .crm-comment-list button:hover { background: var(--muted); }

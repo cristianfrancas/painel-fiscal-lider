@@ -40,3 +40,10 @@ export async function saveCrmConsideration(username: string, item: Omit<CrmConsi
     .bind(key, username, item.seller, item.fromMonth, item.toMonth, item.branch, item.sellerFilter, item.comment, JSON.stringify(item.snapshot), updatedAt).run();
   return { ...item, key, updatedAt };
 }
+
+export async function deleteCrmConsideration(username: string, key: string): Promise<boolean> {
+  if (!env.DB) throw new Error("Banco de dados indisponível.");
+  const result = await env.DB.prepare("DELETE FROM crm_considerations WHERE username = ? AND key = ?")
+    .bind(username, key).run();
+  return result.meta.changes > 0;
+}

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowDownToLine, FileUp, LockKeyhole, MessageCircle, NotebookPen, X } from "lucide-react";
+import { ArrowDownToLine, FileUp, LockKeyhole, MessageCircle, NotebookPen, Trash2, X } from "lucide-react";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { CRM_TABS, analyzeCrm, type CrmTab } from "@/lib/crm-analytics";
 import { crmColumns, crmValue, type CrmColumn } from "@/lib/crm-columns";
@@ -82,6 +82,8 @@ export function CrmDashboard({ isOwner, userEmail, canAccessFiscal, canAccessToo
   const [commentDraft, setCommentDraft] = useState("");
   const [savingComment, setSavingComment] = useState(false);
   const [commentFeedback, setCommentFeedback] = useState("");
+  const [confirmDeleteComment, setConfirmDeleteComment] = useState(false);
+  const [deletingComment, setDeletingComment] = useState(false);
 
   const commentsByRow = useMemo(() => new Map(comments.map((item) => [commentIdentity(item), item])), [comments]);
   useEffect(() => {
@@ -104,13 +106,13 @@ export function CrmDashboard({ isOwner, userEmail, canAccessFiscal, canAccessToo
     if (!report) return;
     const scope = considerationScope(report);
     const item = commentsByRow.get(considerationIdentity(String(row.vendedor), scope)) ?? null;
-    setCommentDialog({ row, scope, item }); setCommentDraft(item?.comment ?? ""); setCommentFeedback("");
+    setCommentDialog({ row, scope, item }); setCommentDraft(item?.comment ?? ""); setCommentFeedback(""); setConfirmDeleteComment(false);
   }
 
   function openSavedComment(item: CrmConsideration) {
     setCommentListOpen(false);
     setCommentDialog({ row: item.snapshot, scope: item, item });
-    setCommentDraft(item.comment); setCommentFeedback("");
+    setCommentDraft(item.comment); setCommentFeedback(""); setConfirmDeleteComment(false);
   }
 
   async function saveComment() {
@@ -127,6 +129,21 @@ export function CrmDashboard({ isOwner, userEmail, canAccessFiscal, canAccessToo
       setCommentDraft(item.comment); setCommentFeedback("Consideração salva.");
     } catch (issue) { setCommentFeedback((issue as Error).message); }
     finally { setSavingComment(false); }
+  }
+
+  async function deleteComment() {
+    const item = commentDialog?.item;
+    if (!item || deletingComment || !confirmDeleteComment) return;
+    setDeletingComment(true); setCommentFeedback("");
+    try {
+      const response = await fetch("/api/crm/considerations", { method: "DELETE", credentials: "same-origin",
+        headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: item.key }) });
+      const data = await response.json() as { error?: string };
+      if (!response.ok) throw new Error(data.error || "Não foi possível excluir o comentário.");
+      setComments((current) => current.filter((existing) => existing.key !== item.key));
+      setCommentDialog(null); setConfirmDeleteComment(false); setCommentDraft("");
+    } catch (issue) { setCommentFeedback((issue as Error).message); }
+    finally { setDeletingComment(false); }
   }
 
   function whatsappLink(item: CrmConsideration): string {
@@ -216,6 +233,6 @@ export function CrmDashboard({ isOwner, userEmail, canAccessFiscal, canAccessToo
     </>}
   </main>
     {commentListOpen && <div className="crm-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setCommentListOpen(false); }}><section className="crm-modal" role="dialog" aria-modal="true" aria-label="Meus comentários"><div className="crm-modal-heading"><div><p className="section-eyebrow">CONSIDERAÇÕES</p><h3>Meus comentários</h3></div><button type="button" className="crm-modal-close" aria-label="Fechar" onClick={() => setCommentListOpen(false)}><X size={18} /></button></div>{comments.length ? <div className="crm-comment-list">{comments.map((item) => <button type="button" key={item.key} onClick={() => openSavedComment(item)}><strong>{item.seller}</strong><span>{monthLabel(item.fromMonth)} a {monthLabel(item.toMonth)} · {item.branch || "Todas as filiais"}{item.sellerFilter ? " · Filtro individual" : ""}</span><p>{item.comment}</p></button>)}</div> : <p className="toolbox-muted">Nenhum comentário salvo ainda.</p>}</section></div>}
-    {commentDialog && <div className="crm-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setCommentDialog(null); }}><section className="crm-modal" role="dialog" aria-modal="true" aria-label={`Considerações sobre ${String(commentDialog.row.vendedor)}`}><div className="crm-modal-heading"><div><p className="section-eyebrow">RANKING VENDEDORES · CONSIDERAÇÕES</p><h3>{String(commentDialog.row.vendedor)}</h3><p className="surface-note">{monthLabel(commentDialog.scope.fromMonth)} a {monthLabel(commentDialog.scope.toMonth)} · {commentDialog.scope.branch || "Todas as filiais"}</p></div><button type="button" className="crm-modal-close" aria-label="Fechar" onClick={() => setCommentDialog(null)}><X size={18} /></button></div><div className="crm-comment-metrics">{crmColumns("ranking").map((column) => <div key={column.key}><span>{column.label}</span><strong>{display(crmValue(commentDialog.row, column.key), column)}</strong></div>)}</div><label className="crm-comment-label" htmlFor="crm-comment-text">Sua consideração</label><textarea id="crm-comment-text" value={commentDraft} onChange={(event) => setCommentDraft(event.target.value)} maxLength={2000} rows={5} placeholder="Escreva sua análise sobre este vendedor neste período..." /><div className="crm-comment-footer"><span className="surface-note">{commentDraft.length}/2.000 caracteres</span><div><button type="button" className="primary-button" disabled={!commentDraft.trim() || savingComment} onClick={() => void saveComment()}>{savingComment ? "Salvando…" : "Salvar comentário"}</button>{commentDialog.item && <a className="toolbox-action crm-whatsapp-link" href={whatsappLink(commentDialog.item)} target="_blank" rel="noopener noreferrer">Compartilhar no WhatsApp</a>}</div></div>{commentFeedback && <p className={commentFeedback === "Consideração salva." ? "upload-success" : "upload-error"} role="status">{commentFeedback}</p>}</section></div>}
+    {commentDialog && <div className="crm-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setCommentDialog(null); }}><section className="crm-modal" role="dialog" aria-modal="true" aria-label={`Considerações sobre ${String(commentDialog.row.vendedor)}`}><div className="crm-modal-heading"><div><p className="section-eyebrow">RANKING VENDEDORES · CONSIDERAÇÕES</p><h3>{String(commentDialog.row.vendedor)}</h3><p className="surface-note">{monthLabel(commentDialog.scope.fromMonth)} a {monthLabel(commentDialog.scope.toMonth)} · {commentDialog.scope.branch || "Todas as filiais"}</p></div><button type="button" className="crm-modal-close" aria-label="Fechar" onClick={() => setCommentDialog(null)}><X size={18} /></button></div><div className="crm-comment-metrics">{crmColumns("ranking").map((column) => <div key={column.key}><span>{column.label}</span><strong>{display(crmValue(commentDialog.row, column.key), column)}</strong></div>)}</div><label className="crm-comment-label" htmlFor="crm-comment-text">Sua consideração</label><textarea id="crm-comment-text" value={commentDraft} onChange={(event) => setCommentDraft(event.target.value)} maxLength={2000} rows={5} placeholder="Escreva sua análise sobre este vendedor neste período..." /><div className="crm-comment-footer"><span className="surface-note">{commentDraft.length}/2.000 caracteres</span><div><button type="button" className="primary-button" disabled={!commentDraft.trim() || savingComment || deletingComment} onClick={() => void saveComment()}>{savingComment ? "Salvando…" : "Salvar comentário"}</button>{commentDialog.item && <a className="toolbox-action crm-whatsapp-link" href={whatsappLink(commentDialog.item)} target="_blank" rel="noopener noreferrer">Compartilhar no WhatsApp</a>}{commentDialog.item && !confirmDeleteComment && <button type="button" className="toolbox-action crm-delete-button" disabled={savingComment || deletingComment} onClick={() => setConfirmDeleteComment(true)}><Trash2 size={14} /> Excluir comentário</button>}</div></div>{confirmDeleteComment && <div className="crm-delete-confirm" role="alert"><p>Excluir este comentário? Esta ação não pode ser desfeita.</p><div><button type="button" className="toolbox-action" disabled={deletingComment} onClick={() => setConfirmDeleteComment(false)}>Cancelar</button><button type="button" className="toolbox-action crm-delete-button" disabled={deletingComment} onClick={() => void deleteComment()}>{deletingComment ? "Excluindo…" : "Confirmar exclusão"}</button></div></div>}{commentFeedback && <p className={commentFeedback === "Consideração salva." ? "upload-success" : "upload-error"} role="status">{commentFeedback}</p>}</section></div>}
   </div>;
 }

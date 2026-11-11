@@ -1,5 +1,5 @@
 import { analyzeCrm } from "@/lib/crm-analytics";
-import { crmConsiderationKey, getCrmConsideration, listCrmConsiderations, saveCrmConsideration } from "@/lib/crm-considerations";
+import { crmConsiderationKey, deleteCrmConsideration, getCrmConsideration, listCrmConsiderations, saveCrmConsideration } from "@/lib/crm-considerations";
 import { getCrmData } from "@/lib/crm-store";
 import { getCrmActor } from "@/lib/fiscal-access";
 
@@ -45,5 +45,21 @@ export async function POST(request: Request): Promise<Response> {
   } catch (error) {
     console.error("Falha ao salvar consideração do CRM:", error);
     return Response.json({ error: "Não foi possível salvar a consideração." }, { status: 503 });
+  }
+}
+
+export async function DELETE(request: Request): Promise<Response> {
+  const actor = await getCrmActor();
+  if (!actor || actor.mustChangePassword) return Response.json({ error: "Acesso ao CRM não autorizado." }, { status: 403 });
+  if (request.headers.get("origin") !== new URL(request.url).origin) return Response.json({ error: "Origem não permitida." }, { status: 403 });
+  if (!request.headers.get("content-type")?.includes("application/json")) return Response.json({ error: "Formato inválido." }, { status: 415 });
+  try {
+    const body = await request.json() as { key?: unknown };
+    if (typeof body.key !== "string" || !body.key || body.key.length > 1000) return Response.json({ error: "Comentário inválido." }, { status: 400 });
+    if (!await deleteCrmConsideration(actor.username, body.key)) return Response.json({ error: "Comentário não encontrado na sua conta." }, { status: 404 });
+    return Response.json({ ok: true }, { headers: { "Cache-Control": "no-store" } });
+  } catch (error) {
+    console.error("Falha ao excluir consideração do CRM:", error);
+    return Response.json({ error: "Não foi possível excluir o comentário." }, { status: 503 });
   }
 }
