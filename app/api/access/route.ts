@@ -42,7 +42,7 @@ export async function POST(request: Request): Promise<Response> {
     }
     if (crmBranch) {
       const { entries } = await getCrmData();
-      if (crmBranch !== "LIDER LONDRINA" && !entries.some((entry) => entry.row[0] === crmBranch)) return Response.json({ error: "Filial não encontrada na base do CRM." }, { status: 400 });
+      if (!entries.some((entry) => entry.row[0] === crmBranch)) return Response.json({ error: "Filial sem vendas na base do CRM." }, { status: 400 });
       if (accounts.some((account) => account.crmBranch === crmBranch)) return Response.json({ error: "Esta filial já tem um gerente cadastrado." }, { status: 409 });
     }
     await createViewerAccount(username, password, crmBranch || null);

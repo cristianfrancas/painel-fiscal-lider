@@ -38,7 +38,7 @@ export default async function AdminPage() {
       transferHistory={transferHistory}
       transferCfops={transferConfig.cfops}
       viewers={viewers}
-      crmBranches={[...new Set([...crmData.entries.map((entry) => entry.row[0]), "LIDER LONDRINA"])].sort((a, b) => a.localeCompare(b, "pt-BR"))}
+      crmBranches={[...new Set(crmData.entries.map((entry) => entry.row[0]))].sort((a, b) => a.localeCompare(b, "pt-BR"))}
       storageAvailable={storageAvailable}
       userEmail={user.email}
       signOutPath={chatGPTSignOutPath("/")}

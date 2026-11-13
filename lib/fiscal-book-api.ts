@@ -60,6 +60,9 @@ export async function fetchFiscalBookPage(
   });
   if (!response.ok) {
     const raw = (await response.text()).slice(0, 2000);
+    if (response.status === 403 && /error code:\s*1003\b/i.test(raw)) {
+      throw new Error("A hospedagem bloqueou a consulta ao IP direto da API. Para conectar a SFT, a TI precisa informar um endereço de domínio que aponte para o servidor do Protheus; usuário e senha não resolvem este bloqueio. Nenhum dado foi alterado.");
+    }
     let detail = "";
     try {
       const body = JSON.parse(raw) as Record<string, unknown>;

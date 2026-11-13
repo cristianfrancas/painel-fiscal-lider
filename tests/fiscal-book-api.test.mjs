@@ -48,3 +48,9 @@ test("mostra o motivo e referência do Protheus no erro 403", async () => {
   await assert.rejects(() => fetchFiscalBookPage(base, "0101", period, 1, { username: "u", password: "s" }, forbidden),
     /HTTP 403 — Empresa\/filial nao autorizada.*ref: 123/);
 });
+
+test("explica o bloqueio de IP direto antes de pedir novas credenciais", async () => {
+  const blocked = async () => new Response("error code: 1003", { status: 403 });
+  await assert.rejects(() => fetchFiscalBookPage(base, "0101", period, 1, { username: "u", password: "s" }, blocked),
+    /hospedagem bloqueou a consulta ao IP direto/);
+});
