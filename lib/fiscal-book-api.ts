@@ -22,10 +22,8 @@ function validDate(value: string): boolean {
 
 export function fiscalBookUrl(gatewayBaseUrl: string, branch: string, period: FiscalBookPeriod, page: number): URL {
   const base = new URL(gatewayBaseUrl);
-  const approvedHttp = base.protocol === "http:" && base.port === "2999" && (
-    base.hostname === "200.187.72.81.sslip.io" || base.hostname === "200.187.72.81"
-    || base.hostname === "liderdrywall.com" || base.hostname.endsWith(".liderdrywall.com")
-  );
+  const dnsHostname = /^[a-z0-9][a-z0-9.-]*\.[a-z]{2,}$/i.test(base.hostname) && !base.hostname.includes("..");
+  const approvedHttp = base.protocol === "http:" && base.port === "2999" && (base.hostname === "200.187.72.81" || dnsHostname);
   if (!(base.protocol === "https:" || approvedHttp) || base.username || base.password || base.search || base.hash) {
     throw new Error("Endereço da API da SFT não autorizado.");
   }

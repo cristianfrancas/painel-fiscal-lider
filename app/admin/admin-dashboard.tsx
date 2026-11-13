@@ -70,6 +70,9 @@ export function AdminDashboard({ records, branches, history, transferHistory, tr
   const [apiBusy, setApiBusy] = useState(false);
   const [apiProgress, setApiProgress] = useState("");
   const [apiFeedback, setApiFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [savedApiAccess, setSavedApiAccess] = useState<{ configured: boolean; username: string | null; lastSync?: { month: string; completedAt: string; rows: number } | null } | null>(null);
+  const [apiAccessBusy, setApiAccessBusy] = useState(false);
+  const [apiAccessFeedback, setApiAccessFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [newViewer, setNewViewer] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -106,6 +109,32 @@ export function AdminDashboard({ records, branches, history, transferHistory, tr
   const drillItem = records.find((item) => item.chave === drillKey);
 
   useEffect(() => setViewerList(viewers), [viewers]);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/sft-api/credentials", { cache: "no-store" }).then(async (response) => {
+      if (!response.ok) throw new Error("Não foi possível consultar o acesso automático à SFT.");
+      const result = await response.json() as typeof savedApiAccess;
+      if (active) setSavedApiAccess(result);
+    }).catch(() => { if (active) setSavedApiAccess(null); });
+    return () => { active = false; };
+  }, []);
+
+  async function changeSavedApiAccess(method: "POST" | "DELETE") {
+    if (apiAccessBusy || (method === "POST" && (!apiUsername.trim() || !apiPassword))) return;
+    setApiAccessBusy(true); setApiAccessFeedback(null);
+    try {
+      const response = await fetch("/api/sft-api/credentials", { method, credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: method === "POST" ? JSON.stringify({ username: apiUsername.trim(), password: apiPassword }) : "{}" });
+      const result = await response.json() as { configured?: boolean; username?: string | null; error?: string };
+      if (!response.ok) throw new Error(result.error || "Não foi possível alterar o acesso salvo.");
+      setSavedApiAccess({ configured: Boolean(result.configured), username: result.username ?? null });
+      setApiAccessFeedback({ ok: true, text: method === "POST" ? "Acesso guardado com proteção. A atualização diária será ativada após a conexão pelo domínio próprio." : "Acesso salvo removido; a atualização automática não poderá consultar o Protheus." });
+      setApiPassword("");
+    } catch (error) { setApiAccessFeedback({ ok: false, text: error instanceof Error ? error.message : "Falha ao alterar o acesso salvo." }); }
+    finally { setApiAccessBusy(false); }
+  }
 
   useEffect(() => {
     type ModelContext = {
@@ -315,7 +344,7 @@ export function AdminDashboard({ records, branches, history, transferHistory, tr
               <div className="upload-icon"><FileUp size={28} /></div>
               <div><p className="section-eyebrow">PROTHEUS · CONSULTA POR FILIAL</p><h3>Atualizar pela API da SFT</h3>
                 <p>Escolha um mês de entrada. O site consulta as filiais 0101 a 0111, reúne todas as páginas e aplica os mesmos critérios da importação CSV. Londrina entra quando seu REST estiver disponível. Mantenha esta página aberta até terminar.</p>
-                <p className="surface-note">Use seu usuário e senha do Protheus somente nesta atualização. A senha não é salva no site e será apagada do formulário ao terminar.</p>
+                <p className="surface-note">A atualização manual apaga a senha do formulário ao terminar. Para a rotina diária, você pode guardar o acesso protegido no site e removê-lo quando quiser.</p>
               </div>
               <form className="upload-controls sft-api-controls" onSubmit={(event) => { event.preventDefault(); void updateFromApi(); }}>
                 <label>Mês <input type="month" required value={apiMonth} onChange={(event) => setApiMonth(event.target.value)} disabled={apiBusy} /></label>
@@ -323,6 +352,10 @@ export function AdminDashboard({ records, branches, history, transferHistory, tr
                 <label>Senha Protheus <input type="password" required autoComplete="off" value={apiPassword} onChange={(event) => setApiPassword(event.target.value)} disabled={apiBusy} /></label>
                 <button type="submit" className="primary-button" disabled={apiBusy || uploading || !storageAvailable || !apiMonth || !apiUsername.trim() || !apiPassword}>{apiBusy ? "Consultando…" : "Atualizar pela API"}</button>
               </form>
+              <div className="upload-controls"><button type="button" className="toolbox-action" disabled={apiBusy || apiAccessBusy || !apiUsername.trim() || !apiPassword} onClick={() => void changeSavedApiAccess("POST")}>Guardar acesso para atualização diária</button>
+                {savedApiAccess?.configured && <button type="button" className="toolbox-action" disabled={apiBusy || apiAccessBusy} onClick={() => void changeSavedApiAccess("DELETE")}>Remover acesso salvo</button>}</div>
+              {savedApiAccess?.configured && <p className="surface-note">Acesso guardado para {savedApiAccess.username}. {savedApiAccess.lastSync ? `Última atualização automática: ${monthLabel(savedApiAccess.lastSync.month)} · ${integer.format(savedApiAccess.lastSync.rows)} linhas.` : "A rotina automática ainda não foi ativada."}</p>}
+              {apiAccessFeedback && <p className={apiAccessFeedback.ok ? "upload-success" : "upload-error"} role="status">{apiAccessFeedback.text}</p>}
               {apiProgress && <p className="surface-note" role="status">{apiProgress}</p>}
               {apiFeedback && <p className={apiFeedback.ok ? "upload-success" : "upload-error"} role="status">{apiFeedback.text}</p>}
             </section>

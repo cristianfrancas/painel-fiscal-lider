@@ -1,9 +1,6 @@
 import { getChatGPTUser } from "@/app/chatgpt-auth";
-import { branches, getMergedRecords, saveUnifiedImport } from "@/lib/data-store";
-import { parseUnifiedSft } from "@/lib/parse-unified-sft";
 import { isOwner } from "@/lib/access";
-import { consolidateModalityErrors } from "@/lib/modality-errors";
-import { getTransferConfig } from "@/lib/transfer-store";
+import { importUnifiedSft } from "@/lib/unified-sft-import";
 
 export const dynamic = "force-dynamic";
 
@@ -38,35 +35,7 @@ export async function POST(request: Request): Promise<Response> {
     if (file.size === 0 || file.size > maxBytes) {
       return Response.json({ error: `O CSV deve ter entre 1 byte e ${maxMegabytes} MB.` }, { status: 413 });
     }
-    const [{ records, storageAvailable }, transferConfig] = await Promise.all([getMergedRecords(), getTransferConfig()]);
-    if (!storageAvailable) {
-      return Response.json({ error: "A base de dados está indisponível. Tente novamente mais tarde." }, { status: 503 });
-    }
-    const knownBranches = { ...Object.fromEntries(transferConfig.branches.map((branch) => [branch.code, branch.city.toUpperCase()])), ...branches };
-    const parsed = parseUnifiedSft(
-      await file.arrayBuffer(),
-      knownBranches,
-      new Map(records.map((record) => [record.chave, record])),
-    );
-    const operational = new Set(Object.keys(branches));
-    const fiscalLines = parsed.fiscalLines.filter((line) => operational.has(line.filial));
-    const fiscalMonth = fiscalLines.length ? parsed.fiscalMonth : null;
-    const cancellationRecords = parsed.cancellation.records.filter((record) => operational.has(record.filial));
-    const existingCancellationKeys = new Set(records.map((record) => record.chave));
-    const result = await saveUnifiedImport(cancellationRecords, parsed.fiscal.filter((row) => operational.has(row.filial)), fiscalLines,
-      parsed.seriesRLines.filter((line) => operational.has(line.filial)), fiscalMonth, fiscalLines.length, {
-      filename: file.name.slice(0, 180),
-      sourceRows: parsed.sourceRows,
-      documents: cancellationRecords.length,
-      inserted: cancellationRecords.filter((record) => !existingCancellationKeys.has(record.chave)).length,
-      updated: cancellationRecords.filter((record) => existingCancellationKeys.has(record.chave)).length,
-      uploadedBy: user.email,
-    }, { month: parsed.fiscalMonth, extraLines: parsed.fiscalLines.filter((line) => !operational.has(line.filial)),
-      canceledExtra: parsed.cancellation.records.filter((record) => !operational.has(record.filial)) });
-    return Response.json({ ...result, duplicatesRemoved: parsed.cancellation.duplicatesRemoved,
-      fiscalMonth, fiscalRows: fiscalLines.length,
-      fiscalDuplicates: parsed.fiscalDuplicates, seriesRRows: parsed.seriesRLines.filter((line) => operational.has(line.filial)).length,
-      modalityDocuments: consolidateModalityErrors(parsed.seriesRLines.filter((line) => operational.has(line.filial))).length });
+    return Response.json(await importUnifiedSft(await file.arrayBuffer(), file.name, user.email));
   } catch (error) {
     if (error instanceof Error && /^(O |A |Há |Data |Número |NF |Filial |Cabeçalho|Linhas |Documento |Código )/.test(error.message)) {
       return Response.json({ error: error.message }, { status: 400 });
