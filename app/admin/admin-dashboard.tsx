@@ -68,6 +68,8 @@ export function AdminDashboard({ records, branches, history, transferHistory, tr
   const [apiPassword, setApiPassword] = useState("");
   const [apiMonth, setApiMonth] = useState("");
   const [apiBusy, setApiBusy] = useState(false);
+  const [londrinaBusy, setLondrinaBusy] = useState(false);
+  const [londrinaFeedback, setLondrinaFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [apiProgress, setApiProgress] = useState("");
   const [apiFeedback, setApiFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [savedApiAccess, setSavedApiAccess] = useState<{ configured: boolean; username: string | null; lastSync?: { month: string; completedAt: string; rows: number } | null } | null>(null);
@@ -242,6 +244,21 @@ export function AdminDashboard({ records, branches, history, transferHistory, tr
     }
   }
 
+  async function testLondrinaApi() {
+    if (!apiUsername.trim() || !apiPassword || !apiMonth || apiBusy || londrinaBusy) return;
+    setLondrinaBusy(true); setLondrinaFeedback(null);
+    try {
+      const response = await fetch("/api/sft-api/page", { method: "POST", credentials: "same-origin", cache: "no-store",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ branch: "0112", month: apiMonth, page: 1, testOnly: true, username: apiUsername.trim(), password: apiPassword }) });
+      const result = await response.json() as { available?: boolean; totalItems?: number; totalPages?: number; error?: string };
+      if (!response.ok || !result.available) throw new Error(result.error || "O REST de Londrina ainda não respondeu.");
+      setLondrinaFeedback({ ok: true, text: `REST da filial 0112 respondeu corretamente: ${integer.format(result.totalItems ?? 0)} linha(s) em ${integer.format(result.totalPages ?? 0)} página(s) neste mês. Nenhum dado foi alterado.` });
+    } catch (error) {
+      setLondrinaFeedback({ ok: false, text: error instanceof Error ? error.message : "Não foi possível testar Londrina." });
+    } finally { setApiPassword(""); setLondrinaBusy(false); }
+  }
+
   async function uploadHistorical() {
     if (!historicalFile) return;
     if (historicalInfo && historicalFile.name !== historicalInfo.filename) {
@@ -343,7 +360,7 @@ export function AdminDashboard({ records, branches, history, transferHistory, tr
             <section className="surface-card admin-upload-card">
               <div className="upload-icon"><FileUp size={28} /></div>
               <div><p className="section-eyebrow">PROTHEUS · CONSULTA POR FILIAL</p><h3>Atualizar pela API da SFT</h3>
-                <p>Escolha um mês de entrada. O site consulta as filiais 0101 a 0111, reúne todas as páginas e aplica os mesmos critérios da importação CSV. Londrina entra quando seu REST estiver disponível. Mantenha esta página aberta até terminar.</p>
+                <p>Escolha um mês de entrada. O site consulta as filiais 0101 a 0111, reúne todas as páginas e aplica os mesmos critérios da importação CSV. Use “Testar Londrina” para conferir a filial 0112 sem alterar a base. Mantenha esta página aberta até terminar.</p>
                 <p className="surface-note">A atualização manual apaga a senha do formulário ao terminar. Para a rotina diária, você pode guardar o acesso protegido no site e removê-lo quando quiser.</p>
               </div>
               <form className="upload-controls sft-api-controls" onSubmit={(event) => { event.preventDefault(); void updateFromApi(); }}>
@@ -351,7 +368,9 @@ export function AdminDashboard({ records, branches, history, transferHistory, tr
                 <label>Usuário Protheus <input type="text" required autoComplete="off" value={apiUsername} onChange={(event) => setApiUsername(event.target.value)} disabled={apiBusy} /></label>
                 <label>Senha Protheus <input type="password" required autoComplete="off" value={apiPassword} onChange={(event) => setApiPassword(event.target.value)} disabled={apiBusy} /></label>
                 <button type="submit" className="primary-button" disabled={apiBusy || uploading || !storageAvailable || !apiMonth || !apiUsername.trim() || !apiPassword}>{apiBusy ? "Consultando…" : "Atualizar pela API"}</button>
+                <button type="button" className="toolbox-action" disabled={apiBusy || londrinaBusy || !apiMonth || !apiUsername.trim() || !apiPassword} onClick={() => void testLondrinaApi()}>{londrinaBusy ? "Testando Londrina…" : "Testar Londrina (0112)"}</button>
               </form>
+              {londrinaFeedback && <p className={londrinaFeedback.ok ? "upload-success" : "upload-error"} role="status">{londrinaFeedback.text}</p>}
               <div className="upload-controls"><button type="button" className="toolbox-action" disabled={apiBusy || apiAccessBusy || !apiUsername.trim() || !apiPassword} onClick={() => void changeSavedApiAccess("POST")}>Guardar acesso para atualização diária</button>
                 {savedApiAccess?.configured && <button type="button" className="toolbox-action" disabled={apiBusy || apiAccessBusy} onClick={() => void changeSavedApiAccess("DELETE")}>Remover acesso salvo</button>}</div>
               {savedApiAccess?.configured && <p className="surface-note">Acesso guardado para {savedApiAccess.username}. {savedApiAccess.lastSync ? `Última atualização automática: ${monthLabel(savedApiAccess.lastSync.month)} · ${integer.format(savedApiAccess.lastSync.rows)} linhas.` : "A rotina automática ainda não foi ativada."}</p>}

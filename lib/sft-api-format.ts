@@ -40,7 +40,7 @@ const header = [
 
 function date(value: string, field: string): string {
   const raw = String(value ?? "").trim();
-  if (!raw) return "";
+  if (!raw.replace(/[\s/]/g, "")) return "";
   const compact = /^(\d{4})(\d{2})(\d{2})$/.exec(raw);
   const dashed = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
   if (compact || dashed) {
@@ -76,7 +76,6 @@ export function fiscalBookRowsToSftCsv(rows: FiscalBookRow[]): ArrayBuffer {
       decimal(row.ipiBase, "ipiBase"), decimal(row.ipi, "ipi"), decimal(row.pis, "pis"),
       decimal(row.cofins, "cofins"), decimal(row.csll, "csll"), row.accessKey,
     ];
-    if (!row.branch || !row.invoice || !row.series || !row.cfop) throw new Error("Linha da API sem filial, NF, série ou CFOP.");
     lines.push(values.map(field).join(";"));
   }
   return new TextEncoder().encode(lines.join("\r\n")).buffer;

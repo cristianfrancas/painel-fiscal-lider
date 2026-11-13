@@ -43,3 +43,19 @@ test("API v1.1 mapeia campos fiscais e cancelamentos sem perder números ou text
   assert.doesNotMatch(csv, /000001237/);
 });
 
+test("usa as regras do CSV para série vazia na apuração e CFOP vazio em cancelamento ou série R", () => {
+  const bytes = fiscalBookRowsToSftCsv([
+    row({ invoice: "000001238", series: "", cfop: "1933", cancelDate: "  /  /    " }),
+    row({ invoice: "000001239", series: "2", cfop: "", cancelDate: "20261107" }),
+    row({ invoice: "000001240", series: "R", cfop: "", icms: 0 }),
+  ]);
+  const lines = new TextDecoder().decode(bytes).split("\r\n");
+  assert.equal(lines.length, 4);
+  assert.match(lines[1], /000001238;;000111;01;PR;1933;/);
+  assert.match(lines[2], /000001239;2;000111;01;PR;;/);
+  assert.match(lines[3], /000001240;R;000111;01;PR;;/);
+  const cancellation = parseSft(fiscalBookRowsToSftCsv([row({ invoice: "000001239", series: "2", cfop: "", cancelDate: "20261107" })]),
+    { "0101": "CURITIBA" }, new Map());
+  assert.equal(cancellation.records[0].cfops, "");
+});
+
