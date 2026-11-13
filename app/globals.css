@@ -201,7 +201,7 @@ body {
 .drill-row small { color: var(--muted-foreground); font-size: 12px; }
 .drill-row > strong { white-space: nowrap; }
 .query-filters { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 14px; }
-.query-filters input, .query-filters select, .access-add input { width: 100%; min-height: 40px; padding: 7px 10px; border: 1px solid var(--input); border-radius: 8px; background: var(--card); color: var(--foreground); font-size: 14px; }
+.query-filters input, .query-filters select, .access-add input, .access-add select { width: 100%; min-height: 40px; padding: 7px 10px; border: 1px solid var(--input); border-radius: 8px; background: var(--card); color: var(--foreground); font-size: 14px; }
 .query-note, .access-description { margin-top: 14px; color: var(--muted-foreground); font-size: 14px; line-height: 1.5; }
 .query-results-heading { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 18px; }
 .query-results-heading h3 { margin-top: 5px; font-size: 20px; font-weight: 750; }
@@ -209,6 +209,7 @@ body {
 .query-item-cell { max-width: 230px; overflow-wrap: anywhere; }
 .query-nfe-key { min-width: 225px; max-width: 285px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .access-add { margin-top: 20px; }
+.access-add > select { max-width: 900px; margin: 8px 0 12px; }
 .access-add > div { display: flex; flex-wrap: wrap; max-width: 900px; gap: 10px; }
 .access-add input { flex: 1 1 220px; min-width: 0; }
 .access-list { border-top: 1px solid var(--border); }

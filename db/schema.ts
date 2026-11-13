@@ -1,4 +1,4 @@
-import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
 export const uploadedDocuments = sqliteTable("uploaded_documents", {
   key: text("key").primaryKey(),
@@ -44,6 +44,7 @@ export const viewerAccounts = sqliteTable("viewer_accounts", {
   adjustmentAccess: integer("adjustment_access").notNull().default(0),
   toolboxAccess: integer("toolbox_access").notNull().default(0),
   crmAccess: integer("crm_access").notNull().default(0),
+  crmBranch: text("crm_branch"),
   transfersAccess: integer("transfers_access").notNull().default(1),
   mustChangePassword: integer("must_change_password").notNull().default(1),
   failedAttempts: integer("failed_attempts").notNull().default(0),
@@ -51,7 +52,7 @@ export const viewerAccounts = sqliteTable("viewer_accounts", {
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
   lastLoginAt: text("last_login_at"),
-});
+}, (table) => [uniqueIndex("idx_viewer_accounts_crm_branch").on(table.crmBranch)]);
 
 export const viewerSessions = sqliteTable("viewer_sessions", {
   tokenHash: text("token_hash").primaryKey(),

@@ -2,6 +2,7 @@ import { analyzeCrm } from "@/lib/crm-analytics";
 import { crmConsiderationKey, deleteCrmConsideration, getCrmConsideration, listCrmConsiderations, saveCrmConsideration } from "@/lib/crm-considerations";
 import { getCrmData } from "@/lib/crm-store";
 import { getCrmActor } from "@/lib/fiscal-access";
+import { scopeCrmEntries } from "@/lib/crm-scope";
 
 export const dynamic = "force-dynamic";
 
@@ -9,7 +10,8 @@ export async function GET(): Promise<Response> {
   const actor = await getCrmActor();
   if (!actor || actor.mustChangePassword) return Response.json({ error: "Acesso ao CRM não autorizado." }, { status: 403 });
   try {
-    return Response.json({ items: await listCrmConsiderations(actor.username) }, { headers: { "Cache-Control": "no-store" } });
+    const items = await listCrmConsiderations(actor.username);
+    return Response.json({ items: actor.crmBranch ? items.filter((item) => item.branch === actor.crmBranch) : items }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     console.error("Falha ao consultar considerações do CRM:", error);
     return Response.json({ error: "Não foi possível carregar suas considerações." }, { status: 503 });
@@ -27,6 +29,7 @@ export async function POST(request: Request): Promise<Response> {
     const fromMonth = typeof body.fromMonth === "string" ? body.fromMonth : "";
     const toMonth = typeof body.toMonth === "string" ? body.toMonth : "";
     const branch = typeof body.branch === "string" ? body.branch : "";
+    if (actor.crmBranch && branch !== actor.crmBranch) return Response.json({ error: "Esta filial não pertence ao seu acesso." }, { status: 403 });
     const sellerFilter = typeof body.sellerFilter === "string" ? body.sellerFilter : "";
     const comment = typeof body.comment === "string" ? body.comment.trim() : "";
     if (!seller || seller.length > 300 || !/^20\d{2}(0[1-9]|1[0-2])$/.test(fromMonth) || !/^20\d{2}(0[1-9]|1[0-2])$/.test(toMonth)
@@ -34,7 +37,7 @@ export async function POST(request: Request): Promise<Response> {
       return Response.json({ error: "Confira o vendedor, o período e o comentário (até 2.000 caracteres)." }, { status: 400 });
     }
     const { entries } = await getCrmData();
-    const report = analyzeCrm(entries, { aba: "ranking", de: fromMonth, ate: toMonth, filial: branch, vendedor: sellerFilter, busca: "", pagina: 1, tamanho: 100_000 });
+    const report = analyzeCrm(scopeCrmEntries(entries, actor.crmBranch), { aba: "ranking", de: fromMonth, ate: toMonth, filial: branch, vendedor: sellerFilter, busca: "", pagina: 1, tamanho: 100_000 });
     if (report.filters?.de !== fromMonth || report.filters?.ate !== toMonth) return Response.json({ error: "Período não disponível na base do CRM." }, { status: 400 });
     const currentRow = report.table.rows.find((row) => row.vendedor === seller);
     const previous = currentRow ? null : await getCrmConsideration(actor.username, crmConsiderationKey(actor.username, seller, fromMonth, toMonth, branch, sellerFilter));

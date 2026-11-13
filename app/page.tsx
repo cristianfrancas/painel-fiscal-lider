@@ -14,6 +14,7 @@ export default async function Home() {
   const viewer = owner ? null : await getViewerSession();
   if (!owner && !viewer) redirect("/entrar");
   if (viewer?.mustChangePassword) redirect("/trocar-senha");
+  if (viewer?.crmBranch) redirect("/crm");
   const { records, exclusions, storageAvailable } = await getCancellationView();
   const data = makePublicData(records, branches);
   const queryRecords: QueryRecord[] = records.filter(isActiveCancellation).map((record) => ({

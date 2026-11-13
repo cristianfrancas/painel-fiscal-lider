@@ -8,6 +8,6 @@ export default async function CrmPage() {
   const actor = await getCrmActor();
   if (!actor) redirect("/entrar");
   if (actor.mustChangePassword) redirect("/trocar-senha");
-  return <CrmDashboard isOwner={actor.owner} userEmail={actor.username} canAccessFiscal={actor.fiscalAccess}
+  return <CrmDashboard isOwner={actor.owner} userEmail={actor.username} crmBranch={actor.crmBranch} canAccessFiscal={actor.fiscalAccess}
     canAccessToolbox={actor.toolboxAccess} canAccessTransfers={actor.transfersAccess} signOutPath={actor.signOutPath} />;
 }

@@ -4,6 +4,7 @@ import { AdminDashboard } from "./admin-dashboard";
 import { isOwner } from "@/lib/access";
 import { listViewerAccounts } from "@/lib/viewer-auth";
 import { getTransferConfig, getTransferHistoryInfo } from "@/lib/transfer-store";
+import { getCrmData } from "@/lib/crm-store";
 
 export const dynamic = "force-dynamic";
 
@@ -18,7 +19,7 @@ export default async function AdminPage() {
       </main>
     );
   }
-  const [{ records, storageAvailable }, history, viewers, transferHistory, transferConfig] = await Promise.all([
+  const [{ records, storageAvailable }, history, viewers, transferHistory, transferConfig, crmData] = await Promise.all([
     getMergedRecords(),
     getRecentImports(),
     listViewerAccounts().catch((error) => {
@@ -27,6 +28,7 @@ export default async function AdminPage() {
     }),
     getTransferHistoryInfo(),
     getTransferConfig(),
+    getCrmData(),
   ]);
   return (
     <AdminDashboard
@@ -36,6 +38,7 @@ export default async function AdminPage() {
       transferHistory={transferHistory}
       transferCfops={transferConfig.cfops}
       viewers={viewers}
+      crmBranches={[...new Set([...crmData.entries.map((entry) => entry.row[0]), "LIDER LONDRINA"])].sort((a, b) => a.localeCompare(b, "pt-BR"))}
       storageAvailable={storageAvailable}
       userEmail={user.email}
       signOutPath={chatGPTSignOutPath("/")}

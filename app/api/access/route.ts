@@ -1,5 +1,6 @@
 import { getChatGPTUser } from "@/app/chatgpt-auth";
 import { isOwner } from "@/lib/access";
+import { getCrmData } from "@/lib/crm-store";
 import {
   createViewerAccount, listViewerAccounts, normalizeUsername, resetViewerPassword,
   setViewerActive, setViewerAdjustmentAccess, setViewerCrmAccess, setViewerFiscalAccess, setViewerToolboxAccess, setViewerTransfersAccess, validPassword, validUsername,
@@ -24,19 +25,27 @@ export async function POST(request: Request): Promise<Response> {
   const denied = await authorize(request);
   if (denied) return denied;
   try {
-    const body = await request.json() as { username?: unknown; password?: unknown };
+    const body = await request.json() as { username?: unknown; password?: unknown; crmBranch?: unknown };
     const username = typeof body.username === "string" ? normalizeUsername(body.username) : "";
     const password = typeof body.password === "string" ? body.password : "";
+    const crmBranch = typeof body.crmBranch === "string" ? body.crmBranch.trim() : "";
+    if (body.crmBranch !== undefined && typeof body.crmBranch !== "string") return Response.json({ error: "Filial inválida." }, { status: 400 });
     if (!validUsername(username)) {
       return Response.json({ error: "O usuário deve ter de 3 a 32 caracteres: letras, números, ponto, traço ou sublinhado." }, { status: 400 });
     }
     if (!validPassword(password)) {
       return Response.json({ error: "A senha temporária deve ter exatamente 6 dígitos." }, { status: 400 });
     }
-    if ((await listViewerAccounts()).some((account) => account.username === username)) {
+    const accounts = await listViewerAccounts();
+    if (accounts.some((account) => account.username === username)) {
       return Response.json({ error: "Este usuário já existe." }, { status: 409 });
     }
-    await createViewerAccount(username, password);
+    if (crmBranch) {
+      const { entries } = await getCrmData();
+      if (crmBranch !== "LIDER LONDRINA" && !entries.some((entry) => entry.row[0] === crmBranch)) return Response.json({ error: "Filial não encontrada na base do CRM." }, { status: 400 });
+      if (accounts.some((account) => account.crmBranch === crmBranch)) return Response.json({ error: "Esta filial já tem um gerente cadastrado." }, { status: 409 });
+    }
+    await createViewerAccount(username, password, crmBranch || null);
     return Response.json({ accounts: await listViewerAccounts() }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     console.error("Falha ao criar usuário de consulta:", error);
@@ -51,8 +60,12 @@ export async function PATCH(request: Request): Promise<Response> {
     const body = await request.json() as { username?: unknown; action?: unknown; password?: unknown; active?: unknown; fiscalAccess?: unknown; adjustmentAccess?: unknown; toolboxAccess?: unknown; crmAccess?: unknown; transfersAccess?: unknown };
     const username = typeof body.username === "string" ? normalizeUsername(body.username) : "";
     if (!validUsername(username)) return Response.json({ error: "Usuário inválido." }, { status: 400 });
-    if (!(await listViewerAccounts()).some((account) => account.username === username)) {
+    const account = (await listViewerAccounts()).find((item) => item.username === username);
+    if (!account) {
       return Response.json({ error: "Usuário não encontrado." }, { status: 404 });
+    }
+    if (account.crmBranch && !["reset", "set_active", "set_crm_access"].includes(String(body.action))) {
+      return Response.json({ error: "O gerente de filial tem acesso restrito ao CRM." }, { status: 403 });
     }
     if (body.action === "reset") {
       if (typeof body.password !== "string" || !validPassword(body.password)) {
