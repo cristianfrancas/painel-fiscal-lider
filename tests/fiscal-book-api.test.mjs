@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { fiscalBookBranches, fiscalBookPages, fiscalBookUrl } from "../lib/fiscal-book-api.ts";
+import { fetchFiscalBookPage, fiscalBookBranches, fiscalBookPages, fiscalBookUrl } from "../lib/fiscal-book-api.ts";
 
 const base = "https://fiscal.example.com/rest/06";
 const period = { dateFrom: "20261101", dateTo: "20261130" };
@@ -41,4 +41,10 @@ test("aceita apenas o HTTP autorizado e não mistura resposta de outra filial", 
   await assert.rejects(async () => {
     for await (const _ of fiscalBookPages(base, "0101", period, { username: "u", password: "s" }, wrongBranch)) { /* no-op */ }
   }, /inválida/);
+});
+
+test("mostra o motivo e referência do Protheus no erro 403", async () => {
+  const forbidden = async () => Response.json({ message: "Empresa/filial nao autorizada para a API V2 (ref: 123)." }, { status: 403 });
+  await assert.rejects(() => fetchFiscalBookPage(base, "0101", period, 1, { username: "u", password: "s" }, forbidden),
+    /HTTP 403 — Empresa\/filial nao autorizada.*ref: 123/);
 });

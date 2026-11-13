@@ -38,7 +38,7 @@ export async function POST(request: Request): Promise<Response> {
     }
     return Response.json(result, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
-    if (error instanceof Error && /^API da SFT indisponível|^Resposta da API/.test(error.message)) {
+    if (error instanceof Error && /^(API da SFT:|Resposta da API)/.test(error.message)) {
       return Response.json({ error: error.message }, { status: 502, headers: { "Cache-Control": "no-store" } });
     }
     return Response.json({ error: "Não foi possível consultar a API da SFT. Nenhum dado do site foi alterado." }, { status: 502, headers: { "Cache-Control": "no-store" } });

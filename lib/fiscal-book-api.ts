@@ -58,7 +58,17 @@ export async function fetchFiscalBookPage(
       method: "GET", headers: { Accept: "application/json", Authorization: authorization },
       cache: "no-store", redirect: "manual", signal: AbortSignal.timeout(30_000),
   });
-  if (!response.ok) throw new Error(`API da SFT indisponível para a filial ${branch} (HTTP ${response.status}).`);
+  if (!response.ok) {
+    const raw = (await response.text()).slice(0, 2000);
+    let detail = "";
+    try {
+      const body = JSON.parse(raw) as Record<string, unknown>;
+      const found = [body.message, body.errorMessage, body.error, body.detail].find((value) => typeof value === "string");
+      detail = typeof found === "string" ? found : "";
+    } catch { detail = raw.startsWith("<") ? "" : raw; }
+    detail = detail.replace(/[\r\n\t]+/g, " ").slice(0, 350);
+    throw new Error(`API da SFT: filial ${branch}, HTTP ${response.status}${detail ? ` — ${detail}` : ""}.`);
+  }
   const result = await response.json() as FiscalBookPage;
   const meta = result?.meta;
   if (!Array.isArray(result?.data) || !meta || meta.apiVersion !== "1.1.0" || meta.branch !== branch
