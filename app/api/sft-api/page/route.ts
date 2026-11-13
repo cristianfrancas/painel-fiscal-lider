@@ -1,9 +1,10 @@
+import { env } from "cloudflare:workers";
 import { getChatGPTUser } from "@/app/chatgpt-auth";
 import { isOwner } from "@/lib/access";
 import { fetchFiscalBookPage, fiscalBookBranches } from "@/lib/fiscal-book-api";
 
 export const dynamic = "force-dynamic";
-const restBaseUrl = "http://200.187.72.81:2999/rest/06";
+const restBaseUrl = env.SFT_API_BASE_URL?.trim() || "http://200.187.72.81.sslip.io:2999/rest/06";
 
 export async function POST(request: Request): Promise<Response> {
   const user = await getChatGPTUser();

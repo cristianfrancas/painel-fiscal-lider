@@ -3,5 +3,6 @@ declare namespace Cloudflare {
     DB?: D1Database;
     BUCKET?: R2Bucket;
     MEUDANFE_API_KEY?: string;
+    SFT_API_BASE_URL?: string;
   }
 }

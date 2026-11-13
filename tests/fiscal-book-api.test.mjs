@@ -34,6 +34,8 @@ test("busca todas as páginas, valida filial e usa Basic Auth apenas no servidor
 
 test("aceita apenas o HTTP autorizado e não mistura resposta de outra filial", async () => {
   assert.equal(fiscalBookUrl("http://200.187.72.81:2999/rest/06", "0101", period, 1).host, "200.187.72.81:2999");
+  assert.equal(fiscalBookUrl("http://200.187.72.81.sslip.io:2999/rest/06", "0101", period, 1).host, "200.187.72.81.sslip.io:2999");
+  assert.equal(fiscalBookUrl("http://api-sft.liderdrywall.com:2999/rest/06", "0101", period, 1).host, "api-sft.liderdrywall.com:2999");
   assert.throws(() => fiscalBookUrl("http://127.0.0.1:2999/rest/06", "0101", period, 1), /não autorizado/);
   const wrongBranch = async () => Response.json({ data: [{ branch: "0108" }], meta: {
     apiVersion: "1.1.0", branch: "0108", page: 1, pageSize: 200, totalItems: 1, totalPages: 1,
