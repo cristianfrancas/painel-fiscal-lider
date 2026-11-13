@@ -360,7 +360,7 @@ export function AdminDashboard({ records, branches, history, transferHistory, tr
             <section className="surface-card admin-upload-card">
               <div className="upload-icon"><FileUp size={28} /></div>
               <div><p className="section-eyebrow">PROTHEUS · CONSULTA POR FILIAL</p><h3>Atualizar pela API da SFT</h3>
-                <p>Escolha um mês de entrada. O site consulta as filiais 0101 a 0111, reúne todas as páginas e aplica os mesmos critérios da importação CSV. Use “Testar Londrina” para conferir a filial 0112 sem alterar a base. Mantenha esta página aberta até terminar.</p>
+                <p>Escolha um mês de entrada. O site consulta as filiais 0101 a 0112, reúne todas as páginas e aplica os mesmos critérios da importação CSV. O teste de Londrina consulta a filial 0112 sem alterar a base. Mantenha esta página aberta até terminar.</p>
                 <p className="surface-note">A atualização manual apaga a senha do formulário ao terminar. Para a rotina diária, você pode guardar o acesso protegido no site e removê-lo quando quiser.</p>
               </div>
               <form className="upload-controls sft-api-controls" onSubmit={(event) => { event.preventDefault(); void updateFromApi(); }}>

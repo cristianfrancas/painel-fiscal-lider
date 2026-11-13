@@ -19,7 +19,7 @@ export async function POST(request: Request): Promise<Response> {
     const username = typeof body.username === "string" ? body.username : "";
     const password = typeof body.password === "string" ? body.password : "";
     const testLondrina = branch === "0112" && body.testOnly === true;
-    if (!(fiscalBookBranches.some((code) => code === branch) || testLondrina) || !/^20\d{2}-(0[1-9]|1[0-2])$/.test(month)
+    if (!fiscalBookBranches.some((code) => code === branch) || !/^20\d{2}-(0[1-9]|1[0-2])$/.test(month)
       || !Number.isSafeInteger(page) || page < 1 || page > 20_000
       || !username || username.length > 128 || !password || password.length > 256) {
       return Response.json({ error: "Confira a filial, o mês, a página e as credenciais." }, { status: 400 });

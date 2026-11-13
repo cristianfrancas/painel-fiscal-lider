@@ -13,7 +13,8 @@ test("cada filial usa sua própria rota REST e a API pagina até 200 itens", () 
   assert.equal(url.searchParams.get("DATEFIELD"), "ENTRY");
   assert.equal(url.searchParams.get("CANCELLED"), "ALL");
   assert.equal(url.searchParams.get("DELETED"), "N");
-  assert.deepEqual(fiscalBookBranches.at(-1), "0111");
+  assert.deepEqual(fiscalBookBranches.at(-1), "0112");
+  assert.equal(fiscalBookBranches.length, 12);
 });
 
 test("busca todas as páginas, valida filial e usa Basic Auth apenas no servidor", async () => {
