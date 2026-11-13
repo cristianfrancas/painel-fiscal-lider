@@ -210,9 +210,32 @@ export function analyzeCrm(entries: CrmEntry[], filters: CrmFilters) {
   const trend = selectedMonths.map((mes) => ({ mes, faturamento: monthly.get(mes)?.faturamento ?? 0, clientes: monthly.get(mes)?.clientes.size ?? 0, pedidos: monthly.get(mes)?.pedidos ?? 0 }));
   const branchRanking = [...branches].map(([filial, faturamento]) => ({ filial, faturamento })).sort((a, b) => b.faturamento - a.faturamento);
   const periodCustomers = new Set(period.map(({ row }) => documentKey(row))).size;
-  const compareRevenue = (year: number) => scoped.reduce((sum, entry) => sum + (Number(entry.mes.slice(0, 4)) === year && Number(entry.mes.slice(4, 6)) <= compareMonths ? number(entry.row[9]) : 0), 0);
-  const current = compareRevenue(compareYear), previous = compareRevenue(compareYear - 1);
-  const comparison = { anoAtual: compareYear, anoAnterior: compareYear - 1, ateMes: compareMonths, atual: current, anterior: previous, crescimento: previous ? current / previous - 1 : null };
+  const yearToDateMetrics = (year: number) => {
+    let faturamento = 0;
+    let pedidos = 0;
+    const clientes = new Set<string>();
+    for (const entry of scoped) {
+      if (Number(entry.mes.slice(0, 4)) !== year || Number(entry.mes.slice(4, 6)) > compareMonths) continue;
+      faturamento += number(entry.row[9]);
+      pedidos++;
+      clientes.add(documentKey(entry.row));
+    }
+    return { faturamento, clientes: clientes.size, pedidos, ticketMedio: pedidos ? faturamento / pedidos : 0 };
+  };
+  const previousYear = yearToDateMetrics(compareYear - 1);
+  const currentYear = yearToDateMetrics(compareYear);
+  const metric = (anterior: number, atual: number) => ({ anterior, atual, crescimento: anterior ? atual / anterior - 1 : null });
+  const comparison = {
+    anoAtual: compareYear, anoAnterior: compareYear - 1, ateMes: compareMonths,
+    anterior: previousYear.faturamento, atual: currentYear.faturamento,
+    crescimento: metric(previousYear.faturamento, currentYear.faturamento).crescimento,
+    metricas: {
+      faturamento: metric(previousYear.faturamento, currentYear.faturamento),
+      clientes: metric(previousYear.clientes, currentYear.clientes),
+      pedidos: metric(previousYear.pedidos, currentYear.pedidos),
+      ticketMedio: metric(previousYear.ticketMedio, currentYear.ticketMedio),
+    },
+  };
   let tableRows: Record<string, unknown>[] = [];
   switch (filters.aba) {
     case "clientes": tableRows = customerRanking.filter(matches); break;
