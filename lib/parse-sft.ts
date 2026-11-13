@@ -161,7 +161,7 @@ export function parseSft(
       valorIpi: sumMoney("Valor IPI"),
       valorPis: sumMoney("Valor PIS"),
       valorCofins: sumMoney("Valor COFINS"),
-      valorCsll: header[104] ? group.reduce((n, row) => n + money(row[104], header[104], key), 0) / 100 : 0,
+      valorCsll: index.has("Valor CSLL") ? sumMoney("Valor CSLL") : header[104] ? group.reduce((n, row) => n + money(row[104], header[104], key), 0) / 100 : 0,
       valorTotalItens: sumMoney("Vlr Total"),
       observacao: [...new Set(group.map((row) => at(row, "Obs Liv. Fis")).filter(Boolean))].sort().join("; "),
       chave: key,

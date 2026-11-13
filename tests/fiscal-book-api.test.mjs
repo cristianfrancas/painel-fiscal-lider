@@ -1,0 +1,44 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { fiscalBookBranches, fiscalBookPages, fiscalBookUrl } from "../lib/fiscal-book-api.ts";
+
+const base = "https://fiscal.example.com/rest/06";
+const period = { dateFrom: "20261101", dateTo: "20261130" };
+
+test("cada filial usa sua própria rota REST e a API pagina até 200 itens", () => {
+  const url = fiscalBookUrl(base, "0108", period, 2);
+  assert.equal(url.pathname, "/rest/06/0108/API_V2_LFIS/api/v2/fiscal-book");
+  assert.equal(url.searchParams.get("PAGE"), "2");
+  assert.equal(url.searchParams.get("PAGESIZE"), "200");
+  assert.equal(url.searchParams.get("DATEFIELD"), "ENTRY");
+  assert.equal(url.searchParams.get("CANCELLED"), "ALL");
+  assert.equal(url.searchParams.get("DELETED"), "N");
+  assert.deepEqual(fiscalBookBranches.at(-1), "0111");
+});
+
+test("busca todas as páginas, valida filial e usa Basic Auth apenas no servidor", async () => {
+  const visited = [];
+  const fetchPage = async (url, init) => {
+    visited.push({ page: url.searchParams.get("PAGE"), authorization: init.headers.Authorization });
+    const page = Number(url.searchParams.get("PAGE"));
+    return Response.json({ data: [{ branch: "0103", invoice: `NF${page}` }], meta: {
+      apiVersion: "1.1.0", branch: "0103", page, pageSize: 200, totalItems: 2, totalPages: 2,
+    } });
+  };
+  const rows = [];
+  for await (const result of fiscalBookPages(base, "0103", period, { username: "usuario", password: "senha" }, fetchPage)) rows.push(...result.data);
+  assert.deepEqual(visited.map((item) => item.page), ["1", "2"]);
+  assert.equal(visited[0].authorization, `Basic ${btoa("usuario:senha")}`);
+  assert.deepEqual(rows.map((row) => row.invoice), ["NF1", "NF2"]);
+});
+
+test("aceita apenas o HTTP autorizado e não mistura resposta de outra filial", async () => {
+  assert.equal(fiscalBookUrl("http://200.187.72.81:2999/rest/06", "0101", period, 1).host, "200.187.72.81:2999");
+  assert.throws(() => fiscalBookUrl("http://127.0.0.1:2999/rest/06", "0101", period, 1), /não autorizado/);
+  const wrongBranch = async () => Response.json({ data: [{ branch: "0108" }], meta: {
+    apiVersion: "1.1.0", branch: "0108", page: 1, pageSize: 200, totalItems: 1, totalPages: 1,
+  } });
+  await assert.rejects(async () => {
+    for await (const _ of fiscalBookPages(base, "0101", period, { username: "u", password: "s" }, wrongBranch)) { /* no-op */ }
+  }, /inválida/);
+});

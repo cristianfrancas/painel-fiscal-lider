@@ -12,6 +12,8 @@ import type { TransferHistoryInfo } from "@/lib/transfer-history";
 import { projectTransferSft } from "@/lib/project-transfer-sft";
 import type { TransferCfops } from "@/lib/transfers";
 import type { ViewerAccount } from "@/lib/viewer-auth";
+import { fiscalBookBranches } from "@/lib/fiscal-book-api";
+import { fiscalBookRowsToSftCsv, type FiscalBookRow } from "@/lib/sft-api-format";
 
 type Props = {
   records: Cancellation[];
@@ -62,6 +64,12 @@ export function AdminDashboard({ records, branches, history, transferHistory, tr
   const [historicalFeedback, setHistoricalFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [activeTab, setActiveTab] = useState("enviar");
   const [uploading, setUploading] = useState(false);
+  const [apiUsername, setApiUsername] = useState("");
+  const [apiPassword, setApiPassword] = useState("");
+  const [apiMonth, setApiMonth] = useState("");
+  const [apiBusy, setApiBusy] = useState(false);
+  const [apiProgress, setApiProgress] = useState("");
+  const [apiFeedback, setApiFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [newViewer, setNewViewer] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -157,6 +165,51 @@ export function AdminDashboard({ records, branches, history, transferHistory, tr
       setFeedback({ ok: false, text: error instanceof Error ? error.message : "Não foi possível importar o arquivo." });
     } finally {
       setUploading(false);
+    }
+  }
+
+  async function updateFromApi() {
+    if (!apiUsername.trim() || !apiPassword || !apiMonth || apiBusy) return;
+    setApiBusy(true); setApiFeedback(null); setApiProgress("Iniciando consultas por filial…");
+    try {
+      const allRows: FiscalBookRow[] = [];
+      for (const branch of fiscalBookBranches) {
+        let totalPages = 1;
+        let totalItems: number | null = null;
+        for (let page = 1; page <= totalPages; page += 1) {
+          setApiProgress(`Filial ${branch} · página ${page}${totalPages > 1 ? ` de ${totalPages}` : ""} · ${integer.format(allRows.length)} linhas lidas`);
+          const response = await fetch("/api/sft-api/page", {
+            method: "POST", credentials: "same-origin", cache: "no-store",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ branch, month: apiMonth, page, username: apiUsername.trim(), password: apiPassword }),
+          });
+          const result = await response.json() as { data?: FiscalBookRow[]; meta?: { totalPages: number; totalItems: number }; error?: string };
+          if (!response.ok || !result.data || !result.meta) throw new Error(`${branch}: ${result.error || "Resposta inválida da API."}`);
+          if (totalItems !== null && totalItems !== result.meta.totalItems) throw new Error(`${branch}: o total de itens mudou durante a consulta. Tente atualizar novamente.`);
+          totalItems = result.meta.totalItems;
+          allRows.push(...result.data);
+          totalPages = Math.max(1, result.meta.totalPages);
+        }
+        if (allRows.filter((row) => row.branch === branch).length !== totalItems) throw new Error(`${branch}: a contagem de itens não confere. Nenhum dado foi alterado.`);
+      }
+      if (!allRows.length) throw new Error("A API não retornou movimentos para o mês selecionado. Nenhum dado foi alterado.");
+      setApiProgress(`Preparando ${integer.format(allRows.length)} linhas para atualizar o painel…`);
+      const csv = fiscalBookRowsToSftCsv(allRows);
+      if (csv.byteLength > maxUploadBytes) throw new Error(`A resposta da API excede ${maxUploadMegabytes} MB. Nenhum dado foi alterado.`);
+      const form = new FormData();
+      form.set("file", new File([csv], `SFT-API-${apiMonth}.csv`, { type: "text/csv" }));
+      const response = await fetch("/api/import", { method: "POST", body: form, credentials: "same-origin" });
+      const result = await response.json() as { error?: string; documents?: number; fiscalMonth?: string | null; fiscalRows?: number; preservedBranches?: string[] };
+      if (!response.ok) throw new Error(result.error || "Não foi possível aplicar os dados da API.");
+      setApiFeedback({ ok: true, text: `${integer.format(allRows.length)} linhas recebidas da API. ${integer.format(result.documents ?? 0)} NFs canceladas processadas; ${integer.format(result.fiscalRows ?? 0)} linhas de apuração atualizadas. ${result.preservedBranches?.length ? `${result.preservedBranches.length} filiais fechadas preservadas.` : ""}` });
+      setApiProgress("");
+      router.refresh();
+    } catch (error) {
+      setApiFeedback({ ok: false, text: error instanceof Error ? error.message : "Falha na consulta da API. Nenhum dado foi alterado." });
+      setApiProgress("");
+    } finally {
+      setApiPassword("");
+      setApiBusy(false);
     }
   }
 
@@ -258,6 +311,21 @@ export function AdminDashboard({ records, branches, history, transferHistory, tr
           <TabsList variant="line" className="public-tabs"><TabsTrigger value="enviar">Adicionar SFT</TabsTrigger><TabsTrigger value="base">Base Geral</TabsTrigger><TabsTrigger value="drilldown">Drilldown</TabsTrigger><TabsTrigger value="acessos">Acessos</TabsTrigger></TabsList>
           <TabsContent value="enviar" className="space-y-5">
             <section className="surface-card admin-upload-card"><div className="upload-icon"><FileUp size={28} /></div><div><p className="section-eyebrow">UM ARQUIVO · QUATRO ÁREAS</p><h3>Enviar SFT única</h3><p>As linhas com Data Cancel preenchida atualizam Cancelamentos. As linhas sem essa data formam a Apuração Fiscal, exceto série R. Todas as linhas da série R ficam guardadas fora da apuração; somente documentos sem Data Cancel preenchida e com Valor ICMS diferente de zero aparecem em Erro de Modalidade na TOOLBOX. Cancelamentos são atualizados por NF, sem duplicação. Para a apuração, envie a SFT completa de um único mês de entrada. Um reenvio atualiza as filiais ainda abertas desse mês, preservando as já fechadas e os saldos anteriores manuais. A SFT do mês seguinte inicia uma nova apuração sem alterar a anterior. Os CFOPs de transferência também atualizam a nova função Transferências, inclusive entre meses; Campo Grande e Tubarão entram apenas nesse controle. Tamanho máximo: {maxUploadMegabytes} MB.</p></div><div className="upload-controls"><input id="sft-file" type="file" accept=".csv,text/csv" onChange={fileChanged} disabled={!storageAvailable || uploading} /><button onClick={upload} disabled={!file || !storageAvailable || uploading} className="primary-button">{uploading ? "Importando…" : "Importar CSV"}</button></div>{feedback && <p className={feedback.ok ? "upload-success" : "upload-error"} role="status">{feedback.text}</p>}</section>
+            <section className="surface-card admin-upload-card">
+              <div className="upload-icon"><FileUp size={28} /></div>
+              <div><p className="section-eyebrow">PROTHEUS · CONSULTA POR FILIAL</p><h3>Atualizar pela API da SFT</h3>
+                <p>Escolha um mês de entrada. O site consulta as filiais 0101 a 0111, reúne todas as páginas e aplica os mesmos critérios da importação CSV. Londrina entra quando seu REST estiver disponível. Mantenha esta página aberta até terminar.</p>
+                <p className="surface-note">Use seu usuário e senha do Protheus somente nesta atualização. A senha não é salva no site e será apagada do formulário ao terminar.</p>
+              </div>
+              <form className="upload-controls sft-api-controls" onSubmit={(event) => { event.preventDefault(); void updateFromApi(); }}>
+                <label>Mês <input type="month" required value={apiMonth} onChange={(event) => setApiMonth(event.target.value)} disabled={apiBusy} /></label>
+                <label>Usuário Protheus <input type="text" required autoComplete="off" value={apiUsername} onChange={(event) => setApiUsername(event.target.value)} disabled={apiBusy} /></label>
+                <label>Senha Protheus <input type="password" required autoComplete="off" value={apiPassword} onChange={(event) => setApiPassword(event.target.value)} disabled={apiBusy} /></label>
+                <button type="submit" className="primary-button" disabled={apiBusy || uploading || !storageAvailable || !apiMonth || !apiUsername.trim() || !apiPassword}>{apiBusy ? "Consultando…" : "Atualizar pela API"}</button>
+              </form>
+              {apiProgress && <p className="surface-note" role="status">{apiProgress}</p>}
+              {apiFeedback && <p className={apiFeedback.ok ? "upload-success" : "upload-error"} role="status">{apiFeedback.text}</p>}
+            </section>
             <section className="surface-card admin-upload-card"><div className="upload-icon"><FileUp size={28} /></div><div><p className="section-eyebrow">SOMENTE TRANSFERÊNCIAS · ENVIO ÚNICO</p><h3>Base histórica de transferências</h3><p>Importe a SFT completa do início do ano. O navegador extrai apenas as transferências e os cancelamentos necessários para conciliá-las, mesmo em arquivos grandes. Tubarão (0109) e Campo Grande (0106) ficam fora das saídas exibidas neste histórico; suas entradas servem para identificar chaves e conciliar notas emitidas pelas outras filiais. Essa base alimenta somente Transferências. Apuração Fiscal, Cancelamentos e os demais painéis continuam usando exclusivamente o envio mensal acima. Os próximos meses seguem pelo envio mensal normal.</p></div>
               {historicalInfo && <p className="upload-success">Base histórica importada: {historicalInfo.filename} · {historicalInfo.months[0]} a {historicalInfo.months.at(-1)} · {integer.format(historicalInfo.documents)} documentos. Para aplicar correções, reprocesse somente este mesmo arquivo.</p>}
               <div className="upload-controls"><input aria-label="SFT histórica de transferências" type="file" accept=".csv,text/csv" disabled={!storageAvailable || historicalBusy} onChange={(event) => { setHistoricalFile(event.target.files?.[0] ?? null); setHistoricalFeedback(null); }} /><button type="button" className="primary-button" disabled={!historicalFile || !storageAvailable || historicalBusy} onClick={() => void uploadHistorical()}>{historicalBusy ? `Preparando ${historicalProgress}%…` : historicalInfo ? "Reprocessar a mesma SFT" : "Importar histórico"}</button></div>
