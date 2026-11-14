@@ -194,6 +194,27 @@ function ChavesPanel({ branches, fiscal, agenda, keyCounts, onImported }: { bran
     finally { setBusy(""); }
   }
 
+  async function syncSf2(filial: string) {
+    if (!month) return;
+    setBusy(`sf2-${filial}`); setFeedback(null);
+    let imported = 0; let skipped = 0; let conflicts = 0;
+    try {
+      let totalPages = 1;
+      for (let page = 1; page <= totalPages; page += 1) {
+        const response = await fetch("/api/toolbox/chaves/sf2", { method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ branch: filial, month, page }), credentials: "same-origin" });
+        const result = await response.json() as { ok?: boolean; imported?: number; skipped?: number; conflicts?: number; totalPages?: number; error?: string };
+        if (!response.ok || !result.ok) throw new Error(result.error ?? "Não foi possível consultar a SF2.");
+        if (!Number.isSafeInteger(result.totalPages) || result.totalPages! < 0 || result.totalPages! > 20000) throw new Error("Paginação da SF2 inválida.");
+        totalPages = Math.max(1, result.totalPages!);
+        imported += result.imported ?? 0; skipped += result.skipped ?? 0; conflicts += result.conflicts ?? 0;
+      }
+      setFeedback({ ok: conflicts === 0, text: `SF2 de ${branches[filial] ?? filial}, ${monthLabel(month)}: ${imported} chaves conferidas, ${skipped} notas sem chave válida ou canceladas${conflicts ? `, ${conflicts} conflitos com chaves já cadastradas — mantidas para revisão` : ""}. A apuração e o TXT original não foram alterados.` });
+      onImported();
+    } catch (error) { setFeedback({ ok: false, text: `${imported} chaves conferidas antes da interrupção. ${error instanceof Error ? error.message : "Falha na consulta SF2."}` }); }
+    finally { setBusy(""); }
+  }
+
   async function correctSped(filial: string) {
     setBusy(filial); setFeedback(null);
     if (download) URL.revokeObjectURL(download.url);
@@ -220,20 +241,20 @@ function ChavesPanel({ branches, fiscal, agenda, keyCounts, onImported }: { bran
 
   return <div className="space-y-5">
     <section className="surface-card">
-      <div className="surface-heading"><div><p className="section-eyebrow">BANCO DE CHAVES</p><h3>Importar SF2.csv</h3><p className="toolbox-muted mt-2">Use o relatório SF2 com as colunas Número, Série Docto., Filial e Chave NFe. Linhas sem chave são ignoradas. Um novo envio atualiza as chaves existentes e adiciona as novas.</p></div><FileText size={25} className="text-[#4270ad]" /></div>
+      <div className="surface-heading"><div><p className="section-eyebrow">BANCO DE CHAVES</p><h3>Chaves da SF2</h3><p className="toolbox-muted mt-2">Consulte a SF2 do Protheus por mês e filial com o acesso já guardado em Administração. O CSV continua disponível para notas antigas. Chaves conflitantes com o banco atual ficam preservadas para revisão.</p></div><FileText size={25} className="text-[#4270ad]" /></div>
       <div className="toolbox-form"><input type="file" accept=".csv,text/csv" aria-label="Relatório SF2 de chaves" onChange={(event) => setCsv(event.target.files?.[0] ?? null)} disabled={Boolean(busy)} /><button type="button" className="primary-button" disabled={!csv || Boolean(busy)} onClick={() => void uploadCsv()}><Upload size={16} /> {busy === "csv" ? "Importando…" : "Importar CSV"}</button></div>
       {keyCounts && <p className="toolbox-muted mt-3">{Object.values(keyCounts).reduce((sum, count) => sum + count, 0).toLocaleString("pt-BR")} chaves cadastradas · {Object.entries(keyCounts).map(([code, count]) => `${branches[code] ?? code}: ${count}`).join(" · ")}</p>}
     </section>
     <section className="surface-card">
       <div className="surface-heading"><div><p className="section-eyebrow">POR FILIAL</p><h3>Corrigir SPED importado</h3><p className="toolbox-muted mt-2">Usa o TXT já enviado na Apuração Fiscal. Na cópia para download, remove NF-e C100 sem chave na situação 02 e seus registros dependentes, recalcula os totalizadores, preenche as demais chaves e ajusta o nome no registro 0000. No E116, usa o código informado para cada estado e confere o valor com a guia PDF da Agenda. O TXT original permanece intacto. A exclusão deve ser conferida pelo responsável fiscal antes da transmissão.</p></div></div>
       <div className="toolbox-form"><div><label className="filter-label" htmlFor="correcao-month">Mês de apuração</label><select id="correcao-month" className="clear-input" value={month} onChange={(event) => { setMonth(event.target.value); setFeedback(null); if (download) URL.revokeObjectURL(download.url); setDownload(null); }}>{fiscal.periods.map((period) => <option key={period.month} value={period.month}>{monthLabel(period.month)}</option>)}</select></div></div>
-      {!month ? <p className="toolbox-muted mt-3">Envie primeiro a SFT do mês na Administração.</p> : <div className="admin-table-scroll mt-4"><table className="toolbox-table"><thead><tr><th>Filial</th><th>SPED da Apuração</th><th>Guia da Agenda</th><th>Chaves cadastradas</th><th>Correção</th></tr></thead><tbody>{Object.entries(branches).map(([filial, name]) => {
+      {!month ? <p className="toolbox-muted mt-3">Envie primeiro a SFT do mês na Administração.</p> : <div className="admin-table-scroll mt-4"><table className="toolbox-table"><thead><tr><th>Filial</th><th>SPED da Apuração</th><th>Guia da Agenda</th><th>Chaves cadastradas</th><th>SF2 do Protheus</th><th>Correção</th></tr></thead><tbody>{Object.entries(branches).map(([filial, name]) => {
         const sped = fiscal.spedResults.find((item) => item.month === month && item.filial === filial);
         const step = agenda.steps.find((item) => item.month === month && item.filial === filial);
         const guide = currentAgendaAttachment(agenda.attachments, step, "guide");
         const hasGuide = sped?.payable === 0 || guide?.mimeType === "application/pdf";
         const canCorrect = Boolean(sped?.objectKey && hasGuide);
-        return <tr key={filial}><td><strong>{filial} · {name}</strong></td><td>{sped ? <><span>{sped.filename}</span><small>{sped.objectKey ? "TXT disponível" : "Reenvie uma vez na Apuração"}</small></> : "Não enviado"}</td><td>{sped?.payable === 0 ? "Sem guia · saldo credor" : guide ? <><span>{guide.filename}</span><small>{guide.mimeType === "application/pdf" ? "PDF disponível" : "Para E116 automático, anexe PDF"}</small></> : "Aguardando guia confirmada"}</td><td>{(keyCounts?.[filial] ?? 0).toLocaleString("pt-BR")}</td><td><button type="button" className="primary-button" disabled={!canCorrect || Boolean(busy)} onClick={() => void correctSped(filial)}>{busy === filial ? "Corrigindo…" : "Corrigir"}</button>{download?.filial === filial && download.month === month && <><a className="toolbox-action mt-2 inline-flex items-center gap-1" href={download.url} download={download.filename}><Download size={15} /> Baixar TXT corrigido</a>{download.warning && <small className="toolbox-alert">{download.warning}</small>}</>}</td></tr>;
+        return <tr key={filial}><td><strong>{filial} · {name}</strong></td><td>{sped ? <><span>{sped.filename}</span><small>{sped.objectKey ? "TXT disponível" : "Reenvie uma vez na Apuração"}</small></> : "Não enviado"}</td><td>{sped?.payable === 0 ? "Sem guia · saldo credor" : guide ? <><span>{guide.filename}</span><small>{guide.mimeType === "application/pdf" ? "PDF disponível" : "Para E116 automático, anexe PDF"}</small></> : "Aguardando guia confirmada"}</td><td>{(keyCounts?.[filial] ?? 0).toLocaleString("pt-BR")}</td><td><button type="button" className="toolbox-action" disabled={Boolean(busy)} onClick={() => void syncSf2(filial)}>{busy === `sf2-${filial}` ? "Consultando…" : "Buscar chaves"}</button></td><td><button type="button" className="primary-button" disabled={!canCorrect || Boolean(busy)} onClick={() => void correctSped(filial)}>{busy === filial ? "Corrigindo…" : "Corrigir"}</button>{download?.filial === filial && download.month === month && <><a className="toolbox-action mt-2 inline-flex items-center gap-1" href={download.url} download={download.filename}><Download size={15} /> Baixar TXT corrigido</a>{download.warning && <small className="toolbox-alert">{download.warning}</small>}</>}</td></tr>;
       })}</tbody></table></div>}
     </section>
     {feedback && <p className={feedback.ok ? "upload-success" : "upload-error"} role={feedback.ok ? "status" : "alert"}>{feedback.text}</p>}

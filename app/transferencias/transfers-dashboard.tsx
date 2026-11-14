@@ -6,6 +6,7 @@ import { Download, LockKeyhole, Search } from "lucide-react";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { canFetchTransferDanfe, reconcileTransfers, transferExclusionKey, type TransferBranch, type TransferResult, type TransferStatus } from "@/lib/transfers";
 import type { TransferData, TransferExclusion } from "@/lib/transfer-store";
+import type { InvoiceHeader, InvoiceKind } from "@/lib/invoice-api";
 import { createTransferWorkbook } from "@/lib/transfer-xlsx";
 import type { PDFDocumentLoadingTask, RenderTask } from "pdfjs-dist";
 
@@ -206,6 +207,7 @@ export function TransfersDashboard({ data, exclusions, isOwner, canAccessFiscal,
           {selected && <TransferDetails item={selected} branches={branches} onDanfe={openDanfe}
             danfeBusy={danfeBusy === selected.id} danfeMessage={danfeMessage?.id === selected.id ? danfeMessage : null}
             danfePreview={danfePreview?.id === selected.id ? danfePreview : null} onCloseDanfe={() => setDanfePreview(null)} />}
+          {isOwner && selected && <InvoiceApiCheck key={selected.id} item={selected} branches={data.branches} />}
         </section>
         {isOwner && <AlertDialog open={Boolean(toExclude)} onOpenChange={(open) => { if (!open) setToExclude(null); }}>
           <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Excluir esta NF de Transferências?</AlertDialogTitle><AlertDialogDescription>NF {toExclude?.documento} · série {toExclude?.serie} · {branchLabel(branches.get(toExclude?.origin ?? ""))}. Ela sairá da lista, dos indicadores e da exportação de Transferências. A SFT, a Apuração Fiscal e os Cancelamentos não serão alterados. Você poderá restaurar o registro.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel disabled={exclusionBusy}>Cancelar</AlertDialogCancel><AlertDialogAction variant="destructive" disabled={exclusionBusy || !toExclude} onClick={() => { if (toExclude) void changeExclusion("exclude", transferExclusionKey(toExclude.output)); }}>Excluir de Transferências</AlertDialogAction></AlertDialogFooter></AlertDialogContent>
@@ -229,6 +231,69 @@ function TransferDetails({ item, branches, onDanfe, danfeBusy, danfeMessage, dan
   danfePreview: DanfePreview | null; onCloseDanfe: () => void;
 }) {
   return <div className="mt-5 rounded-xl border border-white/15 p-4"><p className="section-eyebrow">DETALHES DA CONCILIAÇÃO</p><h4 className="mt-1 text-lg font-semibold">NF {item.documento} · Série {item.serie}</h4><p className="toolbox-muted mt-2">{item.reason}</p><p className="mt-3 break-all font-mono text-xs">Chave: {item.chaveNfe || "Ausente"}</p>{item.status !== "Concluída" && (canFetchTransferDanfe(item) ? <div className="mt-4 flex flex-wrap items-center gap-2"><button type="button" className="primary-button" disabled={danfeBusy} onClick={() => void onDanfe(item, "view")}>{danfeBusy ? "Consultando…" : "Visualizar DANFE"}</button><button type="button" className="toolbox-action" disabled={danfeBusy} onClick={() => void onDanfe(item, "download")}>Baixar PDF</button><small className="toolbox-muted">A primeira busca por chave pode consumir créditos do Meu Danfe.</small></div> : <p className="toolbox-muted mt-3">DANFE indisponível: chave NF-e ausente ou inválida.</p>)}{item.status !== "Concluída" && danfeMessage && <p className={danfeMessage.error ? "upload-error mt-3" : "upload-success mt-3"} role={danfeMessage.error ? "alert" : "status"}>{danfeMessage.text}</p>}{item.status !== "Concluída" && danfePreview && <div className="mt-4"><button type="button" className="toolbox-action" onClick={onCloseDanfe}>Fechar visualização</button><DanfePdfPreview file={danfePreview.file} /></div>}<div className="mt-4 grid gap-4 lg:grid-cols-2">{([item.output, ...(item.matches.length ? item.matches : [null])] as const).map((doc, index) => <div className="rounded-lg border border-white/10 p-3" key={index}><strong>{index === 0 ? "Saída" : "Entrada"}</strong>{doc ? <><p className="toolbox-muted mt-1">{branchLabel(branches.get(doc.filial))} · {money(doc.amount)} · CFOP {doc.transferCfops.join(", ")}</p><p className="toolbox-muted">Emissão: {dateLabel(doc.dataEmissao)}{index === 0 ? ` · Saída: ${dateLabel(doc.dataSaida ?? doc.dataEmissao)}` : ""} · Escriturado: {dateLabel(doc.dataEntrada)}</p><div className="admin-table-scroll mt-2 max-h-52 overflow-y-auto"><table className="toolbox-table"><thead><tr><th>Linha SFT</th><th>Item</th><th>CFOP</th><th>Vlr Contábil</th></tr></thead><tbody>{doc.items.map((part) => <tr key={part.id}><td>{part.sourceRow}</td><td>{part.item}</td><td>{part.cfop}</td><td>{money(part.amount)}</td></tr>)}</tbody></table></div></> : <p className="toolbox-muted mt-2">Nenhum registro de entrada localizado na base disponível.</p>}</div>)}</div></div>;
+}
+
+type InvoiceLookup = { kind: InvoiceKind; branch: string; data: InvoiceHeader[]; error?: string };
+
+function InvoiceApiCheck({ item, branches }: { item: TransferResult; branches: TransferBranch[] }) {
+  const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState(0);
+  const [results, setResults] = useState<InvoiceLookup[] | null>(null);
+  const origin = branches.find((branch) => branch.code === item.origin);
+  const branchName = (code: string) => branchLabel(branches.find((branch) => branch.code === code));
+  const normalized = (value: string | undefined) => (value ?? "").replace(/\D/g, "");
+
+  async function lookup(kind: InvoiceKind, branch: string): Promise<InvoiceLookup> {
+    try {
+      const response = await fetch("/api/invoices/lookup", { method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ kind, branch, invoice: item.documento, series: item.serie }), credentials: "same-origin" });
+      const body = await response.json() as { ok?: boolean; data?: InvoiceHeader[]; error?: string };
+      if (!response.ok || !body.ok || !Array.isArray(body.data)) throw new Error(body.error ?? "Consulta indisponível.");
+      return { kind, branch, data: body.data };
+    } catch (error) { return { kind, branch, data: [], error: error instanceof Error ? error.message : "Consulta indisponível." }; }
+  }
+
+  async function check() {
+    setBusy(true); setProgress(0); setResults(null);
+    try {
+      const jobs: { kind: InvoiceKind; branch: string }[] = [
+        { kind: "sf2", branch: item.origin },
+        ...branches.filter((branch) => branch.active && branch.code !== item.origin).map((branch) => ({ kind: "sf1" as const, branch: branch.code })),
+      ];
+      const found: InvoiceLookup[] = [];
+      for (let index = 0; index < jobs.length; index += 3) {
+        const batch = await Promise.all(jobs.slice(index, index + 3).map((job) => lookup(job.kind, job.branch)));
+        found.push(...batch); setProgress(found.length);
+      }
+      setResults(found);
+    } finally { setBusy(false); }
+  }
+
+  const sf2 = results?.find((result) => result.kind === "sf2");
+  const outgoing = sf2?.data.filter((row) => !row.deleted && !row.cancelDate) ?? [];
+  const sf2Key = outgoing.find((row) => row.accessKey && row.accessKey === item.chaveNfe)?.accessKey ||
+    outgoing.find((row) => row.accessKey && normalized(row.accessKey.slice(6, 20)) === normalized(origin?.cnpj))?.accessKey || "";
+  const referenceKey = sf2Key || item.chaveNfe;
+  const sf2IssuerMatches = Boolean(sf2Key && normalized(sf2Key.slice(6, 20)) === normalized(origin?.cnpj));
+  const inbound = results?.filter((result) => result.kind === "sf1").flatMap((result) => result.data.filter((row) => !row.deleted).map((row) => ({ branch: result.branch, row }))) ?? [];
+  const confirmed = inbound.filter(({ row }) => Boolean(referenceKey && row.accessKey === referenceKey && normalized(row.supplierTaxId) === normalized(origin?.cnpj)));
+  const errors = results?.filter((result) => result.error) ?? [];
+
+  return <section className="mt-4 rounded-xl border border-white/15 p-4" aria-label="Conferência SF1 e SF2">
+    <p className="section-eyebrow">PROTHEUS · SF1 E SF2</p><h4 className="mt-1 text-lg font-semibold">Conferir a transferência na API</h4>
+    <p className="toolbox-muted mt-2">Consulta a saída na filial de origem e procura a entrada nas demais filiais. Esta conferência não altera a situação calculada pela SFT.</p>
+    <button type="button" className="toolbox-action mt-3" disabled={busy} onClick={() => void check()}>{busy ? `Consultando ${progress} filiais…` : "Conferir SF1/SF2"}</button>
+    {results && <div className="mt-4 space-y-2">
+      <p><strong>Saída SF2:</strong> {sf2?.error ? sf2.error : outgoing.length ? `${outgoing.length} nota(s) em ${branchName(item.origin)} · chave ${referenceKey || "ausente"} · CNPJ do emitente na chave ${sf2IssuerMatches ? "confere" : "não confirmado"}` : "não localizada na origem"}</p>
+      <p><strong>Entrada SF1:</strong> {confirmed.length ? `${confirmed.length} registro(s) com a mesma chave e o CNPJ da origem` : inbound.length ? `${inbound.length} registro(s) com este número e série, mas chave ou CNPJ diferente/ausente; revisar` : "não localizada nas filiais consultadas"}</p>
+      {inbound.length > 0 && <div className="admin-table-scroll"><table className="toolbox-table"><thead><tr><th>Filial de entrada</th><th>Escrituração</th><th>Chave</th><th>CNPJ fornecedor</th><th>Valor da NF</th><th>Conferência</th></tr></thead><tbody>{inbound.map(({ branch, row }, index) => {
+        const keyMatches = Boolean(referenceKey && row.accessKey && row.accessKey === referenceKey);
+        const issuerMatches = Boolean(normalized(origin?.cnpj) && normalized(row.supplierTaxId) === normalized(origin?.cnpj));
+        return <tr key={`${branch}-${index}`}><td>{branchName(branch)}</td><td>{row.entryDate || "—"}</td><td className="break-all font-mono text-xs">{row.accessKey || "Ausente"}</td><td>{row.supplierTaxId || "Ausente"}</td><td>{row.totalValue.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}</td><td>{keyMatches && issuerMatches ? "Chave e origem conferem" : !keyMatches ? "Chave não confere" : "CNPJ da origem não confere"}</td></tr>;
+      })}</tbody></table></div>}
+      {errors.length > 0 && <p className="upload-error" role="alert">{errors.length} filial(is) não responderam: {errors.map((result) => `${result.branch}: ${result.error}`).join(" · ")}. A busca pode estar incompleta.</p>}
+    </div>}
+  </section>;
 }
 
 function DanfePdfPreview({ file }: { file: Blob }) {
