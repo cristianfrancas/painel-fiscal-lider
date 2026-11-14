@@ -18,6 +18,12 @@ const initialFilters: Filters = { from: "", to: "", origin: "", destination: "",
 const money = (cents: number) => (cents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const dateLabel = (value: string | null) => value ? `${value.slice(8, 10)}/${value.slice(5, 7)}/${value.slice(0, 4)}` : "—";
 const branchLabel = (branch: TransferBranch | undefined) => branch ? `${branch.code} · ${branch.city}/${branch.uf}` : "Não identificado";
+function downloadDanfeFile(file: Blob, invoice: string) {
+  const url = URL.createObjectURL(file);
+  const anchor = document.createElement("a");
+  anchor.href = url; anchor.download = `DANFE_${invoice}.pdf`; anchor.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
 function todayBrazil(): string {
   const values = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" })
     .formatToParts(new Date()).map((part) => [part.type, part.value]));
@@ -151,11 +157,7 @@ export function TransfersDashboard({ data, exclusions, isOwner, canAccessFiscal,
         if (!response.headers.get("content-type")?.includes("application/pdf")) throw new Error("O serviço não retornou um PDF.");
         const file = await response.blob();
         if (mode === "view") setDanfePreview({ id: item.id, file });
-        else {
-          const url = URL.createObjectURL(file);
-          const anchor = document.createElement("a"); anchor.href = url; anchor.download = `DANFE_${item.documento}.pdf`; anchor.click();
-          window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
-        }
+        else downloadDanfeFile(file, item.documento);
         setDanfeMessage(null);
         return;
       }
@@ -207,12 +209,16 @@ export function TransfersDashboard({ data, exclusions, isOwner, canAccessFiscal,
           {!visible.length ? <p className="toolbox-muted mt-5">Nenhuma transferência encontrada com os filtros atuais.</p> : <><div className="admin-table-scroll mt-4"><table className="toolbox-table"><thead><tr><th>NF / Série</th><th>Chave NF-e</th><th>Emissão</th><th>Origem</th><th>Destino</th><th>Valor</th><th>Entrada</th><th>Dias</th><th>Situação</th><th>{isOwner ? "Ações" : "Detalhes"}</th></tr></thead><tbody>{pageRows.map((item) => <tr key={item.id}><td><strong>{item.documento}</strong><small>Série {item.serie}</small></td><td className="font-mono text-xs">{item.chaveNfe || "Ausente"}{item.keyRecoveredFromEntry && <small className="block font-sans">Localizada na entrada</small>}</td><td>{dateLabel(item.dataEmissao)}</td><td>{branchLabel(branches.get(item.origin))}</td><td>{item.destination ? item.destination.split(", ").map((code) => branchLabel(branches.get(code))).join("; ") : "Não identificado"}</td><td>{money(item.amount)}</td><td>{dateLabel(item.dataEntrada)}</td><td>{item.daysElapsed ?? "—"}</td><td><span className={`transfer-status transfer-status-${item.status === "Concluída" ? "done" : item.status === "Em trânsito" ? "transit" : item.status === "Pendente" ? "overdue" : "divergent"}`}>{item.status}</span></td><td><button type="button" className="toolbox-action" onClick={() => setSelectedId(selectedId === item.id ? "" : item.id)} aria-expanded={selectedId === item.id}>Ver</button>{isOwner && <button type="button" className="toolbox-action ml-2" disabled={exclusionBusy} onClick={() => setToExclude(item)}>Excluir</button>}</td></tr>)}</tbody></table></div><div className="mt-4 flex flex-wrap items-center justify-between gap-3"><span className="toolbox-muted">{visible.length.toLocaleString("pt-BR")} nota(s) · página {Math.min(page, pageCount - 1) + 1} de {pageCount}</span><div className="flex gap-2"><button type="button" className="toolbox-action" disabled={page <= 0} onClick={() => setPage(page - 1)}>Anterior</button><button type="button" className="toolbox-action" disabled={page + 1 >= pageCount} onClick={() => setPage(page + 1)}>Próxima</button></div></div></>}
         </section>
         <Dialog open={Boolean(selected)} onOpenChange={(open) => { if (!open) { setSelectedId(""); setDanfePreview(null); setDanfeMessage(null); } }}>
-          {selected && <DialogContent showCloseButton={false} className="max-h-[92vh] w-[min(96vw,1200px)] max-w-none overflow-y-auto bg-[var(--background)] text-[var(--foreground)]">
-            <DialogHeader className="pr-2 text-left"><div className="flex flex-wrap items-start justify-between gap-3"><div><DialogTitle>Detalhes da transferência</DialogTitle><DialogDescription className="mt-2">Situação: {selected.status} · {branchLabel(branches.get(selected.origin))}</DialogDescription></div><button type="button" className="toolbox-action" onClick={() => { setSelectedId(""); setDanfePreview(null); setDanfeMessage(null); }}>Fechar</button></div></DialogHeader>
-            <TransferDetails item={selected} branches={branches} onDanfe={openDanfe}
-              danfeBusy={danfeBusy === selected.id} danfeMessage={danfeMessage?.id === selected.id ? danfeMessage : null}
-              danfePreview={danfePreview?.id === selected.id ? danfePreview : null} onCloseDanfe={() => setDanfePreview(null)} />
-            {isOwner && <InvoiceApiCheck key={selected.id} item={selected} branches={data.branches} />}
+          {selected && <DialogContent showCloseButton={false} className={`max-w-none bg-[var(--background)] text-[var(--foreground)] ${danfePreview?.id === selected.id ? "flex h-[96vh] w-[98vw] flex-col overflow-hidden p-3 sm:p-5" : "max-h-[95vh] w-[min(98vw,1450px)] overflow-y-auto"}`}>
+            {danfePreview?.id === selected.id ? <>
+              <DialogHeader className="text-left"><div className="flex flex-wrap items-center justify-between gap-3"><div><DialogTitle>DANFE · NF {selected.documento}</DialogTitle><DialogDescription className="mt-1">Série {selected.serie} · visualização ampliada</DialogDescription></div><div className="flex flex-wrap gap-2"><button type="button" className="toolbox-action" onClick={() => setDanfePreview(null)}>Voltar aos detalhes</button><button type="button" className="toolbox-action" onClick={() => downloadDanfeFile(danfePreview.file, selected.documento)}>Baixar PDF</button><button type="button" className="toolbox-action" onClick={() => { setSelectedId(""); setDanfePreview(null); setDanfeMessage(null); }}>Fechar</button></div></div></DialogHeader>
+              <DanfePdfPreview file={danfePreview.file} />
+            </> : <>
+              <DialogHeader className="pr-2 text-left"><div className="flex flex-wrap items-start justify-between gap-3"><div><DialogTitle>Detalhes da transferência</DialogTitle><DialogDescription className="mt-2">Situação: {selected.status} · {branchLabel(branches.get(selected.origin))}</DialogDescription></div><button type="button" className="toolbox-action" onClick={() => { setSelectedId(""); setDanfePreview(null); setDanfeMessage(null); }}>Fechar</button></div></DialogHeader>
+              <TransferDetails item={selected} branches={branches} onDanfe={openDanfe}
+                danfeBusy={danfeBusy === selected.id} danfeMessage={danfeMessage?.id === selected.id ? danfeMessage : null} />
+              {isOwner && <InvoiceApiCheck key={selected.id} item={selected} branches={data.branches} />}
+            </>}
           </DialogContent>}
         </Dialog>
         {isOwner && <AlertDialog open={Boolean(toExclude)} onOpenChange={(open) => { if (!open) setToExclude(null); }}>
@@ -230,13 +236,40 @@ export function TransfersDashboard({ data, exclusions, isOwner, canAccessFiscal,
   </div>;
 }
 
-function TransferDetails({ item, branches, onDanfe, danfeBusy, danfeMessage, danfePreview, onCloseDanfe }: {
+function TransferDetails({ item, branches, onDanfe, danfeBusy, danfeMessage }: {
   item: TransferResult; branches: Map<string, TransferBranch>;
   onDanfe: (item: TransferResult, mode: "view" | "download") => Promise<void>;
   danfeBusy: boolean; danfeMessage: { text: string; error: boolean } | null;
-  danfePreview: DanfePreview | null; onCloseDanfe: () => void;
 }) {
-  return <div className="mt-5 rounded-xl border border-white/15 p-4"><p className="section-eyebrow">DETALHES DA CONCILIAÇÃO</p><h4 className="mt-1 text-lg font-semibold">NF {item.documento} · Série {item.serie}</h4><p className="toolbox-muted mt-2">{item.reason}</p><p className="mt-3 break-all font-mono text-xs">Chave: {item.chaveNfe || "Ausente"}</p>{item.status !== "Concluída" && (canFetchTransferDanfe(item) ? <div className="mt-4 flex flex-wrap items-center gap-2"><button type="button" className="primary-button" disabled={danfeBusy} onClick={() => void onDanfe(item, "view")}>{danfeBusy ? "Consultando…" : "Visualizar DANFE"}</button><button type="button" className="toolbox-action" disabled={danfeBusy} onClick={() => void onDanfe(item, "download")}>Baixar PDF</button><small className="toolbox-muted">A primeira busca por chave pode consumir créditos do Meu Danfe.</small></div> : <p className="toolbox-muted mt-3">DANFE indisponível: chave NF-e ausente ou inválida.</p>)}{item.status !== "Concluída" && danfeMessage && <p className={danfeMessage.error ? "upload-error mt-3" : "upload-success mt-3"} role={danfeMessage.error ? "alert" : "status"}>{danfeMessage.text}</p>}{item.status !== "Concluída" && danfePreview && <div className="mt-4"><button type="button" className="toolbox-action" onClick={onCloseDanfe}>Fechar visualização</button><DanfePdfPreview file={danfePreview.file} /></div>}<div className="mt-4 grid gap-4 lg:grid-cols-2">{([item.output, ...(item.matches.length ? item.matches : [null])] as const).map((doc, index) => <div className="rounded-lg border border-white/10 p-3" key={index}><strong>{index === 0 ? "Saída" : "Entrada"}</strong>{doc ? <><p className="toolbox-muted mt-1">{branchLabel(branches.get(doc.filial))} · {money(doc.amount)} · CFOP {doc.transferCfops.join(", ")}</p><p className="toolbox-muted">Emissão: {dateLabel(doc.dataEmissao)}{index === 0 ? ` · Saída: ${dateLabel(doc.dataSaida ?? doc.dataEmissao)}` : ""} · Escriturado: {dateLabel(doc.dataEntrada)}</p><div className="admin-table-scroll mt-2 max-h-52 overflow-y-auto"><table className="toolbox-table"><thead><tr><th>Linha SFT</th><th>Item</th><th>CFOP</th><th>Vlr Contábil</th></tr></thead><tbody>{doc.items.map((part) => <tr key={part.id}><td>{part.sourceRow}</td><td>{part.item}</td><td>{part.cfop}</td><td>{money(part.amount)}</td></tr>)}</tbody></table></div></> : <p className="toolbox-muted mt-2">Nenhum registro de entrada localizado na base disponível.</p>}</div>)}</div></div>;
+  return <div className="mt-3 rounded-xl border border-white/15 p-4">
+    <p className="section-eyebrow">DETALHES DA CONCILIAÇÃO</p>
+    <h4 className="mt-1 text-lg font-semibold">NF {item.documento} · Série {item.serie}</h4>
+    <p className="toolbox-muted mt-2">{item.reason}</p>
+    <p className="mt-3 break-all font-mono text-xs">Chave: {item.chaveNfe || "Ausente"}</p>
+    {item.status !== "Concluída" && (canFetchTransferDanfe(item)
+      ? <div className="mt-4 flex flex-wrap items-center gap-2">
+          <button type="button" className="primary-button" disabled={danfeBusy} onClick={() => void onDanfe(item, "view")}>{danfeBusy ? "Consultando…" : "Visualizar DANFE"}</button>
+          <button type="button" className="toolbox-action" disabled={danfeBusy} onClick={() => void onDanfe(item, "download")}>Baixar PDF</button>
+          <small className="toolbox-muted">A primeira busca por chave pode consumir créditos do Meu Danfe.</small>
+        </div>
+      : <p className="toolbox-muted mt-3">DANFE indisponível: chave NF-e ausente ou inválida.</p>)}
+    {item.status !== "Concluída" && danfeMessage && <p className={danfeMessage.error ? "upload-error mt-3" : "upload-success mt-3"} role={danfeMessage.error ? "alert" : "status"}>{danfeMessage.text}</p>}
+    <div className="mt-4 grid gap-4 lg:grid-cols-2">
+      {([item.output, ...(item.matches.length ? item.matches : [null])] as const).map((doc, index) =>
+        <div className="rounded-lg border border-white/10 p-3" key={index}>
+          <strong>{index === 0 ? "Saída" : "Entrada"}</strong>
+          {doc ? <>
+            <p className="toolbox-muted mt-1">{branchLabel(branches.get(doc.filial))} · {money(doc.amount)} · CFOP {doc.transferCfops.join(", ")}</p>
+            <p className="toolbox-muted">Emissão: {dateLabel(doc.dataEmissao)}{index === 0 ? ` · Saída: ${dateLabel(doc.dataSaida ?? doc.dataEmissao)}` : ""} · Escriturado: {dateLabel(doc.dataEntrada)}</p>
+            <div className="admin-table-scroll mt-2 max-h-52 overflow-y-auto">
+              <table className="toolbox-table"><thead><tr><th>Linha SFT</th><th>Item</th><th>CFOP</th><th>Vlr Contábil</th></tr></thead>
+                <tbody>{doc.items.map((part) => <tr key={part.id}><td>{part.sourceRow}</td><td>{part.item}</td><td>{part.cfop}</td><td>{money(part.amount)}</td></tr>)}</tbody>
+              </table>
+            </div>
+          </> : <p className="toolbox-muted mt-2">Nenhum registro de entrada localizado na base disponível.</p>}
+        </div>)}
+    </div>
+  </div>;
 }
 
 type InvoiceLookup = { kind: InvoiceKind; branch: string; data: InvoiceHeader[]; error?: string };
@@ -306,6 +339,7 @@ function DanfePdfPreview({ file }: { file: Blob }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [page, setPage] = useState(1);
   const [pageCount, setPageCount] = useState(0);
+  const [zoom, setZoom] = useState(1);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -322,7 +356,9 @@ function DanfePdfPreview({ file }: { file: Blob }) {
         setPageCount(pdf.numPages);
         const pdfPage = await pdf.getPage(page);
         if (disposed || !canvasRef.current) return;
-        const viewport = pdfPage.getViewport({ scale: 1.35 });
+        const naturalWidth = pdfPage.getViewport({ scale: 1 }).width;
+        const fitScale = Math.max(0.45, Math.min(2, (window.innerWidth - 150) / naturalWidth));
+        const viewport = pdfPage.getViewport({ scale: fitScale * zoom });
         const canvas = canvasRef.current;
         const context = canvas.getContext("2d");
         if (!context) throw new Error("Canvas indisponível.");
@@ -339,11 +375,16 @@ function DanfePdfPreview({ file }: { file: Blob }) {
       }
     })();
     return () => { disposed = true; renderTask?.cancel(); void loadingTask?.destroy(); };
-  }, [file, page]);
+  }, [file, page, zoom]);
 
-  return <div className="mt-3 rounded-lg border border-white/15 p-3" aria-label="Visualização do DANFE">
+  return <div className="mt-1 flex min-h-0 flex-1 flex-col rounded-lg border border-white/15 p-2 sm:p-3" aria-label="Visualização do DANFE">
     {error ? <p className="upload-error" role="alert">Prévia indisponível: {error}. Use Baixar PDF.</p> : !pageCount && <p className="toolbox-muted">Carregando prévia do DANFE…</p>}
-    {pageCount > 1 && <div className="mb-3 flex items-center gap-3"><button type="button" className="toolbox-action" disabled={page <= 1} onClick={() => setPage(page - 1)}>Página anterior</button><span>Página {page} de {pageCount}</span><button type="button" className="toolbox-action" disabled={page >= pageCount} onClick={() => setPage(page + 1)}>Próxima página</button></div>}
-    <div className="max-h-[75vh] overflow-auto"><canvas ref={canvasRef} className="max-w-none bg-white" aria-label={`Página ${page} do DANFE`} /></div>
+    <div className="mb-2 flex flex-wrap items-center gap-2">
+      {pageCount > 1 && <><button type="button" className="toolbox-action" disabled={page <= 1} onClick={() => setPage(page - 1)}>Anterior</button><span>Página {page} de {pageCount}</span><button type="button" className="toolbox-action" disabled={page >= pageCount} onClick={() => setPage(page + 1)}>Próxima</button></>}
+      <button type="button" className="toolbox-action" disabled={zoom <= 0.75} onClick={() => setZoom((value) => Math.max(0.75, value - 0.25))} aria-label="Diminuir DANFE">−</button>
+      <span>{Math.round(zoom * 100)}%</span>
+      <button type="button" className="toolbox-action" disabled={zoom >= 1.5} onClick={() => setZoom((value) => Math.min(1.5, value + 0.25))} aria-label="Ampliar DANFE">+</button>
+    </div>
+    <div className="min-h-0 flex-1 overflow-auto rounded bg-white"><canvas ref={canvasRef} className="mx-auto block max-w-none bg-white" aria-label={`Página ${page} do DANFE`} /></div>
   </div>;
 }
