@@ -132,7 +132,7 @@ export function AdminDashboard({ records, branches, history, transferHistory, tr
       const result = await response.json() as { configured?: boolean; username?: string | null; error?: string };
       if (!response.ok) throw new Error(result.error || "Não foi possível alterar o acesso salvo.");
       setSavedApiAccess({ configured: Boolean(result.configured), username: result.username ?? null });
-      setApiAccessFeedback({ ok: true, text: method === "POST" ? "Acesso guardado com proteção. A atualização diária será ativada após a conexão pelo domínio próprio." : "Acesso salvo removido; a atualização automática não poderá consultar o Protheus." });
+      setApiAccessFeedback({ ok: true, text: method === "POST" ? "Acesso guardado com proteção. Você já pode testar a rotina com o botão abaixo." : "Acesso salvo removido; a atualização automática não poderá consultar o Protheus." });
       setApiPassword("");
     } catch (error) { setApiAccessFeedback({ ok: false, text: error instanceof Error ? error.message : "Falha ao alterar o acesso salvo." }); }
     finally { setApiAccessBusy(false); }
@@ -259,6 +259,32 @@ export function AdminDashboard({ records, branches, history, transferHistory, tr
     } finally { setApiPassword(""); setLondrinaBusy(false); }
   }
 
+  async function runSavedApiSync() {
+    if (!savedApiAccess?.configured || !apiMonth || apiBusy || uploading) return;
+    setApiBusy(true); setApiFeedback(null); setApiProgress("Iniciando a atualização com o acesso guardado…");
+    try {
+      let totalRows = 0;
+      for (const branch of fiscalBookBranches) {
+        setApiProgress(`Consultando filial ${branch} · ${integer.format(totalRows)} linhas recebidas`);
+        const response = await fetch("/api/sft-api/sync", { method: "POST", credentials: "same-origin", cache: "no-store",
+          headers: { "Content-Type": "application/json" }, body: JSON.stringify({ month: apiMonth, branch }) });
+        const result = await response.json() as { rows?: number; error?: string };
+        if (!response.ok || typeof result.rows !== "number") throw new Error(`${branch}: ${result.error || "Falha na consulta da filial."}`);
+        totalRows += result.rows;
+      }
+      setApiProgress(`Aplicando ${integer.format(totalRows)} linhas ao painel…`);
+      const response = await fetch("/api/sft-api/sync", { method: "POST", credentials: "same-origin", cache: "no-store",
+        headers: { "Content-Type": "application/json" }, body: JSON.stringify({ month: apiMonth, branch: "commit" }) });
+      const result = await response.json() as { rows?: number; documents?: number; fiscalRows?: number; runDay?: string; error?: string };
+      if (!response.ok || typeof result.rows !== "number") throw new Error(result.error || "Não foi possível aplicar os dados da API.");
+      setSavedApiAccess((current) => current ? { ...current, lastSync: { month: apiMonth, completedAt: new Date().toISOString(), rows: result.rows! } } : current);
+      setApiFeedback({ ok: true, text: `Rotina concluída com ${integer.format(result.rows)} linhas das 12 filiais. ${integer.format(result.documents ?? 0)} NFs canceladas processadas e ${integer.format(result.fiscalRows ?? 0)} linhas da apuração atualizadas.` });
+      router.refresh();
+    } catch (error) {
+      setApiFeedback({ ok: false, text: error instanceof Error ? error.message : "Falha na rotina. Nenhum dado foi alterado." });
+    } finally { setApiProgress(""); setApiBusy(false); }
+  }
+
   async function uploadHistorical() {
     if (!historicalFile) return;
     if (historicalInfo && historicalFile.name !== historicalInfo.filename) {
@@ -374,6 +400,7 @@ export function AdminDashboard({ records, branches, history, transferHistory, tr
               <div className="upload-controls"><button type="button" className="toolbox-action" disabled={apiBusy || apiAccessBusy || !apiUsername.trim() || !apiPassword} onClick={() => void changeSavedApiAccess("POST")}>Guardar acesso para atualização diária</button>
                 {savedApiAccess?.configured && <button type="button" className="toolbox-action" disabled={apiBusy || apiAccessBusy} onClick={() => void changeSavedApiAccess("DELETE")}>Remover acesso salvo</button>}</div>
               {savedApiAccess?.configured && <p className="surface-note">Acesso guardado para {savedApiAccess.username}. {savedApiAccess.lastSync ? `Última atualização automática: ${monthLabel(savedApiAccess.lastSync.month)} · ${integer.format(savedApiAccess.lastSync.rows)} linhas.` : "A rotina automática ainda não foi ativada."}</p>}
+              {savedApiAccess?.configured && <div className="upload-controls"><button type="button" className="toolbox-action" disabled={apiBusy || uploading || !apiMonth || !storageAvailable} onClick={() => void runSavedApiSync()}>{apiBusy ? "Atualizando…" : "Testar atualização com acesso guardado"}</button><span className="surface-note">Escolha o mês de entrada acima. O teste atualiza o painel usando as mesmas regras da importação CSV.</span></div>}
               {apiAccessFeedback && <p className={apiAccessFeedback.ok ? "upload-success" : "upload-error"} role="status">{apiAccessFeedback.text}</p>}
               {apiProgress && <p className="surface-note" role="status">{apiProgress}</p>}
               {apiFeedback && <p className={apiFeedback.ok ? "upload-success" : "upload-error"} role="status">{apiFeedback.text}</p>}
