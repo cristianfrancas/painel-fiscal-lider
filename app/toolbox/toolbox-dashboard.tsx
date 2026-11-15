@@ -13,6 +13,7 @@ import { agendaDates, agendaGroupClosedAt, agendaReadyForReceipt, agendaReceiptV
 import { RetidosPanel } from "./retidos-panel";
 import { ParcelamentosPanel } from "./parcelamentos-panel";
 import { ModalityPanel } from "./modality-panel";
+import { OrderInvoicePanel } from "./order-invoice-panel";
 
 type Props = {
   branches: Record<string, string>;
@@ -142,7 +143,7 @@ export function ToolboxDashboard({ branches, fiscal, agenda, modality, keyCounts
     </div></header>
     <main className="site-container pb-16 pt-7">
       <Tabs defaultValue="agenda" className="gap-5">
-        <div className="flex flex-wrap items-end justify-between gap-4"><div><p className="section-eyebrow">ROTINA FISCAL</p><h2 className="page-title">TOOLBOX</h2><p className="toolbox-muted mt-1">Acompanhe o fechamento mensal e os arquivos de cada filial.</p></div><TabsList variant="line" className="public-tabs"><TabsTrigger value="agenda">Agenda Fiscal</TabsTrigger><TabsTrigger value="modalidade">Erro de Modalidade</TabsTrigger><TabsTrigger value="parcelamentos">Parcelamentos</TabsTrigger><TabsTrigger value="retidos">Retidos Federais</TabsTrigger>{isOwner && <TabsTrigger value="chaves">Correção SPED</TabsTrigger>}</TabsList></div>
+        <div className="flex flex-wrap items-end justify-between gap-4"><div><p className="section-eyebrow">ROTINA FISCAL</p><h2 className="page-title">TOOLBOX</h2><p className="toolbox-muted mt-1">Acompanhe o fechamento mensal e os arquivos de cada filial.</p></div><TabsList variant="line" className="public-tabs"><TabsTrigger value="agenda">Agenda Fiscal</TabsTrigger><TabsTrigger value="modalidade">Erro de Modalidade</TabsTrigger><TabsTrigger value="parcelamentos">Parcelamentos</TabsTrigger><TabsTrigger value="retidos">Retidos Federais</TabsTrigger>{isOwner && <TabsTrigger value="pedido-nf">Pedido ↔ NF</TabsTrigger>}{isOwner && <TabsTrigger value="chaves">Correção SPED</TabsTrigger>}</TabsList></div>
         <TabsContent value="agenda" className="space-y-5">
           {(!fiscal.storageAvailable || !agenda.storageAvailable) && <p className="storage-warning" role="alert">A agenda está indisponível. Tente novamente mais tarde.</p>}
           {!fiscal.periods.length && <section className="surface-card"><h3>Sem apuração mensal</h3><p className="toolbox-muted mt-2">{isOwner ? "Envie a SFT do mês em Administração para iniciar a Agenda Fiscal." : "Aguarde a SFT mensal do administrador."}</p></section>}
@@ -167,6 +168,7 @@ export function ToolboxDashboard({ branches, fiscal, agenda, modality, keyCounts
         <TabsContent value="modalidade"><ModalityPanel data={modality} fiscalMonths={fiscal.periods.map((period) => period.month)} branches={branches} isOwner={isOwner} /></TabsContent>
         <TabsContent value="parcelamentos"><ParcelamentosPanel data={parcelamentos} isOwner={isOwner} /></TabsContent>
         <TabsContent value="retidos"><RetidosPanel data={retidos} isOwner={isOwner} /></TabsContent>
+        {isOwner && <TabsContent value="pedido-nf"><OrderInvoicePanel branches={branches} /></TabsContent>}
         {isOwner && <TabsContent value="chaves"><ChavesPanel branches={branches} fiscal={fiscal} agenda={agenda} keyCounts={keyCounts} onImported={() => router.refresh()} /></TabsContent>}
       </Tabs>
     </main>

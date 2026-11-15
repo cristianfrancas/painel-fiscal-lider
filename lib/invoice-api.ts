@@ -7,8 +7,13 @@ export type InvoiceHeader = {
   accessKey: string; totalValue: number; deleted: boolean; cancelDate?: string;
   supplierTaxId?: string; customerTaxId?: string;
 };
-type InvoiceResponse = { apiVersion: string; data: InvoiceHeader[] };
-type InvoicePage = { data: InvoiceHeader[]; meta: { apiVersion: string; branch?: string; page: number; pageSize: number; totalItems: number; totalPages: number; view: string } };
+type InvoiceResponse<T = InvoiceHeader> = { apiVersion: string; data: T[] };
+type InvoicePage<T = InvoiceHeader> = { data: T[]; meta: { apiVersion: string; branch?: string; page: number; pageSize: number; totalItems: number; totalPages: number; view: string } };
+type Sf2OrderItem = { branch: string; invoice: string; series: string; issueDate: string; salesOrder: string;
+  item: string; customerName: string; deleted: boolean; cancelDate: string };
+export type OrderInvoice = { invoice: string; series: string; issueDate: string; customerName: string; items: number; canceled: boolean };
+export type InvoiceOrders = { invoice: string; series: string; issueDate: string; accessKey: string; totalValue: number;
+  customerName: string; orders: string[]; canceled: boolean };
 
 function invoiceBase(baseUrl: string, kind: InvoiceKind, branch: string): URL {
   const url = new URL(baseUrl);
@@ -60,6 +65,66 @@ export async function findInvoice(base: string, kind: InvoiceKind, branch: strin
   return result.data.map(({ branch: code, invoice: number, series: invoiceSeries, issueDate, entryDate, accessKey, totalValue,
     deleted, cancelDate, supplierTaxId, customerTaxId }) => ({ branch: code, invoice: number, series: invoiceSeries, issueDate,
     entryDate, accessKey, totalValue, deleted, cancelDate, supplierTaxId, customerTaxId }));
+}
+
+export async function findInvoiceOrders(base: string, branch: string, invoice: string,
+  credentials: FiscalBookCredentials, fetcher: typeof fetch = fetch): Promise<InvoiceOrders[]> {
+  if (!/^\d{1,12}$/.test(invoice)) throw new Error("Número da NF inválido.");
+  const url = invoiceBase(base, "sf2", branch);
+  url.pathname += `/${invoice}`;
+  url.searchParams.set("DELETED", "N");
+  const result = await readResponse(url, credentials, fetcher) as InvoiceResponse<InvoiceHeader & {
+    customerName: string; items: { salesOrder: string }[] }> | null;
+  if (result === null) return [];
+  if (result.apiVersion !== "1.0.0" || !Array.isArray(result.data) || result.data.length > 20 ||
+    result.data.some((row) => !validHeader(row, branch) || normalizeNumber(row.invoice) !== normalizeNumber(invoice) ||
+      !Array.isArray(row.items) || row.items.length > 999 || row.items.some((item) => typeof item.salesOrder !== "string"))) {
+    throw new Error(`Resposta SF2 inválida para a filial ${branch}.`);
+  }
+  return result.data.filter((row) => !row.deleted).map((row) => ({ invoice: row.invoice, series: row.series,
+    issueDate: row.issueDate, accessKey: row.accessKey, totalValue: row.totalValue,
+    customerName: typeof row.customerName === "string" ? row.customerName : "",
+    orders: [...new Set(row.items.map((item) => item.salesOrder.trim()).filter(Boolean))],
+    canceled: Boolean(row.cancelDate),
+  }));
+}
+
+export async function findOrderInvoicesPage(base: string, branch: string, order: string, year: number, half: 1 | 2,
+  page: number, credentials: FiscalBookCredentials, fetcher: typeof fetch = fetch): Promise<{
+  invoices: OrderInvoice[]; totalPages: number; totalItems: number;
+}> {
+  if (!/^\d{1,12}$/.test(order) || !Number.isSafeInteger(year) || year < 2020 || year > 2100 ||
+    (half !== 1 && half !== 2) || !Number.isSafeInteger(page) || page < 1 || page > 100) {
+    throw new Error("Pedido, ano ou página inválidos.");
+  }
+  const url = invoiceBase(base, "sf2", branch);
+  url.searchParams.set("VIEW", "ITEMS");
+  url.searchParams.set("ORDERNUM", order);
+  url.searchParams.set("DATEFROM", `${year}${half === 1 ? "0101" : "0701"}`);
+  url.searchParams.set("DATETO", `${year}${half === 1 ? "0630" : "1231"}`);
+  url.searchParams.set("DELETED", "N");
+  url.searchParams.set("PAGE", String(page));
+  url.searchParams.set("PAGESIZE", "200");
+  const result = await readResponse(url, credentials, fetcher) as InvoicePage<Sf2OrderItem> | null;
+  if (!result || !Array.isArray(result.data) || !result.meta || result.meta.apiVersion !== "1.0.0" ||
+    result.meta.view !== "ITEMS" || result.meta.page !== page || result.meta.pageSize !== 200 ||
+    !Number.isSafeInteger(result.meta.totalPages) || result.meta.totalPages < 0 || result.meta.totalPages > 100 ||
+    !Number.isSafeInteger(result.meta.totalItems) || result.data.length > 200 ||
+    result.data.some((row) => row.branch !== branch || typeof row.invoice !== "string" || !/^\d{1,12}$/.test(row.invoice.trim()) ||
+      typeof row.salesOrder !== "string" || normalizeNumber(row.salesOrder) !== normalizeNumber(order) ||
+      typeof row.series !== "string" || typeof row.issueDate !== "string" || typeof row.deleted !== "boolean")) {
+    throw new Error(`Resposta SF2 inválida para o pedido ${order} da filial ${branch}.`);
+  }
+  const found = new Map<string, OrderInvoice>();
+  for (const row of result.data) {
+    if (row.deleted) continue;
+    const key = `${row.invoice}|${row.series}|${row.issueDate}`;
+    const current = found.get(key);
+    if (current) current.items += 1;
+    else found.set(key, { invoice: row.invoice, series: row.series, issueDate: row.issueDate,
+      customerName: typeof row.customerName === "string" ? row.customerName : "", items: 1, canceled: Boolean(row.cancelDate) });
+  }
+  return { invoices: [...found.values()], totalPages: result.meta.totalPages, totalItems: result.meta.totalItems };
 }
 
 export async function listSf2KeysPage(base: string, branch: string, month: string, page: number,
