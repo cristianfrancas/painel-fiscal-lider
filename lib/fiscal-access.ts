@@ -11,6 +11,7 @@ export type FiscalActor = {
   crmAccess: boolean;
   crmBranch: string | null;
   transfersAccess: boolean;
+  orderInvoiceAccess: boolean;
   mustChangePassword: boolean;
   signOutPath: string;
 };
@@ -18,11 +19,11 @@ export type FiscalActor = {
 async function getPortalActor(): Promise<FiscalActor | null> {
   const chatGPTUser = await getChatGPTUser();
   if (chatGPTUser && isOwner(chatGPTUser.email)) {
-    return { username: chatGPTUser.email, owner: true, fiscalAccess: true, adjustmentAccess: true, toolboxAccess: true, crmAccess: true, crmBranch: null, transfersAccess: true, mustChangePassword: false, signOutPath: chatGPTSignOutPath("/") };
+    return { username: chatGPTUser.email, owner: true, fiscalAccess: true, adjustmentAccess: true, toolboxAccess: true, crmAccess: true, crmBranch: null, transfersAccess: true, orderInvoiceAccess: true, mustChangePassword: false, signOutPath: chatGPTSignOutPath("/") };
   }
   const viewer = await getViewerSession();
   if (!viewer) return null;
-  return { username: viewer.username, owner: false, fiscalAccess: viewer.fiscalAccess, adjustmentAccess: viewer.adjustmentAccess, toolboxAccess: viewer.toolboxAccess, crmAccess: viewer.crmAccess, crmBranch: viewer.crmBranch, transfersAccess: viewer.transfersAccess, mustChangePassword: viewer.mustChangePassword, signOutPath: "" };
+  return { username: viewer.username, owner: false, fiscalAccess: viewer.fiscalAccess, adjustmentAccess: viewer.adjustmentAccess, toolboxAccess: viewer.toolboxAccess, crmAccess: viewer.crmAccess, crmBranch: viewer.crmBranch, transfersAccess: viewer.transfersAccess, orderInvoiceAccess: viewer.orderInvoiceAccess, mustChangePassword: viewer.mustChangePassword, signOutPath: "" };
 }
 
 export async function getFiscalActor(): Promise<FiscalActor | null> {
@@ -43,4 +44,9 @@ export async function getTransfersActor(): Promise<FiscalActor | null> {
 export async function getCrmActor(): Promise<FiscalActor | null> {
   const actor = await getPortalActor();
   return actor?.crmAccess ? actor : null;
+}
+
+export async function getOrderInvoiceActor(): Promise<FiscalActor | null> {
+  const actor = await getPortalActor();
+  return actor?.orderInvoiceAccess ? actor : null;
 }

@@ -18,5 +18,5 @@ export default async function ToolboxPage() {
     }) : Promise.resolve(null), getRetidosData(), getParcelamentosData(),
   ]);
   return <ToolboxDashboard branches={branches} fiscal={fiscal} agenda={agenda} modality={modality} keyCounts={keyCounts} retidos={retidos} parcelamentos={parcelamentos}
-    isOwner={actor.owner} canAccessFiscal={actor.fiscalAccess} canAccessCrm={actor.crmAccess} canAccessTransfers={actor.transfersAccess} userEmail={actor.username} signOutPath={actor.signOutPath} />;
+    isOwner={actor.owner} canAccessFiscal={actor.fiscalAccess} canAccessCrm={actor.crmAccess} canAccessTransfers={actor.transfersAccess} canAccessOrderInvoice={actor.orderInvoiceAccess} userEmail={actor.username} signOutPath={actor.signOutPath} />;
 }

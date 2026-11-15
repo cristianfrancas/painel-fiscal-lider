@@ -3,7 +3,7 @@ import { isOwner } from "@/lib/access";
 import { getCrmData } from "@/lib/crm-store";
 import {
   createViewerAccount, listViewerAccounts, normalizeUsername, resetViewerPassword,
-  setViewerActive, setViewerAdjustmentAccess, setViewerCrmAccess, setViewerFiscalAccess, setViewerToolboxAccess, setViewerTransfersAccess, validPassword, validUsername,
+  setViewerActive, setViewerAdjustmentAccess, setViewerCrmAccess, setViewerFiscalAccess, setViewerToolboxAccess, setViewerTransfersAccess, setViewerOrderInvoiceAccess, validPassword, validUsername,
 } from "@/lib/viewer-auth";
 
 export const dynamic = "force-dynamic";
@@ -57,7 +57,7 @@ export async function PATCH(request: Request): Promise<Response> {
   const denied = await authorize(request);
   if (denied) return denied;
   try {
-    const body = await request.json() as { username?: unknown; action?: unknown; password?: unknown; active?: unknown; fiscalAccess?: unknown; adjustmentAccess?: unknown; toolboxAccess?: unknown; crmAccess?: unknown; transfersAccess?: unknown };
+    const body = await request.json() as { username?: unknown; action?: unknown; password?: unknown; active?: unknown; fiscalAccess?: unknown; adjustmentAccess?: unknown; toolboxAccess?: unknown; crmAccess?: unknown; transfersAccess?: unknown; orderInvoiceAccess?: unknown };
     const username = typeof body.username === "string" ? normalizeUsername(body.username) : "";
     if (!validUsername(username)) return Response.json({ error: "Usuário inválido." }, { status: 400 });
     const account = (await listViewerAccounts()).find((item) => item.username === username);
@@ -87,6 +87,8 @@ export async function PATCH(request: Request): Promise<Response> {
       await setViewerCrmAccess(username, body.crmAccess);
     } else if (body.action === "set_transfers_access" && typeof body.transfersAccess === "boolean") {
       await setViewerTransfersAccess(username, body.transfersAccess);
+    } else if (body.action === "set_order_invoice_access" && typeof body.orderInvoiceAccess === "boolean") {
+      await setViewerOrderInvoiceAccess(username, body.orderInvoiceAccess);
     } else {
       return Response.json({ error: "Ação inválida." }, { status: 400 });
     }

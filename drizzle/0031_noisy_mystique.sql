@@ -1,0 +1,1 @@
+ALTER TABLE `viewer_accounts` ADD `order_invoice_access` integer DEFAULT 0 NOT NULL;

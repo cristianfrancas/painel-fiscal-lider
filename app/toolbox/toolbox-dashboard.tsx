@@ -13,7 +13,6 @@ import { agendaDates, agendaGroupClosedAt, agendaReadyForReceipt, agendaReceiptV
 import { RetidosPanel } from "./retidos-panel";
 import { ParcelamentosPanel } from "./parcelamentos-panel";
 import { ModalityPanel } from "./modality-panel";
-import { OrderInvoicePanel } from "./order-invoice-panel";
 
 type Props = {
   branches: Record<string, string>;
@@ -27,6 +26,7 @@ type Props = {
   canAccessFiscal: boolean;
   canAccessCrm: boolean;
   canAccessTransfers: boolean;
+  canAccessOrderInvoice: boolean;
   userEmail: string;
   signOutPath: string;
 };
@@ -39,7 +39,7 @@ function deadlineLabel(day: string, done: boolean, today: string): string {
   return "Pendente";
 }
 
-export function ToolboxDashboard({ branches, fiscal, agenda, modality, keyCounts, retidos, parcelamentos, isOwner, canAccessFiscal, canAccessCrm, canAccessTransfers, userEmail, signOutPath }: Props) {
+export function ToolboxDashboard({ branches, fiscal, agenda, modality, keyCounts, retidos, parcelamentos, isOwner, canAccessFiscal, canAccessCrm, canAccessTransfers, canAccessOrderInvoice, userEmail, signOutPath }: Props) {
   const router = useRouter();
   const [month, setMonth] = useState(fiscal.periods[0]?.month ?? "");
   const [pending, setPending] = useState("");
@@ -139,11 +139,11 @@ export function ToolboxDashboard({ branches, fiscal, agenda, modality, keyCounts
   return <div className="min-h-screen bg-[var(--background)]">
     <header className="site-header"><div className="site-container flex min-h-[76px] flex-wrap items-center justify-between gap-4 py-3">
       <div className="flex items-center gap-3"><div className="brand-logo"><img src="/lider-logo.png" alt="Líder Construção a seco" /></div><h1 className="brand-title">TOOLBOX</h1></div>
-      <div className="flex flex-wrap items-center gap-3"><span className="header-date">{userEmail}</span><a href="/" className="admin-link">Cancelamentos</a>{canAccessFiscal && <a href="/fiscal" className="admin-link">Apuração Fiscal</a>}{canAccessTransfers && <a href="/transferencias" className="admin-link">Transferências</a>}<a href="/toolbox" className="admin-link" aria-current="page">TOOLBOX</a>{canAccessCrm && <a href="/crm" className="admin-link">CRM</a>}{isOwner && <a href="/admin" className="admin-link"><LockKeyhole size={15} /> Administração</a>}{isOwner ? <a href={signOutPath} target="_top" className="admin-link">Sair</a> : <button type="button" className="admin-link" disabled={signingOut} onClick={() => void signOutViewer()}>{signingOut ? "Saindo…" : "Sair"}</button>}</div>
+      <div className="flex flex-wrap items-center gap-3"><span className="header-date">{userEmail}</span><a href="/" className="admin-link">Cancelamentos</a>{canAccessFiscal && <a href="/fiscal" className="admin-link">Apuração Fiscal</a>}{canAccessTransfers && <a href="/transferencias" className="admin-link">Transferências</a>}<a href="/toolbox" className="admin-link" aria-current="page">TOOLBOX</a>{canAccessCrm && <a href="/crm" className="admin-link">CRM</a>}{canAccessOrderInvoice && <a href="/pedido-nf" className="admin-link">Pedido ↔ NF</a>}{isOwner && <a href="/admin" className="admin-link"><LockKeyhole size={15} /> Administração</a>}{isOwner ? <a href={signOutPath} target="_top" className="admin-link">Sair</a> : <button type="button" className="admin-link" disabled={signingOut} onClick={() => void signOutViewer()}>{signingOut ? "Saindo…" : "Sair"}</button>}</div>
     </div></header>
     <main className="site-container pb-16 pt-7">
       <Tabs defaultValue="agenda" className="gap-5">
-        <div className="flex flex-wrap items-end justify-between gap-4"><div><p className="section-eyebrow">ROTINA FISCAL</p><h2 className="page-title">TOOLBOX</h2><p className="toolbox-muted mt-1">Acompanhe o fechamento mensal e os arquivos de cada filial.</p></div><TabsList variant="line" className="public-tabs"><TabsTrigger value="agenda">Agenda Fiscal</TabsTrigger><TabsTrigger value="modalidade">Erro de Modalidade</TabsTrigger><TabsTrigger value="parcelamentos">Parcelamentos</TabsTrigger><TabsTrigger value="retidos">Retidos Federais</TabsTrigger>{isOwner && <TabsTrigger value="pedido-nf">Pedido ↔ NF</TabsTrigger>}{isOwner && <TabsTrigger value="chaves">Correção SPED</TabsTrigger>}</TabsList></div>
+        <div className="flex flex-wrap items-end justify-between gap-4"><div><p className="section-eyebrow">ROTINA FISCAL</p><h2 className="page-title">TOOLBOX</h2><p className="toolbox-muted mt-1">Acompanhe o fechamento mensal e os arquivos de cada filial.</p></div><TabsList variant="line" className="public-tabs"><TabsTrigger value="agenda">Agenda Fiscal</TabsTrigger><TabsTrigger value="modalidade">Erro de Modalidade</TabsTrigger><TabsTrigger value="parcelamentos">Parcelamentos</TabsTrigger><TabsTrigger value="retidos">Retidos Federais</TabsTrigger>{isOwner && <TabsTrigger value="chaves">Correção SPED</TabsTrigger>}</TabsList></div>
         <TabsContent value="agenda" className="space-y-5">
           {(!fiscal.storageAvailable || !agenda.storageAvailable) && <p className="storage-warning" role="alert">A agenda está indisponível. Tente novamente mais tarde.</p>}
           {!fiscal.periods.length && <section className="surface-card"><h3>Sem apuração mensal</h3><p className="toolbox-muted mt-2">{isOwner ? "Envie a SFT do mês em Administração para iniciar a Agenda Fiscal." : "Aguarde a SFT mensal do administrador."}</p></section>}
@@ -168,7 +168,6 @@ export function ToolboxDashboard({ branches, fiscal, agenda, modality, keyCounts
         <TabsContent value="modalidade"><ModalityPanel data={modality} fiscalMonths={fiscal.periods.map((period) => period.month)} branches={branches} isOwner={isOwner} /></TabsContent>
         <TabsContent value="parcelamentos"><ParcelamentosPanel data={parcelamentos} isOwner={isOwner} /></TabsContent>
         <TabsContent value="retidos"><RetidosPanel data={retidos} isOwner={isOwner} /></TabsContent>
-        {isOwner && <TabsContent value="pedido-nf"><OrderInvoicePanel branches={branches} /></TabsContent>}
         {isOwner && <TabsContent value="chaves"><ChavesPanel branches={branches} fiscal={fiscal} agenda={agenda} keyCounts={keyCounts} onImported={() => router.refresh()} /></TabsContent>}
       </Tabs>
     </main>

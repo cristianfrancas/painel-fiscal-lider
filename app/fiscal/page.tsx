@@ -16,5 +16,5 @@ export default async function FiscalPage() {
     return agendaMonthCompleted(period.month, rows, agenda.attachments, agenda.steps, data.spedResults);
   }).map((period) => period.month) : [];
   return <FiscalDashboard {...data} agendaSteps={agenda.steps} completedMonths={completedMonths} branches={branches} userEmail={actor.username}
-    isOwner={actor.owner} canAdjust={actor.adjustmentAccess} canAccessToolbox={actor.toolboxAccess} canAccessCrm={actor.crmAccess} canAccessTransfers={actor.transfersAccess} signOutPath={actor.signOutPath} />;
+    isOwner={actor.owner} canAdjust={actor.adjustmentAccess} canAccessToolbox={actor.toolboxAccess} canAccessCrm={actor.crmAccess} canAccessTransfers={actor.transfersAccess} canAccessOrderInvoice={actor.orderInvoiceAccess} signOutPath={actor.signOutPath} />;
 }
