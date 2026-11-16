@@ -32,7 +32,7 @@ export function ViewerLogin({ adminSignInPath }: { adminSignInPath: string }) {
     <main className="auth-shell">
       <section className="auth-card">
         <img className="auth-logo" src="/lider-logo.png" alt="Líder Construção a seco" />
-        <p className="section-eyebrow">CANCELAMENTOS</p>
+        <p className="section-eyebrow">PAINEL LÍDER</p>
         <h1>Acessar painel</h1>
         <p>Use o usuário e a senha fornecidos pelo administrador.</p>
         <form onSubmit={signIn} className="auth-form">
