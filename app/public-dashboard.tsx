@@ -110,7 +110,7 @@ function csvNfeKey(value: string): string {
   return /^\d{44}$/.test(value) ? `"=""${value}"""` : csvField(value);
 }
 
-export function PublicDashboard({ data, records, exclusions, storageAvailable, isOwner, canAccessFiscal, canAccessToolbox, canAccessCrm, canAccessTransfers, canAccessOrderInvoice, userEmail, signOutPath }: {
+export function PublicDashboard({ data, records, exclusions, storageAvailable, isOwner, canAccessFiscal, canAccessToolbox, canAccessCrm, canAccessTransfers, canAccessOrderInvoice, lastImportAt, userEmail, signOutPath }: {
   data: PublicData;
   records: QueryRecord[];
   exclusions: CancellationExclusion[];
@@ -121,6 +121,7 @@ export function PublicDashboard({ data, records, exclusions, storageAvailable, i
   canAccessCrm: boolean;
   canAccessTransfers: boolean;
   canAccessOrderInvoice: boolean;
+  lastImportAt: string | null;
   userEmail: string;
   signOutPath: string;
 }) {
@@ -274,7 +275,7 @@ export function PublicDashboard({ data, records, exclusions, storageAvailable, i
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-3">
-            <span className="header-date">{userEmail} · Dados até {dateLabel(data.lastDataDate)}</span>
+            <span className="header-date">{userEmail}<small className="block">{lastImportAt ? `SFT atualizada em ${new Date(lastImportAt).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" })}` : "SFT ainda não importada"} · Último cancelamento em {dateLabel(data.lastDataDate)}</small></span>
             {canAccessFiscal && <a href="/fiscal" className="admin-link">Apuração Fiscal</a>}
             {canAccessTransfers && <a href="/transferencias" className="admin-link">Transferências</a>}
             {canAccessToolbox && <a href="/toolbox" className="admin-link">TOOLBOX</a>}{canAccessCrm && <a href="/crm" className="admin-link">CRM</a>}{canAccessOrderInvoice && <a href="/pedido-nf" className="admin-link">Pedido ↔ NF</a>}
