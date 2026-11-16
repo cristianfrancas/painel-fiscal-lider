@@ -3,11 +3,11 @@ import { ThemeToggle } from "@/components/theme-toggle";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Cancelamentos | Líder",
-  description: "Painel de cancelamentos por mês e filial.",
+  title: "Painel | Líder",
+  description: "Painel de gestão da Líder.",
   icons: {
-    icon: "/favicon.svg",
-    shortcut: "/favicon.svg",
+    icon: "/favicon.svg?v=2",
+    shortcut: "/favicon.svg?v=2",
   },
 };
 
