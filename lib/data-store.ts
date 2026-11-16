@@ -7,6 +7,7 @@ import { getCfopAlert, type CfopAlert } from "@/lib/cfop-alerts";
 import { agendaGroupClosedAt, agendaGroupForState, branchStates, carriedFiscalBalances, type AgendaAttachment, type AgendaAttachmentKind, type AgendaGroup, type AgendaPeriod, type AgendaStep } from "@/lib/fiscal-agenda";
 import type { NfeKeyRecord } from "@/lib/nfe-keys";
 import { sd2LookupKey, type Sd2ImportInfo, type Sd2OrderContext, type Sd2OrderRecord } from "@/lib/sd2-orders";
+import type { ModalityOrderSnapshot } from "@/lib/modality-order-api";
 import { datedDocumentIdentity } from "@/lib/transfers";
 
 export const branches: Record<string, string> = {
@@ -245,7 +246,7 @@ export async function getFiscalData(): Promise<{
 }
 
 export async function getModalityData(): Promise<ModalityData> {
-  if (!env.DB) return { alerts: [], periods: [], sd2: { import: null, ordersByDocument: {} }, storageAvailable: false };
+  if (!env.DB) return { alerts: [], periods: [], sd2: { import: null, apiUpdatedAt: null, apiFailures: [], ordersByDocument: {} }, storageAvailable: false };
   try {
     const [chunks, periodRows] = await Promise.all([
       env.DB.prepare("SELECT month, payload FROM series_r_line_chunks ORDER BY month DESC, chunk_index")
@@ -263,20 +264,19 @@ export async function getModalityData(): Promise<ModalityData> {
     return { alerts, periods: periodRows.results, sd2: await getSd2OrderContext(alerts), storageAvailable: true };
   } catch (error) {
     console.error("Não foi possível ler os alertas de modalidade:", error);
-    return { alerts: [], periods: [], sd2: { import: null, ordersByDocument: {} }, storageAvailable: false };
+    return { alerts: [], periods: [], sd2: { import: null, apiUpdatedAt: null, apiFailures: [], ordersByDocument: {} }, storageAvailable: false };
   }
 }
 
 async function getSd2OrderContext(alerts: ModalityError[]): Promise<Sd2OrderContext> {
-  if (!env.DB) return { import: null, ordersByDocument: {} };
+  if (!env.DB) return { import: null, apiUpdatedAt: null, apiFailures: [], ordersByDocument: {} };
   const state = await env.DB.prepare("SELECT value FROM site_state WHERE key = 'sd2_active_import' LIMIT 1")
     .first<{ value: string }>();
-  if (!state?.value) return { import: null, ordersByDocument: {} };
-  const info = JSON.parse(state.value) as Sd2ImportInfo;
-  if (!info.importId) throw new Error("Importação ativa da SD2 inválida.");
+  const info = state?.value ? JSON.parse(state.value) as Sd2ImportInfo : null;
+  if (info && !info.importId) throw new Error("Importação ativa da SD2 inválida.");
   const lookupKeys = [...new Set(alerts.map((alert) => sd2LookupKey(alert.filial, alert.serie, alert.documento)))];
   const orders = new Map<string, Set<string>>();
-  for (let index = 0; index < lookupKeys.length; index += 80) {
+  for (let index = 0; info && index < lookupKeys.length; index += 80) {
     const chunk = lookupKeys.slice(index, index + 80);
     if (!chunk.length) continue;
     const placeholders = chunk.map(() => "?").join(", ");
@@ -289,10 +289,28 @@ async function getSd2OrderContext(alerts: ModalityError[]): Promise<Sd2OrderCont
       orders.set(row.lookupKey, values);
     }
   }
-  return {
-    import: info,
-    ordersByDocument: Object.fromEntries([...orders.entries()].map(([key, values]) => [key, [...values].sort()])),
-  };
+  const ordersByDocument: Record<string, string[]> = Object.fromEntries([...orders.entries()].map(([key, values]) => [key, [...values].sort()]));
+  const snapshotKeys = [...new Set(alerts.map((alert) => `sd2_api:${alert.month}:${alert.filial}`))];
+  let apiUpdatedAt: string | null = null;
+  const apiFailures: string[] = [];
+  for (let index = 0; index < snapshotKeys.length; index += 80) {
+    const chunk = snapshotKeys.slice(index, index + 80);
+    const placeholders = chunk.map(() => "?").join(", ");
+    const result = await env.DB.prepare(`SELECT key, value FROM site_state WHERE key IN (${placeholders})`)
+      .bind(...chunk).all<{ key: string; value: string }>();
+    for (const row of result.results) {
+      const snapshot = JSON.parse(row.value) as ModalityOrderSnapshot;
+      if (row.key !== `sd2_api:${snapshot.month}:${snapshot.branch}` || !snapshot.ordersByDocument || !Array.isArray(snapshot.failures)) continue;
+      if (!apiUpdatedAt || snapshot.updatedAt > apiUpdatedAt) apiUpdatedAt = snapshot.updatedAt;
+      for (const [key, values] of Object.entries(snapshot.ordersByDocument)) {
+        if (key.startsWith(`${snapshot.branch}|R|`) && lookupKeys.includes(key) && Array.isArray(values) && values.length) {
+          ordersByDocument[key] = values.filter((value) => typeof value === "string").sort();
+        }
+      }
+      apiFailures.push(...snapshot.failures.map((invoice) => `${snapshot.branch}/${invoice}`));
+    }
+  }
+  return { import: info, apiUpdatedAt, apiFailures, ordersByDocument };
 }
 
 export async function saveSd2Orders(

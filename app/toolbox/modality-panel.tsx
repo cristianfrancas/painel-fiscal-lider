@@ -28,6 +28,7 @@ export function ModalityPanel({ data, branches, fiscalMonths, isOwner }: Props) 
   const [sd2File, setSd2File] = useState<File | null>(null);
   const [uploadKey, setUploadKey] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [apiProgress, setApiProgress] = useState("");
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [copied, setCopied] = useState("");
   const period = data.periods.find((item) => item.month === month);
@@ -51,6 +52,36 @@ export function ModalityPanel({ data, branches, fiscalMonths, isOwner }: Props) 
       setSd2File(null); setUploadKey((value) => value + 1); router.refresh();
     } catch (error) { setFeedback({ ok: false, text: error instanceof Error ? error.message : "Não foi possível importar a SD2." }); }
     finally { setBusy(false); }
+  }
+
+  async function updateOrdersFromApi() {
+    const targetBranches = [...new Set(data.alerts.filter((item) => item.month === month &&
+      (filial === "all" || item.filial === filial)).map((item) => item.filial))].sort();
+    if (!targetBranches.length) return;
+    setBusy(true); setFeedback(null);
+    let documents = 0;
+    let linked = 0;
+    const errors: string[] = [];
+    try {
+      for (const [index, branch] of targetBranches.entries()) {
+        setApiProgress(`Consultando filial ${branch} (${index + 1}/${targetBranches.length})…`);
+        try {
+          const response = await fetch("/api/toolbox/modalidade/sd2-api", {
+            method: "POST", headers: { "content-type": "application/json" }, credentials: "same-origin",
+            body: JSON.stringify({ month, branch }),
+          });
+          const result = await response.json() as { ok?: boolean; error?: string; documents?: number; linked?: number; failures?: string[] };
+          if (!response.ok || !result.ok) throw new Error(result.error ?? "Consulta indisponível.");
+          documents += result.documents ?? 0;
+          linked += result.linked ?? 0;
+          if (result.failures?.length) errors.push(`${branch}: ${result.failures.join(", ")}`);
+        } catch (error) {
+          errors.push(`${branch}: ${error instanceof Error ? error.message : "Falha na consulta."}`);
+        }
+      }
+      setFeedback({ ok: !errors.length, text: `${linked} de ${documents} documento(s) com pedido localizado na API.${errors.length ? ` Verifique as notas não consultadas: ${errors.join("; ")}.` : ""}` });
+      router.refresh();
+    } finally { setApiProgress(""); setBusy(false); }
   }
 
   async function copyScript(filialCode: string, text: string) {
@@ -77,7 +108,7 @@ export function ModalityPanel({ data, branches, fiscalMonths, isOwner }: Props) 
         </div>
         {!period ? <p className="storage-warning mt-4" role="status">Este mês foi importado antes da criação desta conferência. Reenvie a SFT completa do mês para carregar as linhas da série R.</p> : <>
           <div className="my-4 flex flex-wrap items-center gap-3"><span className="admin-badge"><AlertTriangle size={15} /> {integer.format(filtered.length)} documento(s) em alerta</span><span className="toolbox-muted">{integer.format(period.rows)} linha(s) de série R guardada(s) neste mês · {period.filename}</span></div>
-          <p className="toolbox-muted mb-2">Pedido conforme a última SD2 importada; “—” indica que não foi localizado.</p>
+          <p className="toolbox-muted mb-2">Pedido consultado na API do Protheus quando disponível; a SD2 importada continua como apoio. “—” indica que não foi localizado.</p>
           <div className="admin-table-scroll"><table className="toolbox-table"><thead><tr><th>Filial</th><th>NF / Série</th><th>Pedido</th><th>Entrada</th><th>Emissão</th><th>Cliente</th><th>CFOPs</th><th>Linhas com ICMS</th><th className="text-right">Valor ICMS consolidado</th></tr></thead><tbody>{filtered.map((item) => <tr key={item.key} className="bg-amber-100 text-amber-950 dark:bg-amber-900/40 dark:text-amber-50"><td><strong>{item.filial} · {branches[item.filial] ?? item.filial}</strong></td><td className="font-semibold">{item.documento} / R</td><td className="font-semibold">{ordersFor(item).join(", ") || "—"}</td><td>{dateLabel(item.dataEntrada)}</td><td>{dateLabel(item.dataEmissao)}</td><td>{item.cliente || "—"}</td><td>{item.cfops.join(", ") || "—"}</td><td>{integer.format(item.lines)}</td><td className="text-right font-semibold tabular-nums">{money(item.icms)}{item.icms === 0 && <small className="block font-normal">Linhas opostas somam {money(item.icmsAbsolute)} em valores absolutos</small>}</td></tr>)}</tbody></table></div>
           {!filtered.length && <p className="empty-note">Nenhum documento não cancelado da série R com Valor ICMS diferente de zero para estes filtros.</p>}
         </>}
@@ -85,17 +116,18 @@ export function ModalityPanel({ data, branches, fiscalMonths, isOwner }: Props) 
     </section>
 
     <section className="surface-card">
-      <div className="surface-heading"><div><p className="section-eyebrow">BANCO DE PEDIDOS</p><h3>Importar SD2.csv</h3><p className="toolbox-muted mt-2">A SD2 relaciona cada nota ao pedido de venda. O arquivo original não fica armazenado: o site guarda somente filial, número da NF, série e pedido das notas da série R, consolidados por documento.</p></div><FileSpreadsheet size={26} className="text-[#4270ad]" /></div>
+      <div className="surface-heading"><div><p className="section-eyebrow">BANCO DE PEDIDOS</p><h3>Pedidos da série R</h3><p className="toolbox-muted mt-2">A API relaciona cada nota da série R ao pedido de venda por filial. A SD2.csv pode ser usada como apoio; o site guarda somente filial, número da NF, série e pedido, consolidados por documento.</p></div><FileSpreadsheet size={26} className="text-[#4270ad]" /></div>
+      {data.sd2.apiUpdatedAt && <p className="toolbox-muted mb-4">API atualizada em {importedAtLabel(data.sd2.apiUpdatedAt)}{data.sd2.apiFailures.length ? ` · ${data.sd2.apiFailures.length} nota(s) sem resposta da API` : ""}</p>}
       {data.sd2.import && <p className="toolbox-muted mb-4"><strong>{data.sd2.import.filename}</strong> · {integer.format(data.sd2.import.records)} vínculos · {integer.format(data.sd2.import.documents)} documentos · atualizado em {importedAtLabel(data.sd2.import.importedAt)}</p>}
-      {isOwner ? <div className="toolbox-form"><input key={uploadKey} type="file" accept=".csv,text/csv" aria-label="Arquivo SD2" disabled={busy} onChange={(event) => setSd2File(event.target.files?.[0] ?? null)} /><button type="button" className="primary-button" disabled={!sd2File || busy} onClick={() => void uploadSd2()}><Upload size={16} /> {busy ? "Importando SD2…" : data.sd2.import ? "Atualizar banco" : "Importar SD2"}</button></div> : !data.sd2.import && <p className="storage-warning">A base SD2 ainda não foi importada pelo administrador.</p>}
+      {isOwner ? <><div className="toolbox-form"><button type="button" className="primary-button" disabled={busy || !data.alerts.some((item) => item.month === month && (filial === "all" || item.filial === filial))} onClick={() => void updateOrdersFromApi()}>{apiProgress || "Atualizar pedidos pela API"}</button></div><div className="toolbox-form mt-3"><input key={uploadKey} type="file" accept=".csv,text/csv" aria-label="Arquivo SD2" disabled={busy} onChange={(event) => setSd2File(event.target.files?.[0] ?? null)} /><button type="button" className="toolbox-action" disabled={!sd2File || busy} onClick={() => void uploadSd2()}><Upload size={16} /> {busy ? "Aguarde…" : data.sd2.import ? "Atualizar SD2.csv" : "Importar SD2.csv"}</button></div></> : !data.sd2.import && !data.sd2.apiUpdatedAt && <p className="storage-warning">Os pedidos ainda não foram consultados pelo administrador.</p>}
       {feedback && <p className={`${feedback.ok ? "upload-success" : "upload-error"} mt-4`} role={feedback.ok ? "status" : "alert"}>{feedback.text}</p>}
     </section>
 
     <section className="surface-card">
       <div className="surface-heading"><div><p className="section-eyebrow">TEXTOS POR FILIAL</p><h3>Solicitação de correção pronta para copiar</h3><p className="toolbox-muted mt-2">Os itens repetidos foram consolidados. O cruzamento usa filial + NF + série para não misturar documentos iguais de filiais diferentes.</p></div><button type="button" className="toolbox-action" disabled={!allScriptsReady} onClick={downloadAll}><Download size={15} /> Baixar todos</button></div>
-      {!month || !scripts.length ? <p className="empty-note">Não há erros de modalidade para gerar textos neste mês.</p> : !data.sd2.import ? <p className="storage-warning">Importe a SD2 para consultar os pedidos e liberar os textos.</p> : <div className="modality-script-grid">{scripts.map((script) => <article key={script.filial} className="modality-script-card">
+      {!month || !scripts.length ? <p className="empty-note">Não há erros de modalidade para gerar textos neste mês.</p> : !data.sd2.import && !data.sd2.apiUpdatedAt ? <p className="storage-warning">Consulte os pedidos pela API para liberar os textos.</p> : <div className="modality-script-grid">{scripts.map((script) => <article key={script.filial} className="modality-script-card">
         <div className="modality-script-heading"><div><p className="section-eyebrow">FILIAL {script.filial}</p><h4>{script.branchName}</h4><p>{integer.format(script.documents.length)} nota(s) · {integer.format(script.orders.length)} pedido(s)</p></div>{script.text && <div className="flex flex-wrap gap-2"><button type="button" className="toolbox-action" onClick={() => void copyScript(script.filial, script.text)}>{copied === script.filial ? <Check size={15} /> : <Copy size={15} />}{copied === script.filial ? "Copiado" : "Copiar texto"}</button><button type="button" className="toolbox-action" onClick={() => downloadText(`ERRO_MODALIDADE_${month}_${script.filial}.txt`, script.text)}><Download size={15} /> TXT</button></div>}</div>
-        {script.missingDocuments.length ? <p className="storage-warning" role="alert">Pedido não localizado na SD2 para {script.missingDocuments.join(", ")}. O texto será liberado quando a base contiver todas as notas desta filial.</p> : <pre className="modality-script-text">{script.text}</pre>}
+        {script.missingDocuments.length ? <p className="storage-warning" role="alert">Pedido não localizado para {script.missingDocuments.join(", ")}. O texto será liberado quando a API ou a SD2 contiver todas as notas desta filial.</p> : <pre className="modality-script-text">{script.text}</pre>}
       </article>)}</div>}
     </section>
   </div>;

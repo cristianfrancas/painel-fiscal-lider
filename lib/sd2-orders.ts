@@ -20,6 +20,8 @@ export type Sd2ImportInfo = {
 
 export type Sd2OrderContext = {
   import: Sd2ImportInfo | null;
+  apiUpdatedAt: string | null;
+  apiFailures: string[];
   ordersByDocument: Record<string, string[]>;
 };
 

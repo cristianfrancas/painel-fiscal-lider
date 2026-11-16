@@ -4,6 +4,7 @@ import { todayInBrazil } from "@/lib/fiscal-agenda";
 import { fiscalBookRowsToSftCsv, type FiscalBookRow } from "@/lib/sft-api-format";
 import { getStoredSftCredentials } from "@/lib/sft-api-credentials";
 import { importUnifiedSft } from "@/lib/unified-sft-import";
+import { modalityCandidatesFromSft, syncModalityOrders } from "@/lib/modality-order-api";
 
 const maximumCsvBytes = 30 * 1024 * 1024;
 const stagingPrefix = "sft-api/staging";
@@ -56,6 +57,11 @@ export async function stageSftBranch(month: string, branch: string): Promise<{ b
   const runDay = todayInBrazil();
   const staged: StagedBranch = { month, branch, runDay, rows };
   await env.BUCKET.put(stagingKey(month, branch, runDay), JSON.stringify(staged), { httpMetadata: { contentType: "application/json" } });
+  try {
+    await syncModalityOrders(month, branch, modalityCandidatesFromSft(rows), base, credentials);
+  } catch (error) {
+    console.error(`A SFT da filial ${branch} foi consultada, mas os pedidos não foram atualizados:`, error);
+  }
   return { branch, rows: rows.length, pages: totalPages, runDay };
 }
 
