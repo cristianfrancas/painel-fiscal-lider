@@ -46,26 +46,33 @@ function parseAmount(value: string, name: string, line: number): number {
 }
 
 export async function parseCrmWorkbook(file: File): Promise<{ month: string; rows: CrmRow[] }> {
-  if (!/\.xlsx$/i.test(file.name)) throw new Error("Escolha uma planilha XLSX como o modelo Base dados.");
+  if (!/\.xlsx$/i.test(file.name)) throw new Error("Escolha uma planilha XLSX REP001 ou do modelo Base dados.");
   if (file.size > 20 * 1024 * 1024) throw new Error("A planilha excede 20 MB.");
   const all = xlsxRows(new Uint8Array(await file.arrayBuffer()));
   const expected = CRM_HEADERS.map(normalizeHeader);
-  const headerIndex = all.findIndex((row) => expected.every((name, index) => normalizeHeader(row[index] ?? "") === name));
-  if (headerIndex < 0) throw new Error("As 11 colunas do modelo Base dados não foram encontradas.");
+  const aliases = expected.map((name) => name === "cpfcnpj" ? ["cpfcnpj", "cpfecnpj", "cgc"] : [name]);
+  const headerIndex = all.findIndex((row) => {
+    const names = row.map((value) => normalizeHeader(value ?? ""));
+    return aliases.every((accepted) => accepted.some((name) => names.includes(name)));
+  });
+  if (headerIndex < 0) throw new Error("As colunas obrigatórias do CRM não foram encontradas. Envie o REP001 ou o modelo Base dados.");
+  const names = all[headerIndex].map((value) => normalizeHeader(value ?? ""));
+  const columns = aliases.map((accepted) => names.findIndex((name) => accepted.includes(name)));
   const rows: CrmRow[] = [];
   let month = "";
   for (let index = headerIndex + 1; index < all.length; index++) {
     const raw = all[index];
-    if (!raw[0]?.trim()) continue;
-    const current = (raw[6] ?? "").replace(/\D/g, "");
+    const value = (column: number) => raw[columns[column]] ?? "";
+    if (!value(0).trim()) continue;
+    const current = value(6).replace(/\D/g, "");
     if (!/^20\d{4}$/.test(current) || Number(current.slice(4)) < 1 || Number(current.slice(4)) > 12) throw new Error(`Mês Ref inválido na linha ${index + 1}.`);
     if (month && current !== month) throw new Error("Envie uma planilha de um único mês por atualização.");
     month = current;
     const row: CrmRow = [
-      (raw[0] ?? "").trim(), (raw[1] ?? "").trim(), (raw[2] ?? "").trim(),
-      (raw[3] ?? "").trim(), (raw[4] ?? "").trim(), (raw[5] ?? "").trim(),
-      (raw[7] ?? "").trim(), parseAmount(raw[8] ?? "", "Frete", index + 1),
-      parseAmount(raw[9] ?? "", "Total", index + 1), parseAmount(raw[10] ?? "", "Total C/ Frete", index + 1),
+      value(0).trim(), value(1).trim(), value(2).trim(),
+      value(3).trim(), value(4).trim(), value(5).trim(),
+      value(7).trim(), parseAmount(value(8), "Frete", index + 1),
+      parseAmount(value(9), "Total", index + 1), parseAmount(value(10), "Total C/ Frete", index + 1),
     ];
     if (!row[1] || !row[5] || !row[6]) throw new Error(`Cliente, documento ou vendedor ausente na linha ${index + 1}.`);
     if (Math.abs(row[7] + row[8] - row[9]) > 0.02) throw new Error(`Total C/ Frete não confere na linha ${index + 1}.`);
