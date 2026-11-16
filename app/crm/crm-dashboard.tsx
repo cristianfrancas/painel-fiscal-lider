@@ -5,7 +5,7 @@ import { ArrowDownToLine, FileUp, LockKeyhole, MessageCircle, NotebookPen, Trash
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { CRM_TABS, analyzeCrm, type CrmTab } from "@/lib/crm-analytics";
 import { crmColumns, crmValue, type CrmColumn } from "@/lib/crm-columns";
-import type { CrmConsideration } from "@/lib/crm-considerations";
+import type { AdminCrmConsideration, CrmConsideration } from "@/lib/crm-considerations";
 import { parseCrmWorkbook } from "@/lib/crm-import";
 
 type Report = ReturnType<typeof analyzeCrm> & { imports: { month: string; filename: string; rowCount: number; updatedAt: string }[]; storageAvailable: boolean };
@@ -32,14 +32,14 @@ const considerationScope = (report: Report): ConsiderationScope => ({
 const considerationIdentity = (seller: string, scope: ConsiderationScope) => JSON.stringify([seller, scope.fromMonth, scope.toMonth, scope.branch, scope.sellerFilter]);
 const commentIdentity = (item: CrmConsideration) => considerationIdentity(item.seller, item);
 
-function CrmTable({ report, tab, page, onPage, comments, onOpen, onList }: {
+function CrmTable({ report, tab, page, onPage, comments, onOpen, onList, onAdminList }: {
   report: Report; tab: CrmTab; page: number; onPage: (page: number) => void;
-  comments: Map<string, CrmConsideration>; onOpen: (row: Record<string, unknown>) => void; onList: () => void;
+  comments: Map<string, CrmConsideration>; onOpen: (row: Record<string, unknown>) => void; onList: () => void; onAdminList?: () => void;
 }) {
   const columns = crmColumns(tab, report.selectedMonths ?? []);
   if (!columns.length) return null;
   return <section className="surface-card crm-table-card">
-    <div className="surface-heading"><div><p className="section-eyebrow">{integer.format(report.table.total)} REGISTROS</p><div className="crm-table-title"><h3>{CRM_TABS.find((item) => item.id === tab)?.label}</h3>{tab === "ranking" && <button type="button" className="toolbox-action crm-my-comments" onClick={onList}><MessageCircle size={15} /> Meus comentários</button>}</div></div><span className="surface-note">Página {report.table.page} de {report.table.pages}</span></div>
+    <div className="surface-heading"><div><p className="section-eyebrow">{integer.format(report.table.total)} REGISTROS</p><div className="crm-table-title"><h3>{CRM_TABS.find((item) => item.id === tab)?.label}</h3>{tab === "ranking" && <button type="button" className="toolbox-action crm-my-comments" onClick={onList}><MessageCircle size={15} /> Meus comentários</button>}{tab === "ranking" && onAdminList && <button type="button" className="toolbox-action crm-my-comments" onClick={onAdminList}><MessageCircle size={15} /> Todas as anotações</button>}</div></div><span className="surface-note">Página {report.table.page} de {report.table.pages}</span></div>
     <div className="crm-table-scroll"><table className="toolbox-table crm-table"><thead><tr>{columns.map((column) => <th key={column.key}>{column.label}</th>)}{tab === "ranking" && <th>Considerações</th>}</tr></thead><tbody>
       {report.table.rows.map((row, index) => {
         const comment = tab === "ranking" ? comments.get(considerationIdentity(String(row.vendedor), considerationScope(report))) : null;
@@ -79,6 +79,10 @@ export function CrmDashboard({ isOwner, userEmail, crmBranches, canAccessFiscal,
   const [commentsError, setCommentsError] = useState("");
   const [commentDialog, setCommentDialog] = useState<ConsiderationDialog | null>(null);
   const [commentListOpen, setCommentListOpen] = useState(false);
+  const [adminListOpen, setAdminListOpen] = useState(false);
+  const [adminComments, setAdminComments] = useState<AdminCrmConsideration[]>([]);
+  const [adminCommentsLoading, setAdminCommentsLoading] = useState(false);
+  const [adminCommentsError, setAdminCommentsError] = useState("");
   const [commentDraft, setCommentDraft] = useState("");
   const [savingComment, setSavingComment] = useState(false);
   const [commentFeedback, setCommentFeedback] = useState("");
@@ -96,11 +100,23 @@ export function CrmDashboard({ isOwner, userEmail, crmBranches, canAccessFiscal,
     return () => { active = false; };
   }, []);
   useEffect(() => {
-    if (!commentDialog && !commentListOpen) return;
-    const onKeyDown = (event: KeyboardEvent) => { if (event.key === "Escape") { setCommentDialog(null); setCommentListOpen(false); } };
+    if (!commentDialog && !commentListOpen && !adminListOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => { if (event.key === "Escape") { setCommentDialog(null); setCommentListOpen(false); setAdminListOpen(false); } };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [commentDialog, commentListOpen]);
+  }, [commentDialog, commentListOpen, adminListOpen]);
+
+  async function openAdminComments() {
+    if (!isOwner) return;
+    setAdminListOpen(true); setAdminCommentsLoading(true); setAdminCommentsError("");
+    try {
+      const response = await fetch("/api/crm/considerations/admin", { cache: "no-store", credentials: "same-origin" });
+      const data = await response.json() as { items?: AdminCrmConsideration[]; error?: string };
+      if (!response.ok) throw new Error(data.error || "Não foi possível carregar as anotações.");
+      setAdminComments(data.items ?? []);
+    } catch (issue) { setAdminCommentsError((issue as Error).message); }
+    finally { setAdminCommentsLoading(false); }
+  }
 
   function openComment(row: Record<string, unknown>) {
     if (!report) return;
@@ -228,7 +244,7 @@ export function CrmDashboard({ isOwner, userEmail, crmBranches, canAccessFiscal,
         {[ ["Faturamento", brl.format(totals.faturamento)], ["Clientes", integer.format(totals.clientes)], ["Pedidos", integer.format(totals.pedidos)], ["Ticket médio", brl.format(totals.ticketMedio)], ["Ativos", integer.format(totals.ativos)], ["Atenção", integer.format(totals.atencao)], ["Inativos", integer.format(totals.inativos)], ["Novos " + (report.filters?.ate?.slice(0,4) || ""), integer.format(totals.novos)], ["Recuperados recentes", integer.format(totals.recuperados)] ].map(([label,value]) => <div className="metric-card" key={label}><p className="metric-label">{label}</p><p className="metric-value">{value}</p></div>)}
       </div>}
       {tab === "ranking" && commentsError && <p className="upload-error" role="alert">{commentsError}</p>}
-      {tab !== "executivo" && <CrmTable report={report} tab={tab} page={page} onPage={setPage} comments={commentsByRow} onOpen={openComment} onList={() => setCommentListOpen(true)} />}
+      {tab !== "executivo" && <CrmTable report={report} tab={tab} page={page} onPage={setPage} comments={commentsByRow} onOpen={openComment} onList={() => setCommentListOpen(true)} onAdminList={isOwner ? () => void openAdminComments() : undefined} />}
       {(tab === "executivo" || tab === "vendedores" || tab === "individual") && <div className="crm-chart-grid"><section className="surface-card"><div className="surface-heading"><h3>Evolução mensal</h3></div><div className="crm-chart"><ResponsiveContainer width="100%" height="100%"><AreaChart data={report.trend}><defs><linearGradient id="crmFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#4da4eb" stopOpacity={0.5} /><stop offset="100%" stopColor="#4da4eb" stopOpacity={0.02} /></linearGradient></defs><CartesianGrid stroke="#375574" strokeDasharray="3 5" /><XAxis dataKey="mes" tickFormatter={(value: string) => value.slice(4)+"/"+value.slice(2,4)} stroke="#9db4cc" fontSize={11} /><YAxis tickFormatter={(value: number) => `${Math.round(value/1_000_000)} mi`} stroke="#9db4cc" fontSize={11} /><Tooltip formatter={(value) => brl.format(Number(value ?? 0))} labelFormatter={(value) => monthLabel(String(value))} /><Area type="monotone" dataKey="faturamento" stroke="#4da4eb" strokeWidth={2} fill="url(#crmFill)" /></AreaChart></ResponsiveContainer></div></section>
         <section className="surface-card"><div className="surface-heading"><h3>Comparativo anual</h3></div>{comparison && <><div className="crm-comparison-scroll"><table className="crm-comparison-table"><caption className="sr-only">Comparativo de janeiro até o mês selecionado nos dois anos</caption><thead><tr><th>Indicador</th><th>Jan–{String(comparison.ateMes).padStart(2, "0")}/{comparison.anoAnterior}</th><th>Jan–{String(comparison.ateMes).padStart(2, "0")}/{comparison.anoAtual}</th><th>Variação</th></tr></thead><tbody>{comparisonRows.map((row) => <tr key={row.label}><th scope="row">{row.label}</th><td>{row.format(row.values.anterior)}</td><td>{row.format(row.values.atual)}</td><td className={row.values.crescimento === null ? "" : row.values.crescimento < 0 ? "crm-negative" : "crm-positive"}>{row.values.crescimento === null ? "—" : percent.format(row.values.crescimento)}</td></tr>)}</tbody></table></div><p className="crm-comparison-note">Clientes únicos no período · Pedidos: registros de venda · Ticket médio: faturamento ÷ pedidos</p></>}</section></div>}
       {tab === "vendedores" && report.sellerHighlights && <div className="crm-metrics">
@@ -240,6 +256,7 @@ export function CrmDashboard({ isOwner, userEmail, crmBranches, canAccessFiscal,
     </>}
   </main>
     {commentListOpen && <div className="crm-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setCommentListOpen(false); }}><section className="crm-modal" role="dialog" aria-modal="true" aria-label="Meus comentários"><div className="crm-modal-heading"><div><p className="section-eyebrow">CONSIDERAÇÕES</p><h3>Meus comentários</h3></div><button type="button" className="crm-modal-close" aria-label="Fechar" onClick={() => setCommentListOpen(false)}><X size={18} /></button></div>{comments.length ? <div className="crm-comment-list">{comments.map((item) => <button type="button" key={item.key} onClick={() => openSavedComment(item)}><strong>{item.seller}</strong><span>{monthLabel(item.fromMonth)} a {monthLabel(item.toMonth)} · {item.branch || "Todas as filiais"}{item.sellerFilter ? " · Filtro individual" : ""}</span><p>{item.comment}</p></button>)}</div> : <p className="toolbox-muted">Nenhum comentário salvo ainda.</p>}</section></div>}
+    {isOwner && adminListOpen && <div className="crm-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setAdminListOpen(false); }}><section className="crm-modal" role="dialog" aria-modal="true" aria-label="Todas as anotações do CRM"><div className="crm-modal-heading"><div><p className="section-eyebrow">VISÃO DO ADMINISTRADOR</p><h3>Todas as anotações</h3></div><button type="button" className="crm-modal-close" aria-label="Fechar" onClick={() => setAdminListOpen(false)}><X size={18} /></button></div>{adminCommentsLoading ? <p className="toolbox-muted">Carregando anotações…</p> : adminCommentsError ? <p className="upload-error" role="alert">{adminCommentsError}</p> : adminComments.length ? <div className="crm-comment-list crm-admin-comment-list">{adminComments.map((item) => <article key={item.key}><strong>{item.seller}</strong><span>{item.username} · {monthLabel(item.fromMonth)} a {monthLabel(item.toMonth)} · {item.branch || "Todas as filiais"} · {new Date(item.updatedAt).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", dateStyle: "short", timeStyle: "short" })}</span><p>{item.comment}</p></article>)}</div> : <p className="toolbox-muted">Nenhuma anotação salva ainda.</p>}</section></div>}
     {commentDialog && <div className="crm-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setCommentDialog(null); }}><section className="crm-modal" role="dialog" aria-modal="true" aria-label={`Considerações sobre ${String(commentDialog.row.vendedor)}`}><div className="crm-modal-heading"><div><p className="section-eyebrow">RANKING VENDEDORES · CONSIDERAÇÕES</p><h3>{String(commentDialog.row.vendedor)}</h3><p className="surface-note">{monthLabel(commentDialog.scope.fromMonth)} a {monthLabel(commentDialog.scope.toMonth)} · {commentDialog.scope.branch || "Todas as filiais"}</p></div><button type="button" className="crm-modal-close" aria-label="Fechar" onClick={() => setCommentDialog(null)}><X size={18} /></button></div><div className="crm-comment-metrics">{crmColumns("ranking").map((column) => <div key={column.key}><span>{column.label}</span><strong>{display(crmValue(commentDialog.row, column.key), column)}</strong></div>)}</div><label className="crm-comment-label" htmlFor="crm-comment-text">Sua consideração</label><textarea id="crm-comment-text" value={commentDraft} onChange={(event) => setCommentDraft(event.target.value)} maxLength={2000} rows={5} placeholder="Escreva sua análise sobre este vendedor neste período..." /><div className="crm-comment-footer"><span className="surface-note">{commentDraft.length}/2.000 caracteres</span><div><button type="button" className="primary-button" disabled={!commentDraft.trim() || savingComment || deletingComment} onClick={() => void saveComment()}>{savingComment ? "Salvando…" : "Salvar comentário"}</button>{commentDialog.item && <a className="toolbox-action crm-whatsapp-link" href={whatsappLink(commentDialog.item)} target="_blank" rel="noopener noreferrer">Compartilhar no WhatsApp</a>}{commentDialog.item && !confirmDeleteComment && <button type="button" className="toolbox-action crm-delete-button" disabled={savingComment || deletingComment} onClick={() => setConfirmDeleteComment(true)}><Trash2 size={14} /> Excluir comentário</button>}</div></div>{confirmDeleteComment && <div className="crm-delete-confirm" role="alert"><p>Excluir este comentário? Esta ação não pode ser desfeita.</p><div><button type="button" className="toolbox-action" disabled={deletingComment} onClick={() => setConfirmDeleteComment(false)}>Cancelar</button><button type="button" className="toolbox-action crm-delete-button" disabled={deletingComment} onClick={() => void deleteComment()}>{deletingComment ? "Excluindo…" : "Confirmar exclusão"}</button></div></div>}{commentFeedback && <p className={commentFeedback === "Consideração salva." ? "upload-success" : "upload-error"} role="status">{commentFeedback}</p>}</section></div>}
   </div>;
 }

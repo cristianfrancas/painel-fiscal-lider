@@ -453,6 +453,8 @@ body {
 .crm-comment-list { display: grid; gap: 9px; }
 .crm-comment-list button { width: 100%; padding: 12px; border: 1px solid var(--border); border-radius: 8px; text-align: left; }
 .crm-comment-list button:hover { background: var(--muted); }
+.crm-admin-comment-list article { padding: 12px; border: 1px solid var(--border); border-radius: 8px; }
+.crm-admin-comment-list p { display: block; overflow: visible; white-space: pre-wrap; -webkit-line-clamp: unset; }
 .crm-comment-list strong { display: block; font-size: 14px; }
 .crm-comment-list span { color: var(--muted-foreground); font-size: 12px; }
 .crm-comment-list p { margin-top: 6px; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: 13px; }

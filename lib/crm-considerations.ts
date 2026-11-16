@@ -12,6 +12,8 @@ export type CrmConsideration = {
   updatedAt: string;
 };
 
+export type AdminCrmConsideration = CrmConsideration & { username: string };
+
 type StoredConsideration = Omit<CrmConsideration, "snapshot"> & { snapshot: string };
 
 export function crmConsiderationKey(username: string, seller: string, fromMonth: string, toMonth: string, branch: string, sellerFilter: string): string {
@@ -22,6 +24,13 @@ export async function listCrmConsiderations(username: string): Promise<CrmConsid
   if (!env.DB) throw new Error("Banco de dados indisponível.");
   const result = await env.DB.prepare("SELECT key, seller, from_month AS fromMonth, to_month AS toMonth, branch, seller_filter AS sellerFilter, comment, snapshot, updated_at AS updatedAt FROM crm_considerations WHERE username = ? ORDER BY updated_at DESC")
     .bind(username).all<StoredConsideration>();
+  return result.results.map((item) => ({ ...item, snapshot: JSON.parse(item.snapshot) as Record<string, unknown> }));
+}
+
+export async function listAllCrmConsiderations(): Promise<AdminCrmConsideration[]> {
+  if (!env.DB) throw new Error("Banco de dados indisponível.");
+  const result = await env.DB.prepare("SELECT key, username, seller, from_month AS fromMonth, to_month AS toMonth, branch, seller_filter AS sellerFilter, comment, snapshot, updated_at AS updatedAt FROM crm_considerations ORDER BY updated_at DESC")
+    .all<StoredConsideration & { username: string }>();
   return result.results.map((item) => ({ ...item, snapshot: JSON.parse(item.snapshot) as Record<string, unknown> }));
 }
 
