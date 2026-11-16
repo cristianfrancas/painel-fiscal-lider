@@ -364,3 +364,18 @@ export const crmConsiderations = sqliteTable("crm_considerations", {
   snapshot: text("snapshot").notNull(),
   updatedAt: text("updated_at").notNull(),
 }, (table) => [index("idx_crm_considerations_username").on(table.username)]);
+
+export const commercialActivities = sqliteTable("commercial_activities", {
+  id: text("id").primaryKey(),
+  branch: text("branch").notNull(),
+  customerCode: text("customer_code").notNull(),
+  customerStore: text("customer_store").notNull(),
+  customerName: text("customer_name").notNull(),
+  kind: text("kind").notNull(),
+  channel: text("channel").notNull(),
+  note: text("note").notNull(),
+  nextDate: text("next_date"),
+  completedAt: text("completed_at"),
+  createdAt: text("created_at").notNull(),
+  createdBy: text("created_by").notNull(),
+}, (table) => [index("idx_commercial_activities_branch").on(table.branch, table.customerCode, table.customerStore)]);
