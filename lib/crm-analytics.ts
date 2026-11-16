@@ -95,7 +95,8 @@ export function analyzeCrm(entries: CrmEntry[], filters: CrmFilters) {
   });
   const allMonths = [...new Set(entries.map((entry) => entry.mes))].sort();
   const allBranches = [...new Set(entries.map((entry) => entry.row[0]))].sort((a, b) => a.localeCompare(b, "pt-BR"));
-  const allSellers = [...new Set(entries.map((entry) => entry.row[6]))].sort((a, b) => a.localeCompare(b, "pt-BR"));
+  const allSellers = [...new Set(entries.filter((entry) => !filters.filial || entry.row[0] === filters.filial).map((entry) => entry.row[6]))]
+    .sort((a, b) => a.localeCompare(b, "pt-BR"));
   if (!allMonths.length) return { months: [], branches: [], sellers: [], latest: "", totals: null, table: page([], 1, filters.tamanho), trend: [], branchRanking: [], sellerRanking: [], customerRanking: [], comparison: null };
   const de = allMonths.includes(filters.de) ? filters.de : allMonths[0];
   const ate = allMonths.includes(filters.ate) ? filters.ate : allMonths[allMonths.length - 1];

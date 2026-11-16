@@ -9,7 +9,7 @@ export type FiscalActor = {
   adjustmentAccess: boolean;
   toolboxAccess: boolean;
   crmAccess: boolean;
-  crmBranch: string | null;
+  crmBranches: string[];
   transfersAccess: boolean;
   orderInvoiceAccess: boolean;
   mustChangePassword: boolean;
@@ -19,11 +19,11 @@ export type FiscalActor = {
 async function getPortalActor(): Promise<FiscalActor | null> {
   const chatGPTUser = await getChatGPTUser();
   if (chatGPTUser && isOwner(chatGPTUser.email)) {
-    return { username: chatGPTUser.email, owner: true, fiscalAccess: true, adjustmentAccess: true, toolboxAccess: true, crmAccess: true, crmBranch: null, transfersAccess: true, orderInvoiceAccess: true, mustChangePassword: false, signOutPath: chatGPTSignOutPath("/") };
+    return { username: chatGPTUser.email, owner: true, fiscalAccess: true, adjustmentAccess: true, toolboxAccess: true, crmAccess: true, crmBranches: [], transfersAccess: true, orderInvoiceAccess: true, mustChangePassword: false, signOutPath: chatGPTSignOutPath("/") };
   }
   const viewer = await getViewerSession();
   if (!viewer) return null;
-  return { username: viewer.username, owner: false, fiscalAccess: viewer.fiscalAccess, adjustmentAccess: viewer.adjustmentAccess, toolboxAccess: viewer.toolboxAccess, crmAccess: viewer.crmAccess, crmBranch: viewer.crmBranch, transfersAccess: viewer.transfersAccess, orderInvoiceAccess: viewer.orderInvoiceAccess, mustChangePassword: viewer.mustChangePassword, signOutPath: "" };
+  return { username: viewer.username, owner: false, fiscalAccess: viewer.fiscalAccess, adjustmentAccess: viewer.adjustmentAccess, toolboxAccess: viewer.toolboxAccess, crmAccess: viewer.crmAccess, crmBranches: viewer.crmBranches, transfersAccess: viewer.transfersAccess, orderInvoiceAccess: viewer.orderInvoiceAccess, mustChangePassword: viewer.mustChangePassword, signOutPath: "" };
 }
 
 export async function getFiscalActor(): Promise<FiscalActor | null> {

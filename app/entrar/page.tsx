@@ -11,6 +11,6 @@ export default async function LoginPage() {
   if (chatGPTUser && isOwner(chatGPTUser.email)) redirect("/");
   const viewer = await getViewerSession();
   if (viewer?.mustChangePassword) redirect("/trocar-senha");
-  if (viewer) redirect(viewer.crmBranch ? "/crm" : "/");
+  if (viewer) redirect(viewer.crmBranches.length ? "/crm" : "/");
   return <ViewerLogin adminSignInPath={chatGPTSignInPath("/admin")} />;
 }

@@ -54,6 +54,22 @@ function Detail({ item }: { item: Cancellation }) {
   );
 }
 
+function CrmBranchPicker({ names, selected, accounts, username, disabled, onChange }: {
+  names: string[]; selected: string[]; accounts: ViewerAccount[] | null; username?: string; disabled: boolean;
+  onChange: (branches: string[]) => void;
+}) {
+  return <fieldset className="access-branch-picker" disabled={disabled}>
+    <legend>Filiais do gerente no CRM</legend>
+    <p>{username ? "Mantenha ao menos uma filial para este gerente." : "Selecione uma ou mais. Sem seleção, a nova conta terá acesso geral."}</p>
+    <div>{names.map((name) => {
+      const assigned = accounts?.some((account) => account.username !== username && account.crmBranches.includes(name)) ?? false;
+      return <label key={name}><input type="checkbox" checked={selected.includes(name)} disabled={disabled || assigned}
+        onChange={(event) => onChange(event.target.checked ? [...selected, name] : selected.filter((branch) => branch !== name))} />
+        <span>{name}{assigned ? " · já atribuída" : ""}</span></label>;
+    })}</div>
+  </fieldset>;
+}
+
 export function AdminDashboard({ records, branches, history, transferHistory, transferCfops, viewers, crmBranches, storageAvailable, userEmail, signOutPath }: Props) {
   const router = useRouter();
   const [file, setFile] = useState<File | null>(null);
@@ -78,8 +94,11 @@ export function AdminDashboard({ records, branches, history, transferHistory, tr
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [newViewer, setNewViewer] = useState("");
   const [newPassword, setNewPassword] = useState("");
-  const [newCrmBranch, setNewCrmBranch] = useState("");
+  const [newCrmBranches, setNewCrmBranches] = useState<string[]>([]);
   const [viewerList, setViewerList] = useState(viewers);
+  const [editingCrmUser, setEditingCrmUser] = useState<string | null>(null);
+  const [editingCrmBranches, setEditingCrmBranches] = useState<string[]>([]);
+  const [toDeleteViewer, setToDeleteViewer] = useState<ViewerAccount | null>(null);
   const [resetTarget, setResetTarget] = useState<string | null>(null);
   const [resetPassword, setResetPassword] = useState("");
   const [accessPending, setAccessPending] = useState(false);
@@ -323,7 +342,7 @@ export function AdminDashboard({ records, branches, history, transferHistory, tr
     setFeedback(null);
   }
 
-  async function changeAccess(method: "POST" | "PATCH", body: object, success: string): Promise<boolean> {
+  async function changeAccess(method: "POST" | "PATCH" | "DELETE", body: object, success: string): Promise<boolean> {
     setAccessPending(true);
     setAccessFeedback(null);
     try {
@@ -433,14 +452,10 @@ export function AdminDashboard({ records, branches, history, transferHistory, tr
           <TabsContent value="acessos" className="space-y-4">
             <section className="surface-card">
               <div className="surface-heading"><div><p className="section-eyebrow">CONTROLE DE ACESSO</p><h3>Quem pode consultar o painel</h3></div></div>
-              <p className="access-description">Crie uma conta individual para cada pessoa. Para um gerente, escolha a filial do CRM: ele verá somente as vendas e vendedores dessa filial. Deixe “Acesso geral” para manter o cadastro habitual. A senha inicial deverá ser trocada no primeiro acesso.</p>
-              <form className="access-add" onSubmit={(event) => { event.preventDefault(); void changeAccess("POST", { username: newViewer, password: newPassword, crmBranch: newCrmBranch }, "Usuário criado. Compartilhe a senha temporária por um canal seguro; ela não poderá ser recuperada.").then((ok) => { if (ok) { setNewViewer(""); setNewPassword(""); setNewCrmBranch(""); } }); }}>
+              <p className="access-description">Crie uma conta individual para cada pessoa. Para um gerente, selecione as filiais do CRM: ele verá somente as vendas e vendedores dessas filiais. Sem seleção, o cadastro terá acesso geral. A senha inicial deverá ser trocada no primeiro acesso.</p>
+              <form className="access-add" onSubmit={(event) => { event.preventDefault(); void changeAccess("POST", { username: newViewer, password: newPassword, crmBranches: newCrmBranches }, "Usuário criado. Compartilhe a senha temporária por um canal seguro; ela não poderá ser recuperada.").then((ok) => { if (ok) { setNewViewer(""); setNewPassword(""); setNewCrmBranches([]); } }); }}>
                 <label className="filter-label" htmlFor="viewer-username">Novo usuário</label>
-                <label className="filter-label" htmlFor="viewer-crm-branch">Filial do gerente no CRM</label>
-                <select id="viewer-crm-branch" value={newCrmBranch} onChange={(event) => setNewCrmBranch(event.target.value)} disabled={accessPending || !viewerList}>
-                  <option value="">Acesso geral (cadastro habitual)</option>
-                  {crmBranches.map((name) => <option key={name} value={name} disabled={Boolean(viewerList?.some((viewer) => viewer.crmBranch === name))}>{name}{viewerList?.some((viewer) => viewer.crmBranch === name) ? " · gerente já cadastrado" : ""}</option>)}
-                </select>
+                <CrmBranchPicker names={crmBranches} selected={newCrmBranches} accounts={viewerList} disabled={accessPending || !viewerList} onChange={setNewCrmBranches} />
                 <div><input id="viewer-username" type="text" required minLength={3} maxLength={32} autoComplete="off" autoCapitalize="none" spellCheck={false} value={newViewer} onChange={(event) => setNewViewer(event.target.value)} placeholder="nome.sobrenome" disabled={accessPending || !viewerList} /><input id="viewer-temp-password" type="password" inputMode="numeric" pattern="[0-9]{6}" required minLength={6} maxLength={6} autoComplete="new-password" aria-label="Senha temporária de 6 dígitos" value={newPassword} onChange={(event) => setNewPassword(event.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="Senha temporária · 6 dígitos" disabled={accessPending || !viewerList} /><button className="primary-button" type="submit" disabled={accessPending || !viewerList || !newViewer.trim() || !/^[0-9]{6}$/.test(newPassword)}><UserRoundPlus size={16} /> Criar usuário</button></div>
                 <p className="auth-hint">Anote a senha antes de cadastrar. Se ela for perdida, use “Redefinir senha”. Não compartilhe senhas pelo chat.</p>
               </form>
@@ -448,6 +463,35 @@ export function AdminDashboard({ records, branches, history, transferHistory, tr
               {!viewerList && <p className="storage-warning" role="alert">Não foi possível carregar a lista de acessos. Tente atualizar a página.</p>}
             </section>
             {viewerList && <section className="surface-card"><div className="surface-heading"><h3>Contas de consulta</h3><span className="surface-note">{integer.format(viewerList.filter((viewer) => viewer.active).length + 1)} conta(s) ativas</span></div><div className="access-list"><div className="access-row"><span><strong>{userEmail}</strong><small>Administrador · acesso completo</small></span></div>{viewerList.map((viewer) => <div className="access-row" key={viewer.username}><span><strong>{viewer.username}</strong><small>{viewer.crmBranch ? `Gerente CRM · ${viewer.crmBranch} · ` : ""}{viewer.active ? (viewer.mustChangePassword ? "Ativo · aguardando troca de senha" : "Ativo") : "Bloqueado"} · {viewer.fiscalAccess ? "Apuração liberada" : "Apuração bloqueada"} · {viewer.adjustmentAccess ? "Ajustes liberados" : "Ajustes bloqueados"} · {viewer.toolboxAccess ? "Toolbox liberada" : "Toolbox bloqueada"} · {viewer.crmAccess ? "CRM liberado" : "CRM bloqueado"} · {viewer.transfersAccess ? "Transferências liberadas" : "Transferências bloqueadas"} · {viewer.orderInvoiceAccess ? "Pedido ↔ NF liberado" : "Pedido ↔ NF bloqueado"} · criado em {new Date(viewer.createdAt).toLocaleDateString("pt-BR")}{viewer.lastLoginAt ? ` · último acesso ${new Date(viewer.lastLoginAt).toLocaleDateString("pt-BR")}` : ""}</small></span><div className="access-actions">{!viewer.crmBranch && <><button type="button" className="text-button" onClick={() => void changeAccess("PATCH", { username: viewer.username, action: "set_fiscal_access", fiscalAccess: !viewer.fiscalAccess }, viewer.fiscalAccess ? "Acesso à Apuração Fiscal removido." : "Acesso à Apuração Fiscal liberado para consulta e exportação.")} disabled={accessPending}>{viewer.fiscalAccess ? "Remover Apuração" : "Liberar Apuração"}</button><button type="button" className="text-button" onClick={() => void changeAccess("PATCH", { username: viewer.username, action: "set_adjustment_access", adjustmentAccess: !viewer.adjustmentAccess }, viewer.adjustmentAccess ? "Simulação dos Ajustes Fiscais bloqueada." : "Simulação dos Ajustes Fiscais liberada.")} disabled={accessPending || (!viewer.fiscalAccess && !viewer.adjustmentAccess)}>{viewer.adjustmentAccess ? "Remover Ajustes" : "Liberar Ajustes"}</button><button type="button" className="text-button" onClick={() => void changeAccess("PATCH", { username: viewer.username, action: "set_toolbox_access", toolboxAccess: !viewer.toolboxAccess }, viewer.toolboxAccess ? "Visualização da Toolbox bloqueada." : "Visualização da Toolbox liberada, incluindo Retidos Federais.")} disabled={accessPending}>{viewer.toolboxAccess ? "Remover Toolbox" : "Liberar Toolbox"}</button><button type="button" className="text-button" onClick={() => void changeAccess("PATCH", { username: viewer.username, action: "set_transfers_access", transfersAccess: !viewer.transfersAccess }, viewer.transfersAccess ? "Acesso a Transferências removido." : "Transferências liberadas para consulta e exportação.")} disabled={accessPending}>{viewer.transfersAccess ? "Remover Transferências" : "Liberar Transferências"}</button><button type="button" className="text-button" onClick={() => void changeAccess("PATCH", { username: viewer.username, action: "set_order_invoice_access", orderInvoiceAccess: !viewer.orderInvoiceAccess }, viewer.orderInvoiceAccess ? "Consulta Pedido ↔ NF bloqueada." : "Consulta Pedido ↔ NF liberada.")} disabled={accessPending}>{viewer.orderInvoiceAccess ? "Remover Pedido ↔ NF" : "Liberar Pedido ↔ NF"}</button></>}<button type="button" className="text-button" onClick={() => void changeAccess("PATCH", { username: viewer.username, action: "set_crm_access", crmAccess: !viewer.crmAccess }, viewer.crmAccess ? "Acesso ao CRM removido." : "Acesso ao CRM liberado para consulta e exportação.")} disabled={accessPending}>{viewer.crmAccess ? "Remover CRM" : "Liberar CRM"}</button><button type="button" className="text-button" onClick={() => { setResetTarget(resetTarget === viewer.username ? null : viewer.username); setResetPassword(""); }} disabled={accessPending}>Redefinir senha</button><button type="button" className="text-button" onClick={() => void changeAccess("PATCH", { username: viewer.username, action: "set_active", active: !viewer.active }, viewer.active ? "Acesso bloqueado. As sessões abertas foram encerradas." : "Acesso reativado.")} disabled={accessPending}>{viewer.active ? "Bloquear" : "Ativar"}</button></div>{resetTarget === viewer.username && <form className="access-reset" onSubmit={(event) => { event.preventDefault(); void changeAccess("PATCH", { username: viewer.username, action: "reset", password: resetPassword }, "Senha redefinida. As sessões abertas foram encerradas; entregue a nova senha temporária por um canal seguro.").then((ok) => { if (ok) { setResetTarget(null); setResetPassword(""); } }); }}><label className="filter-label" htmlFor={`reset-${viewer.username}`}>Nova senha temporária</label><div><input id={`reset-${viewer.username}`} type="password" inputMode="numeric" pattern="[0-9]{6}" autoComplete="new-password" minLength={6} maxLength={6} required value={resetPassword} onChange={(event) => setResetPassword(event.target.value.replace(/\D/g, "").slice(0, 6))} disabled={accessPending} /><button type="submit" className="primary-button" disabled={accessPending || !/^[0-9]{6}$/.test(resetPassword)}>Salvar nova senha</button></div></form>}</div>)}</div></section>}
+            {viewerList?.some((viewer) => viewer.crmBranches.length > 0) && <section className="surface-card">
+              <div className="surface-heading"><div><p className="section-eyebrow">CRM GERENCIAL</p><h3>Gerentes e filiais</h3></div></div>
+              <p className="access-description">Cada filial pode pertencer a um gerente. Você pode alterar as filiais de uma conta existente ou excluir o usuário para liberar suas filiais.</p>
+              <div className="access-list mt-4">{viewerList.filter((viewer) => viewer.crmBranches.length > 0).map((viewer) => <div className="access-row" key={viewer.username}>
+                <span><strong>{viewer.username}</strong><small>{viewer.crmBranches.join(" · ")}</small></span>
+                <div className="access-actions"><button type="button" className="text-button" disabled={accessPending} onClick={() => {
+                  setEditingCrmUser(editingCrmUser === viewer.username ? null : viewer.username);
+                  setEditingCrmBranches([...viewer.crmBranches]);
+                }}>{editingCrmUser === viewer.username ? "Fechar edição" : "Alterar filiais"}</button>
+                  <button type="button" className="text-button" disabled={accessPending} onClick={() => setToDeleteViewer(viewer)}>Excluir usuário</button></div>
+                {editingCrmUser === viewer.username && <div className="access-manager-edit">
+                  <CrmBranchPicker names={crmBranches} selected={editingCrmBranches} accounts={viewerList} username={viewer.username}
+                    disabled={accessPending} onChange={setEditingCrmBranches} />
+                  <button type="button" className="primary-button mt-3" disabled={accessPending || !editingCrmBranches.length} onClick={() => {
+                    void changeAccess("PATCH", { username: viewer.username, action: "set_crm_branches", crmBranches: editingCrmBranches }, "Filiais do gerente atualizadas.")
+                      .then((ok) => { if (ok) setEditingCrmUser(null); });
+                  }}>Salvar filiais</button>
+                </div>}
+              </div>)}</div>
+            </section>}
+            <AlertDialog open={Boolean(toDeleteViewer)} onOpenChange={(open) => { if (!open) setToDeleteViewer(null); }}>
+              <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Excluir o usuário {toDeleteViewer?.username}?</AlertDialogTitle>
+                <AlertDialogDescription>O acesso será encerrado, as filiais {toDeleteViewer?.crmBranches.join(", ")} ficarão livres e os comentários desse usuário serão excluídos. Os dados de vendas do CRM serão preservados.</AlertDialogDescription>
+              </AlertDialogHeader><AlertDialogFooter><AlertDialogCancel disabled={accessPending}>Cancelar</AlertDialogCancel>
+                <AlertDialogAction variant="destructive" disabled={accessPending || !toDeleteViewer} onClick={() => {
+                  if (toDeleteViewer) void changeAccess("DELETE", { username: toDeleteViewer.username }, "Usuário excluído e filiais liberadas.").then((ok) => { if (ok) setToDeleteViewer(null); });
+                }}>Excluir usuário</AlertDialogAction>
+              </AlertDialogFooter></AlertDialogContent>
+            </AlertDialog>
           </TabsContent>
         </Tabs>
       </main>

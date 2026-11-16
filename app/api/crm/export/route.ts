@@ -3,7 +3,7 @@ import { crmColumns, crmValue } from "@/lib/crm-columns";
 import { crmFilters } from "@/lib/crm-query";
 import { getCrmData } from "@/lib/crm-store";
 import { getCrmActor } from "@/lib/fiscal-access";
-import { scopeCrmEntries, scopeCrmFilters } from "@/lib/crm-scope";
+import { crmBranchAllowed, scopeCrmEntries, scopeCrmFilters } from "@/lib/crm-scope";
 
 export const dynamic = "force-dynamic";
 const csvCell = (value: unknown) => `"${String(value ?? "").replaceAll('"', '""')}"`;
@@ -12,10 +12,12 @@ export async function GET(request: Request): Promise<Response> {
   const actor = await getCrmActor();
   if (!actor || actor.mustChangePassword) return Response.json({ error: "Acesso ao CRM não autorizado." }, { status: 403 });
   try {
-    const filters = scopeCrmFilters(crmFilters(new URL(request.url), true), actor.crmBranch);
+    const requested = crmFilters(new URL(request.url), true);
+    if (!crmBranchAllowed(actor.crmBranches, requested.filial)) return Response.json({ error: "Esta filial não pertence ao seu acesso." }, { status: 403 });
+    const filters = scopeCrmFilters(requested, actor.crmBranches);
     if (filters.aba === "executivo") return Response.json({ error: "Selecione uma tabela para exportar." }, { status: 400 });
     const { entries } = await getCrmData();
-    const report = analyzeCrm(scopeCrmEntries(entries, actor.crmBranch), filters);
+    const report = analyzeCrm(scopeCrmEntries(entries, actor.crmBranches), filters);
     const columns = crmColumns(filters.aba, report.selectedMonths ?? []);
     const body = [columns.map((column) => csvCell(column.label)).join(";"),
       ...report.table.rows.map((row) => columns.map((column) => {
