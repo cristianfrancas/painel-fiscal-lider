@@ -84,6 +84,9 @@ export async function compareCrmApiMonth(branch: string, month: string): Promise
   const sefaz = new Map<string, number>();
   const future = new Map<string, number>();
   const groups = new Map<string, number>();
+  const selectedGroups = new Map<string, number>();
+  const selectedRows = new Set<string>();
+  const selectedTotals: Totals = { lines: 0, net: 0, invoice: 0, freight: 0, returned: 0 };
   const lineIds = new Set<string>();
   let duplicateLines = 0, blankSellers = 0, missingCustomer = 0;
   const absorb = (items: SalesItem[]) => {
@@ -115,6 +118,12 @@ export async function compareCrmApiMonth(branch: string, month: string): Promise
       if (!label(item.customerCode)) missingCustomer++;
       const group = groupKey(label(item.customerCode), label(item.customerStore), label(item.sellerName));
       groups.set(group, (groups.get(group) ?? 0) + amount(item.invoiceTotal));
+      if (item.generatesReceivable === true) {
+        selectedTotals.lines++; selectedTotals.net += amount(item.netValue); selectedTotals.invoice += amount(item.invoiceTotal);
+        selectedTotals.freight += amount(item.freight); selectedTotals.returned += amount(item.returnedValue);
+        selectedGroups.set(group, (selectedGroups.get(group) ?? 0) + amount(item.invoiceTotal));
+        selectedRows.add(`${s}|${group}`);
+      }
     }
   };
   absorb(first.data);
@@ -132,18 +141,25 @@ export async function compareCrmApiMonth(branch: string, month: string): Promise
     .map((key) => ({ key, crm: crm.groups.get(key) ?? 0, api: groups.get(key) ?? 0 }))
     .filter((item) => Math.abs(item.crm - item.api) > 2)
     .sort((a, b) => Math.abs(b.api - b.crm) - Math.abs(a.api - a.crm));
+  const selectedDifferences = [...new Set([...crm.groups.keys(), ...selectedGroups.keys()])]
+    .map((key) => ({ key, crm: crm.groups.get(key) ?? 0, api: selectedGroups.get(key) ?? 0 }))
+    .filter((item) => Math.abs(item.crm - item.api) > 2)
+    .sort((a, b) => Math.abs(b.api - b.crm) - Math.abs(a.api - a.crm));
   const money = (cents: number) => Number((cents / 100).toFixed(2));
   const fmtTotals = (value: Totals) => ({ lines: value.lines, net: money(value.net), invoice: money(value.invoice),
     freight: money(value.freight), returned: money(value.returned) });
   return { branch, branchName: crmBranchNames[branch], month,
     crm: { rows: crm.rows, total: money(crm.total), freight: money(crm.freight), invoice: money(crm.invoice), groups: crm.groups.size },
     api: { ...fmtTotals(totals), groups: groups.size, pages: first.meta.totalPages, duplicateLines, blankSellers, missingCustomer,
+      receivableCandidate: { ...fmtTotals(selectedTotals), groups: selectedGroups.size, groupedRows: selectedRows.size },
       series: Object.fromEntries([...series].map(([key, value]) => [key, fmtTotals(value)])),
       roles: Object.fromEntries([...roles].map(([key, value]) => [key, fmtTotals(value)])),
       receivable: Object.fromEntries([...receivable].map(([key, value]) => [key, fmtTotals(value)])),
       tes: Object.fromEntries([...tes].sort((a, b) => b[1].invoice - a[1].invoice).slice(0, 30).map(([key, value]) => [key, fmtTotals(value)])),
       sefaz: Object.fromEntries(sefaz), future: Object.fromEntries(future) },
     comparison: { invoiceDifference: money(totals.invoice - crm.invoice), groupDiscrepancies: discrepancies.length,
-      biggestDifferences: discrepancies.slice(0, 8).map((item) => ({ ...item, crm: money(item.crm), api: money(item.api) })) },
+      biggestDifferences: discrepancies.slice(0, 8).map((item) => ({ ...item, crm: money(item.crm), api: money(item.api) })),
+      selectedDifference: money(selectedTotals.invoice - crm.invoice), selectedGroupDiscrepancies: selectedDifferences.length,
+      selectedBiggestDifferences: selectedDifferences.slice(0, 15).map((item) => ({ ...item, crm: money(item.crm), api: money(item.api) })) },
   };
 }
