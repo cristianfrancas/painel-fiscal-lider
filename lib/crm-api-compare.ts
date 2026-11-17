@@ -78,6 +78,9 @@ export async function compareCrmApiMonth(branch: string, month: string): Promise
   const first = await loadPage(1);
   const totals: Totals = { lines: 0, net: 0, invoice: 0, freight: 0, returned: 0 };
   const series = new Map<string, Totals>();
+  const roles = new Map<string, Totals>();
+  const receivable = new Map<string, Totals>();
+  const tes = new Map<string, Totals>();
   const sefaz = new Map<string, number>();
   const future = new Map<string, number>();
   const groups = new Map<string, number>();
@@ -94,6 +97,16 @@ export async function compareCrmApiMonth(branch: string, month: string): Promise
         target.freight += amount(item.freight); target.returned += amount(item.returnedValue);
       }
       series.set(s, bucket);
+      for (const [map, group] of [
+        [roles, label(item.futureDelivery) || "(vazio)"],
+        [receivable, `${label(item.generatesReceivable)}|${label(item.movesStock)}`],
+        [tes, label(item.tes) || "(vazio)"],
+      ] as [Map<string, Totals>, string][]) {
+        const value = map.get(group) ?? { lines: 0, net: 0, invoice: 0, freight: 0, returned: 0 };
+        value.lines++; value.net += amount(item.netValue); value.invoice += amount(item.invoiceTotal);
+        value.freight += amount(item.freight); value.returned += amount(item.returnedValue);
+        map.set(group, value);
+      }
       const status = label(item.sefazStatus) || "(vazio)";
       sefaz.set(status, (sefaz.get(status) ?? 0) + 1);
       const role = label(item.futureDelivery) || "(vazio)";
@@ -126,6 +139,9 @@ export async function compareCrmApiMonth(branch: string, month: string): Promise
     crm: { rows: crm.rows, total: money(crm.total), freight: money(crm.freight), invoice: money(crm.invoice), groups: crm.groups.size },
     api: { ...fmtTotals(totals), groups: groups.size, pages: first.meta.totalPages, duplicateLines, blankSellers, missingCustomer,
       series: Object.fromEntries([...series].map(([key, value]) => [key, fmtTotals(value)])),
+      roles: Object.fromEntries([...roles].map(([key, value]) => [key, fmtTotals(value)])),
+      receivable: Object.fromEntries([...receivable].map(([key, value]) => [key, fmtTotals(value)])),
+      tes: Object.fromEntries([...tes].sort((a, b) => b[1].invoice - a[1].invoice).slice(0, 30).map(([key, value]) => [key, fmtTotals(value)])),
       sefaz: Object.fromEntries(sefaz), future: Object.fromEntries(future) },
     comparison: { invoiceDifference: money(totals.invoice - crm.invoice), groupDiscrepancies: discrepancies.length,
       biggestDifferences: discrepancies.slice(0, 8).map((item) => ({ ...item, crm: money(item.crm), api: money(item.api) })) },
