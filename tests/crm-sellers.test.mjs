@@ -39,3 +39,19 @@ test("Eliziane abreviada e nome completo aparecem como uma vendedora", () => {
     "ELIZIANE APARECIDA GARCIA BUENO", "ELIZIANE APARECIDA GARCIA BUENO",
   ]);
 });
+
+test("Vitor Cruz e Vitor Gabriel consolidam vendas sem perder registros", () => {
+  const entries = [
+    entry("VITOR CRUZ", "777", 150),
+    entry("VITOR GABRIEL DE A DA CRUZ", "888", 250),
+  ];
+  const report = analyzeCrm(entries, filters);
+  assert.deepEqual(report.sellers, ["VITOR GABRIEL DE A DA CRUZ"]);
+  assert.equal(report.sellerRanking[0].faturamento, 400);
+
+  const selected = analyzeCrm(entries, { ...filters, vendedor: "VITOR GABRIEL DE A DA CRUZ", aba: "base" });
+  assert.equal(selected.table.total, 2);
+  assert.deepEqual(selected.table.rows.map((row) => row.vendedor), [
+    "VITOR GABRIEL DE A DA CRUZ", "VITOR GABRIEL DE A DA CRUZ",
+  ]);
+});

@@ -47,6 +47,7 @@ export function canonicalCrmSeller(value: string): string {
   if (name === "CRISTIANE PRETZEL" || name === "CRISTIANE PRESTZEL") return "CRISTIANE PRESTZEL";
   if (name === "LUIZ GUSTAVO") return "LUIZ GUSTAVO";
   if (name === "ELIZIANE APARECIDA G BUENO" || name === "ELIZIANE APARECIDA GARCIA BUENO") return "ELIZIANE APARECIDA GARCIA BUENO";
+  if (name === "VITOR CRUZ" || name === "VITOR GABRIEL DE A DA CRUZ") return "VITOR GABRIEL DE A DA CRUZ";
   return value;
 }
 
