@@ -85,6 +85,8 @@ export async function compareCrmApiMonth(branch: string, month: string): Promise
   const future = new Map<string, number>();
   const groups = new Map<string, number>();
   const selectedGroups = new Map<string, number>();
+  const candidateGroups = new Map<string, Map<string, number>>();
+  const candidateTotals = new Map<string, number>();
   const selectedRows = new Set<string>();
   const selectedTotals: Totals = { lines: 0, net: 0, invoice: 0, freight: 0, returned: 0 };
   const lineIds = new Set<string>();
@@ -123,6 +125,17 @@ export async function compareCrmApiMonth(branch: string, month: string): Promise
         selectedTotals.freight += amount(item.freight); selectedTotals.returned += amount(item.returnedValue);
         selectedGroups.set(group, (selectedGroups.get(group) ?? 0) + amount(item.invoiceTotal));
         selectedRows.add(`${s}|${group}`);
+        for (const [candidate, cents] of [
+          ["net", amount(item.netValue) + amount(item.freight)],
+          ["gross", amount(item.grossValue) + amount(item.freight)],
+          ["netMinusReturns", amount(item.netValue) + amount(item.freight) - amount(item.returnedValue)],
+          ["grossMinusReturns", amount(item.grossValue) + amount(item.freight) - amount(item.returnedValue)],
+        ] as [string, number][]) {
+          candidateTotals.set(candidate, (candidateTotals.get(candidate) ?? 0) + cents);
+          const candidateMap = candidateGroups.get(candidate) ?? new Map<string, number>();
+          candidateMap.set(group, (candidateMap.get(group) ?? 0) + cents);
+          candidateGroups.set(candidate, candidateMap);
+        }
       }
     }
   };
@@ -146,6 +159,14 @@ export async function compareCrmApiMonth(branch: string, month: string): Promise
     .filter((item) => Math.abs(item.crm - item.api) > 2)
     .sort((a, b) => Math.abs(b.api - b.crm) - Math.abs(a.api - a.crm));
   const money = (cents: number) => Number((cents / 100).toFixed(2));
+  const candidateResults = Object.fromEntries([...candidateGroups].map(([candidate, values]) => {
+    const deviations = [...new Set([...crm.groups.keys(), ...values.keys()])]
+      .map((key) => Math.abs((crm.groups.get(key) ?? 0) - (values.get(key) ?? 0)));
+    return [candidate, { total: money(candidateTotals.get(candidate) ?? 0),
+      difference: money((candidateTotals.get(candidate) ?? 0) - crm.invoice),
+      mismatchedGroups: deviations.filter((deviation) => deviation > 2).length,
+      absoluteGroupDifference: money(deviations.reduce((sum, value) => sum + value, 0)) }];
+  }));
   const fmtTotals = (value: Totals) => ({ lines: value.lines, net: money(value.net), invoice: money(value.invoice),
     freight: money(value.freight), returned: money(value.returned) });
   return { branch, branchName: crmBranchNames[branch], month,
@@ -160,6 +181,7 @@ export async function compareCrmApiMonth(branch: string, month: string): Promise
     comparison: { invoiceDifference: money(totals.invoice - crm.invoice), groupDiscrepancies: discrepancies.length,
       biggestDifferences: discrepancies.slice(0, 8).map((item) => ({ ...item, crm: money(item.crm), api: money(item.api) })),
       selectedDifference: money(selectedTotals.invoice - crm.invoice), selectedGroupDiscrepancies: selectedDifferences.length,
+      candidates: candidateResults,
       selectedBiggestDifferences: selectedDifferences.slice(0, 15).map((item) => ({ ...item, crm: money(item.crm), api: money(item.api) })) },
   };
 }
