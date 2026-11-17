@@ -13,7 +13,7 @@ type Sf2OrderItem = { branch: string; invoice: string; series: string; issueDate
   item: string; customerName: string; deleted: boolean; cancelDate: string };
 export type OrderInvoice = { invoice: string; series: string; issueDate: string; customerName: string; items: number; canceled: boolean };
 export type InvoiceOrders = { invoice: string; series: string; issueDate: string; accessKey: string; totalValue: number;
-  customerName: string; orders: string[]; canceled: boolean };
+  customerName: string; orders: string[]; sellerCode?: string; canceled: boolean };
 
 function invoiceBase(baseUrl: string, kind: InvoiceKind, branch: string): URL {
   const url = new URL(baseUrl);
@@ -74,7 +74,7 @@ export async function findInvoiceOrders(base: string, branch: string, invoice: s
   url.pathname += `/${invoice}`;
   url.searchParams.set("DELETED", "N");
   const result = await readResponse(url, credentials, fetcher) as InvoiceResponse<InvoiceHeader & {
-    customerName: string; items: { salesOrder: string }[] }> | null;
+    customerName: string; seller?: string; items: { salesOrder: string }[] }> | null;
   if (result === null) return [];
   if (result.apiVersion !== "1.0.0" || !Array.isArray(result.data) || result.data.length > 20 ||
     result.data.some((row) => !validHeader(row, branch) || normalizeNumber(row.invoice) !== normalizeNumber(invoice) ||
@@ -85,6 +85,7 @@ export async function findInvoiceOrders(base: string, branch: string, invoice: s
     issueDate: row.issueDate, accessKey: row.accessKey, totalValue: row.totalValue,
     customerName: typeof row.customerName === "string" ? row.customerName : "",
     orders: [...new Set(row.items.map((item) => item.salesOrder.trim()).filter(Boolean))],
+    sellerCode: typeof row.seller === "string" ? row.seller.trim() : "",
     canceled: Boolean(row.cancelDate),
   }));
 }

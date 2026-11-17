@@ -23,6 +23,7 @@ export type Sd2OrderContext = {
   apiUpdatedAt: string | null;
   apiFailures: string[];
   ordersByDocument: Record<string, string[]>;
+  sellersByDocument: Record<string, { code: string; name: string }[]>;
 };
 
 export type ModalityScript = {

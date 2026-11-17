@@ -8,7 +8,9 @@ import type { FiscalBookRow } from "@/lib/sft-api-format";
 export type ModalityOrderCandidate = { filial: string; serie: string; documento: string; dataEmissao: string | null };
 export type ModalityOrderSnapshot = {
   month: string; branch: string; updatedAt: string; ordersByDocument: Record<string, string[]>; failures: string[];
+  sellersByDocument?: Record<string, { code: string; name: string }[]>;
 };
+type ModalityOrderMatch = { found: boolean; orders: string[]; sellers: { code: string; name: string }[] };
 
 export function modalityCandidatesFromSft(rows: FiscalBookRow[]): ModalityOrderCandidate[] {
   const canceled = new Set(rows.filter((row) => !row.deleted && row.series?.trim().toUpperCase() === "R" &&
@@ -50,9 +52,10 @@ function authorization(credentials: FiscalBookCredentials): string {
   return `Basic ${btoa(binary)}`;
 }
 
-async function ordersFromSalesApi(base: string, credentials: FiscalBookCredentials, candidate: ModalityOrderCandidate): Promise<{ found: boolean; orders: string[] }> {
-  if (!candidate.dataEmissao) return { found: false, orders: [] };
+async function ordersFromSalesApi(base: string, credentials: FiscalBookCredentials, candidate: ModalityOrderCandidate): Promise<ModalityOrderMatch> {
+  if (!candidate.dataEmissao) return { found: false, orders: [], sellers: [] };
   const orders = new Set<string>();
+  const sellers = new Map<string, { code: string; name: string }>();
   let found = false;
   let totalPages = 1;
   for (let page = 1; page <= totalPages; page += 1) {
@@ -62,37 +65,58 @@ async function ordersFromSalesApi(base: string, credentials: FiscalBookCredentia
     });
     if (!response.ok) throw new Error(`API de vendas HTTP ${response.status}`);
     const result = await response.json() as {
-      data?: { invoice?: string; series?: string; orderNumber?: string }[];
+      data?: { invoice?: string; series?: string; orderNumber?: string; sellerCode?: string; sellerName?: string }[];
       meta?: { page?: number; totalPages?: number; totalItems?: number };
     };
     const returnedPages = result.meta?.totalPages;
     if (!Array.isArray(result.data) || !result.meta || result.meta.page !== page ||
       typeof returnedPages !== "number" || !Number.isSafeInteger(returnedPages) || returnedPages < 0 || returnedPages > 100 ||
       result.data.length > 200 || result.data.some((row) => typeof row.invoice !== "string" ||
-        typeof row.series !== "string" || typeof row.orderNumber !== "string")) throw new Error("Resposta da API de vendas inválida.");
+        typeof row.series !== "string" || typeof row.orderNumber !== "string" ||
+        (row.sellerCode !== undefined && typeof row.sellerCode !== "string") ||
+        (row.sellerName !== undefined && typeof row.sellerName !== "string"))) throw new Error("Resposta da API de vendas inválida.");
     totalPages = Math.max(1, returnedPages);
     for (const row of result.data) {
       if (normalizeNumber(String(row.invoice ?? "")) !== normalizeNumber(candidate.documento) ||
         String(row.series ?? "").trim().toUpperCase() !== "R") continue;
       found = true;
       if (row.orderNumber?.trim()) orders.add(row.orderNumber.trim());
+      const code = row.sellerCode?.trim() ?? "";
+      const name = row.sellerName?.trim() ?? "";
+      const sellerKey = code || name;
+      if (sellerKey && (!sellers.has(sellerKey) || (!sellers.get(sellerKey)?.name && name))) {
+        sellers.set(sellerKey, { code, name });
+      }
     }
   }
-  return { found, orders: [...orders] };
+  return { found, orders: [...orders], sellers: [...sellers.values()] };
 }
 
-async function ordersForCandidate(base: string, credentials: FiscalBookCredentials, candidate: ModalityOrderCandidate): Promise<string[]> {
+async function ordersForCandidate(base: string, credentials: FiscalBookCredentials, candidate: ModalityOrderCandidate): Promise<ModalityOrderMatch> {
+  let headerFound = false;
+  let headerOrders: string[] = [];
+  let headerSellers: ModalityOrderMatch["sellers"] = [];
   try {
     const headers = await findInvoiceOrders(base, candidate.filial, candidate.documento, credentials);
     const matching = headers.filter((row) => row.series.trim().toUpperCase() === "R" && !row.canceled &&
       (!candidate.dataEmissao || row.issueDate.replace(/\D/g, "") === candidate.dataEmissao.replace(/\D/g, "")));
-    if (matching.length) return [...new Set(matching.flatMap((row) => row.orders))];
+    headerFound = matching.length > 0;
+    headerOrders = [...new Set(matching.flatMap((row) => row.orders))];
+    headerSellers = [...new Set(matching.map((row) => row.sellerCode?.trim()).filter((code): code is string => Boolean(code)))]
+      .map((code) => ({ code, name: "" }));
   } catch (error) {
     console.warn("Consulta da NF de saída indisponível; conferindo os itens de venda:", error);
   }
-  const sales = await ordersFromSalesApi(base, credentials, candidate);
-  if (!sales.found) throw new Error("Nota da série R não encontrada na API.");
-  return sales.orders;
+  try {
+    const sales = await ordersFromSalesApi(base, credentials, candidate);
+    if (sales.found) return { ...sales, orders: headerOrders.length ? headerOrders : sales.orders,
+      sellers: sales.sellers.length ? sales.sellers : headerSellers };
+  } catch (error) {
+    if (!headerFound) throw error;
+    console.warn("Vendedor da NF não localizado na API de vendas; mantendo o pedido da SF2:", error);
+  }
+  if (headerFound) return { found: true, orders: headerOrders, sellers: headerSellers };
+  throw new Error("Nota da série R não encontrada na API.");
 }
 
 export async function syncModalityOrders(month: string, branch: string, candidates: ModalityOrderCandidate[],
@@ -103,20 +127,24 @@ export async function syncModalityOrders(month: string, branch: string, candidat
   const previous = await env.DB.prepare("SELECT value FROM site_state WHERE key = ? LIMIT 1").bind(storageKey).first<{ value: string }>();
   const old = previous?.value ? JSON.parse(previous.value) as ModalityOrderSnapshot : null;
   const ordersByDocument: Record<string, string[]> = {};
+  const sellersByDocument: NonNullable<ModalityOrderSnapshot["sellersByDocument"]> = {};
   const failures: string[] = [];
   for (let index = 0; index < candidates.length; index += 4) {
     await Promise.all(candidates.slice(index, index + 4).map(async (candidate) => {
       const key = sd2LookupKey(branch, "R", candidate.documento);
       try {
-        ordersByDocument[key] = await ordersForCandidate(base, credentials, candidate);
+        const match = await ordersForCandidate(base, credentials, candidate);
+        ordersByDocument[key] = match.orders;
+        sellersByDocument[key] = match.sellers;
       } catch (error) {
         failures.push(candidate.documento);
         if (old?.ordersByDocument?.[key]) ordersByDocument[key] = old.ordersByDocument[key];
+        if (old?.sellersByDocument?.[key]) sellersByDocument[key] = old.sellersByDocument[key];
         console.warn(`Pedido da NF ${candidate.documento} não consultado pela API:`, error);
       }
     }));
   }
-  const snapshot: ModalityOrderSnapshot = { month, branch, updatedAt: new Date().toISOString(), ordersByDocument, failures };
+  const snapshot: ModalityOrderSnapshot = { month, branch, updatedAt: new Date().toISOString(), ordersByDocument, sellersByDocument, failures };
   await env.DB.prepare("INSERT INTO site_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
     .bind(storageKey, JSON.stringify(snapshot)).run();
   return snapshot;
