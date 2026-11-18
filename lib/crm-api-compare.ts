@@ -12,6 +12,8 @@ const crmBranchNames: Record<string, string> = {
 type SalesItem = Record<string, unknown>;
 type ApiPage = { data: SalesItem[]; meta: { page: number; totalPages: number; totalItems: number } };
 type Totals = { lines: number; net: number; invoice: number; freight: number; returned: number };
+export type CrmCompareReferenceRow = { customer: string; store: string; seller: string; series: string;
+  freight: number; total: number; invoice: number };
 
 function amount(value: unknown): number {
   const number = typeof value === "number" ? value : Number(value);
@@ -20,7 +22,7 @@ function amount(value: unknown): number {
 
 function label(value: unknown): string { return String(value ?? "").trim(); }
 
-function urlFor(branch: string, month: string, page: number): URL {
+function urlFor(branch: string, month: string, through: string, page: number): URL {
   const raw = env.SFT_API_BASE_URL?.trim();
   if (!raw) throw new Error("O endereço da API do Protheus não está configurado.");
   const url = new URL(raw);
@@ -31,7 +33,7 @@ function urlFor(branch: string, month: string, page: number): URL {
   url.pathname = `${url.pathname.replace(/\/$/, "")}/${branch}/API_V2_SO/api/v2/sales`;
   url.searchParams.set("VIEW", "ITEMS");
   url.searchParams.set("DATEFROM", `${month}01`);
-  url.searchParams.set("DATETO", `${month}${new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(4, 6)), 0)).getUTCDate()}`);
+  url.searchParams.set("DATETO", through);
   url.searchParams.set("PAGE", String(page));
   url.searchParams.set("PAGESIZE", "200");
   return url;
@@ -48,13 +50,21 @@ function groupKey(customer: string, store: string, seller: string): string {
   return `${customer}|${store}|${canonicalCrmSeller(seller).trim().toLocaleUpperCase("pt-BR")}`;
 }
 
-export async function compareCrmApiMonth(branch: string, month: string): Promise<unknown> {
+export async function compareCrmApiMonth(branch: string, month: string,
+  options: { through?: string; reference?: CrmCompareReferenceRow[] } = {}): Promise<unknown> {
   if (!crmBranchNames[branch] || !/^20\d{2}(0[1-9]|1[0-2])$/.test(month)) throw new Error("Filial ou mês inválido.");
+  const lastDay = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(4, 6)), 0)).getUTCDate();
+  const through = options.through ?? `${month}${lastDay}`;
+  if (!/^20\d{6}$/.test(through) || through.slice(0, 6) !== month ||
+    Number(through.slice(6)) < 1 || Number(through.slice(6)) > lastDay) throw new Error("Data final inválida.");
+  if (options.reference && (options.reference.length > 5000 || options.reference.some((row) =>
+    !row || !row.customer || !row.seller || !Number.isFinite(row.freight) ||
+    !Number.isFinite(row.total) || !Number.isFinite(row.invoice)))) throw new Error("Base de comparação inválida.");
   const credentials = await getStoredSftCredentials();
   if (!credentials) throw new Error("Guarde seu acesso ao Protheus na Administração antes da conferência.");
   const authorization = auth(credentials.username, credentials.password);
   const loadPage = async (page: number): Promise<ApiPage> => {
-    const response = await fetch(urlFor(branch, month, page), { headers: { Accept: "application/json", Authorization: authorization },
+    const response = await fetch(urlFor(branch, month, through, page), { headers: { Accept: "application/json", Authorization: authorization },
       cache: "no-store", redirect: "manual", signal: AbortSignal.timeout(30_000) });
     if (!response.ok) throw new Error(`Vendas indisponíveis na filial ${branch} (HTTP ${response.status}).`);
     const result = await response.json() as ApiPage;
@@ -66,13 +76,20 @@ export async function compareCrmApiMonth(branch: string, month: string): Promise
     return result;
   };
 
-  const { entries } = await getCrmData();
-  const reference = entries.filter((entry) => entry.mes === month && entry.row[0] === crmBranchNames[branch]);
+  let reference = options.reference;
+  if (!reference) {
+    const { entries } = await getCrmData();
+    reference = entries.filter((entry) => entry.mes === month && entry.row[0] === crmBranchNames[branch])
+      .map(({ row }) => ({ customer: row[1], store: row[2], seller: row[6], series: "",
+        freight: row[7], total: row[8], invoice: row[9] }));
+  }
   const crm = { rows: reference.length, total: 0, freight: 0, invoice: 0, groups: new Map<string, number>() };
-  for (const { row } of reference) {
-    crm.total += amount(row[8]); crm.freight += amount(row[7]); crm.invoice += amount(row[9]);
-    const key = groupKey(row[1], row[2], row[6]);
-    crm.groups.set(key, (crm.groups.get(key) ?? 0) + amount(row[9]));
+  const referenceSeries = new Map<string, number>();
+  for (const row of reference) {
+    crm.total += amount(row.total); crm.freight += amount(row.freight); crm.invoice += amount(row.invoice);
+    const key = groupKey(row.customer, row.store, row.seller);
+    crm.groups.set(key, (crm.groups.get(key) ?? 0) + amount(row.invoice));
+    if (row.series) referenceSeries.set(row.series, (referenceSeries.get(row.series) ?? 0) + 1);
   }
 
   const first = await loadPage(1);
@@ -88,6 +105,7 @@ export async function compareCrmApiMonth(branch: string, month: string): Promise
   const candidateGroups = new Map<string, Map<string, number>>();
   const candidateTotals = new Map<string, number>();
   const selectedRows = new Set<string>();
+  const selectedSeries = new Map<string, number>();
   const selectedTotals: Totals = { lines: 0, net: 0, invoice: 0, freight: 0, returned: 0 };
   const lineIds = new Set<string>();
   let duplicateLines = 0, blankSellers = 0, missingCustomer = 0;
@@ -125,6 +143,7 @@ export async function compareCrmApiMonth(branch: string, month: string): Promise
         selectedTotals.freight += amount(item.freight); selectedTotals.returned += amount(item.returnedValue);
         selectedGroups.set(group, (selectedGroups.get(group) ?? 0) + amount(item.invoiceTotal));
         selectedRows.add(`${s}|${group}`);
+        selectedSeries.set(s, (selectedSeries.get(s) ?? 0) + 1);
         for (const [candidate, cents] of [
           ["net", amount(item.netValue) + amount(item.freight)],
           ["gross", amount(item.grossValue) + amount(item.freight)],
@@ -169,10 +188,12 @@ export async function compareCrmApiMonth(branch: string, month: string): Promise
   }));
   const fmtTotals = (value: Totals) => ({ lines: value.lines, net: money(value.net), invoice: money(value.invoice),
     freight: money(value.freight), returned: money(value.returned) });
-  return { branch, branchName: crmBranchNames[branch], month,
-    crm: { rows: crm.rows, total: money(crm.total), freight: money(crm.freight), invoice: money(crm.invoice), groups: crm.groups.size },
+  return { branch, branchName: crmBranchNames[branch], month, through,
+    crm: { rows: crm.rows, total: money(crm.total), freight: money(crm.freight), invoice: money(crm.invoice), groups: crm.groups.size,
+      seriesRows: Object.fromEntries(referenceSeries) },
     api: { ...fmtTotals(totals), groups: groups.size, pages: first.meta.totalPages, duplicateLines, blankSellers, missingCustomer,
-      receivableCandidate: { ...fmtTotals(selectedTotals), groups: selectedGroups.size, groupedRows: selectedRows.size },
+      receivableCandidate: { ...fmtTotals(selectedTotals), groups: selectedGroups.size, groupedRows: selectedRows.size,
+        seriesLines: Object.fromEntries(selectedSeries) },
       series: Object.fromEntries([...series].map(([key, value]) => [key, fmtTotals(value)])),
       roles: Object.fromEntries([...roles].map(([key, value]) => [key, fmtTotals(value)])),
       receivable: Object.fromEntries([...receivable].map(([key, value]) => [key, fmtTotals(value)])),

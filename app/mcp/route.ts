@@ -13,7 +13,7 @@ const tools = [
   { name: "sft_commit_month", description: "Atualiza Cancelamentos, Apuração Fiscal e Transferências com todas as filiais consultadas hoje para um mês. Só chame após sft_sync_branch retornar sucesso para as 12 filiais.",
     inputSchema: { type: "object", properties: { month: { type: "string", pattern: "^20[0-9]{2}-(0[1-9]|1[0-2])$" } }, required: ["month"], additionalProperties: false } },
   { name: "crm_compare_api_month", description: "Conferência somente leitura entre as vendas da API e o CRM de uma filial e mês. Não altera o CRM.",
-    inputSchema: { type: "object", properties: { month: { type: "string", pattern: "^20[0-9]{2}(0[1-9]|1[0-2])$" }, branch: { type: "string", enum: ["0102", "0103", "0104", "0105", "0107", "0108", "0110", "0111", "0112"] } }, required: ["month", "branch"], additionalProperties: false } },
+    inputSchema: { type: "object", properties: { month: { type: "string", pattern: "^20[0-9]{2}(0[1-9]|1[0-2])$" }, through: { type: "string", pattern: "^20[0-9]{6}$" }, branch: { type: "string", enum: ["0102", "0103", "0104", "0105", "0107", "0108", "0110", "0111", "0112"] } }, required: ["month", "branch"], additionalProperties: false } },
 ];
 
 function reply(id: unknown, result: unknown): Response {
@@ -37,7 +37,8 @@ export async function POST(request: Request): Promise<Response> {
     if (name === "sft_sync_status") result = await lastSftSync();
     else if (name === "sft_sync_branch" && typeof args?.month === "string" && typeof args.branch === "string") result = await stageSftBranch(args.month, args.branch);
     else if (name === "sft_commit_month" && typeof args?.month === "string") result = await commitStagedSft(args.month);
-    else if (name === "crm_compare_api_month" && typeof args?.month === "string" && typeof args.branch === "string") result = await compareCrmApiMonth(args.branch, args.month);
+    else if (name === "crm_compare_api_month" && typeof args?.month === "string" && typeof args.branch === "string") result = await compareCrmApiMonth(args.branch, args.month,
+      { through: typeof args.through === "string" ? args.through : undefined });
     else throw new Error("Ferramenta ou parâmetros inválidos.");
     return reply(message.id, { content: [{ type: "text", text: JSON.stringify(result) }] });
   } catch (error) {
