@@ -51,7 +51,7 @@ function groupKey(customer: string, store: string, seller: string): string {
 }
 
 export async function compareCrmApiMonth(branch: string, month: string,
-  options: { through?: string; reference?: CrmCompareReferenceRow[]; inspectCustomer?: string } = {}): Promise<unknown> {
+  options: { through?: string; reference?: CrmCompareReferenceRow[] } = {}): Promise<unknown> {
   if (!crmBranchNames[branch] || !/^20\d{2}(0[1-9]|1[0-2])$/.test(month)) throw new Error("Filial ou mês inválido.");
   const lastDay = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(4, 6)), 0)).getUTCDate();
   const through = options.through ?? `${month}${lastDay}`;
@@ -60,7 +60,6 @@ export async function compareCrmApiMonth(branch: string, month: string,
   if (options.reference && (options.reference.length > 5000 || options.reference.some((row) =>
     !row || !row.customer || !row.seller || !Number.isFinite(row.freight) ||
     !Number.isFinite(row.total) || !Number.isFinite(row.invoice)))) throw new Error("Base de comparação inválida.");
-  if (options.inspectCustomer && !/^\d{1,12}$/.test(options.inspectCustomer)) throw new Error("Cliente inválido.");
   const credentials = await getStoredSftCredentials();
   if (!credentials) throw new Error("Guarde seu acesso ao Protheus na Administração antes da conferência.");
   const authorization = auth(credentials.username, credentials.password);
@@ -110,14 +109,8 @@ export async function compareCrmApiMonth(branch: string, month: string,
   const selectedTotals: Totals = { lines: 0, net: 0, invoice: 0, freight: 0, returned: 0 };
   const lineIds = new Set<string>();
   let duplicateLines = 0, blankSellers = 0, missingCustomer = 0;
-  const inspected: Record<string, unknown>[] = [];
   const absorb = (items: SalesItem[]) => {
     for (const item of items) {
-      if (options.inspectCustomer && label(item.customerCode) === options.inspectCustomer && inspected.length < 40) {
-        inspected.push(Object.fromEntries(["invoice", "series", "invoiceItem", "issueDate", "customerCode", "customerStore",
-          "sellerCode", "sellerName", "orderNumber", "tes", "futureDelivery", "generatesReceivable", "movesStock",
-          "netValue", "freight", "returnedValue"].map((field) => [field, item[field]])));
-      }
       const key = `${label(item.invoice)}|${label(item.series)}|${label(item.invoiceItem)}`;
       if (lineIds.has(key)) duplicateLines++; else lineIds.add(key);
       const s = label(item.series) || "(vazia)";
@@ -195,7 +188,7 @@ export async function compareCrmApiMonth(branch: string, month: string,
   }));
   const fmtTotals = (value: Totals) => ({ lines: value.lines, net: money(value.net), invoice: money(value.invoice),
     freight: money(value.freight), returned: money(value.returned) });
-  return { branch, branchName: crmBranchNames[branch], month, through, inspected,
+  return { branch, branchName: crmBranchNames[branch], month, through,
     crm: { rows: crm.rows, total: money(crm.total), freight: money(crm.freight), invoice: money(crm.invoice), groups: crm.groups.size,
       seriesRows: Object.fromEntries(referenceSeries) },
     api: { ...fmtTotals(totals), groups: groups.size, pages: first.meta.totalPages, duplicateLines, blankSellers, missingCustomer,
