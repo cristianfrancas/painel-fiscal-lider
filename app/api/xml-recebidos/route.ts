@@ -22,7 +22,12 @@ export async function GET(request: Request): Promise<Response> {
     const where: string[] = [];
     const binds: (string | number)[] = [];
     if (branch) { where.push("branch = ?"); binds.push(branch); }
-    if (supplier) { where.push("(supplier_name LIKE ? OR supplier_cnpj LIKE ?)"); binds.push(`%${supplier}%`, `%${supplier.replace(/\D/g, "")}%`); }
+    if (supplier) {
+      const namePart = supplier.replace(/[%_]/g, "");
+      const cnpjPart = supplier.replace(/\D/g, "");
+      if (cnpjPart) { where.push("(supplier_name LIKE ? OR supplier_cnpj LIKE ?)"); binds.push(`%${namePart}%`, `%${cnpjPart}%`); }
+      else { where.push("supplier_name LIKE ?"); binds.push(`%${namePart}%`); }
+    }
     if (number) { where.push("invoice_number = ?"); binds.push(String(Number(number))); }
     if (key) { where.push("access_key LIKE ?"); binds.push(`${key}%`); }
     if (from) { where.push("issue_date >= ?"); binds.push(from); }
