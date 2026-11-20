@@ -4,7 +4,7 @@ import { getCrmData } from "@/lib/crm-store";
 import {
   createViewerAccount, deleteViewerAccount, listViewerAccounts, normalizeUsername, resetViewerPassword,
   setViewerCrmBranches,
-  setViewerActive, setViewerAdjustmentAccess, setViewerCrmAccess, setViewerFiscalAccess, setViewerToolboxAccess, setViewerTransfersAccess, setViewerOrderInvoiceAccess, validPassword, validUsername,
+  setViewerActive, setViewerAdjustmentAccess, setViewerCrmAccess, setViewerFiscalAccess, setViewerToolboxAccess, setViewerTransfersAccess, setViewerOrderInvoiceAccess, setViewerXmlAccess, validPassword, validUsername,
 } from "@/lib/viewer-auth";
 
 export const dynamic = "force-dynamic";
@@ -73,7 +73,7 @@ export async function PATCH(request: Request): Promise<Response> {
   const denied = await authorize(request);
   if (denied) return denied;
   try {
-    const body = await request.json() as { username?: unknown; action?: unknown; password?: unknown; active?: unknown; fiscalAccess?: unknown; adjustmentAccess?: unknown; toolboxAccess?: unknown; crmAccess?: unknown; crmBranches?: unknown; transfersAccess?: unknown; orderInvoiceAccess?: unknown };
+    const body = await request.json() as { username?: unknown; action?: unknown; password?: unknown; active?: unknown; fiscalAccess?: unknown; adjustmentAccess?: unknown; toolboxAccess?: unknown; crmAccess?: unknown; crmBranches?: unknown; transfersAccess?: unknown; orderInvoiceAccess?: unknown; xmlAccess?: unknown };
     const username = typeof body.username === "string" ? normalizeUsername(body.username) : "";
     if (!validUsername(username)) return Response.json({ error: "Usuário inválido." }, { status: 400 });
     const account = (await listViewerAccounts()).find((item) => item.username === username);
@@ -112,6 +112,8 @@ export async function PATCH(request: Request): Promise<Response> {
       await setViewerTransfersAccess(username, body.transfersAccess);
     } else if (body.action === "set_order_invoice_access" && typeof body.orderInvoiceAccess === "boolean") {
       await setViewerOrderInvoiceAccess(username, body.orderInvoiceAccess);
+    } else if (body.action === "set_xml_access" && typeof body.xmlAccess === "boolean") {
+      await setViewerXmlAccess(username, body.xmlAccess);
     } else {
       return Response.json({ error: "Ação inválida." }, { status: 400 });
     }

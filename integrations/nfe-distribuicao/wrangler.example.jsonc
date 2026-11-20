@@ -1,0 +1,10 @@
+{
+  "name": "lider-nfe-distribuicao",
+  "main": "./worker.js",
+  "compatibility_date": "2026-11-20",
+  "triggers": { "crons": ["0 * * * *"] },
+  "vars": { "PANEL_URL": "https://painel-lider-drywall-2026.cristian-silva808424.chatgpt.site" },
+  "mtls_certificates": [
+    { "binding": "NFE_CERT", "certificate_id": "SUBSTITUIR_PELO_ID_DO_CERTIFICADO" }
+  ]
+}

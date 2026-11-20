@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowLeftRight, BadgeDollarSign, BriefcaseBusiness, Calculator, Download, FileSearch2, LayoutDashboard, LockKeyhole, Search, Trash2, UsersRound, Wrench } from "lucide-react";
+import { ArrowLeftRight, BadgeDollarSign, BriefcaseBusiness, Calculator, Download, FileCode2, FileSearch2, LayoutDashboard, LockKeyhole, Search, Trash2, UsersRound, Wrench } from "lucide-react";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import {
   Tabs,
@@ -110,7 +110,7 @@ function csvNfeKey(value: string): string {
   return /^\d{44}$/.test(value) ? `"=""${value}"""` : csvField(value);
 }
 
-export function PublicDashboard({ data, records, exclusions, storageAvailable, isOwner, canAccessFiscal, canAccessToolbox, canAccessCrm, canAccessTransfers, canAccessOrderInvoice, lastImportAt, userEmail, signOutPath }: {
+export function PublicDashboard({ data, records, exclusions, storageAvailable, isOwner, canAccessFiscal, canAccessToolbox, canAccessCrm, canAccessTransfers, canAccessOrderInvoice, canAccessXml, lastImportAt, userEmail, signOutPath }: {
   data: PublicData;
   records: QueryRecord[];
   exclusions: CancellationExclusion[];
@@ -121,6 +121,7 @@ export function PublicDashboard({ data, records, exclusions, storageAvailable, i
   canAccessCrm: boolean;
   canAccessTransfers: boolean;
   canAccessOrderInvoice: boolean;
+  canAccessXml: boolean;
   lastImportAt: string | null;
   userEmail: string;
   signOutPath: string;
@@ -279,6 +280,7 @@ export function PublicDashboard({ data, records, exclusions, storageAvailable, i
             {canAccessFiscal && <a href="/fiscal" className="admin-link">Apuração Fiscal</a>}
             {canAccessTransfers && <a href="/transferencias" className="admin-link">Transferências</a>}
             {canAccessToolbox && <a href="/toolbox" className="admin-link">TOOLBOX</a>}{canAccessCrm && <a href="/crm" className="admin-link">CRM Gerencial</a>}{isOwner && <a href="/crm-comercial" className="admin-link">CRM Comercial</a>}{canAccessOrderInvoice && <a href="/pedido-nf" className="admin-link">Pedido ↔ NF</a>}{isOwner && <a href="/difal" className="admin-link">Simular DIFAL</a>}
+            {canAccessXml && <a href="/xml-recebidos" className="admin-link">XML Recebidos</a>}
             {isOwner && <a href="/admin" className="admin-link"><LockKeyhole size={15} /> Administração</a>}
             {!isOwner && <a href="/trocar-senha" className="admin-link">Trocar senha</a>}
             {isOwner ? <a href={signOutPath} target="_top" className="admin-link">Sair</a> : <button type="button" className="admin-link" onClick={() => void signOutViewer()} disabled={signingOut}>{signingOut ? "Saindo…" : "Sair"}</button>}
@@ -298,6 +300,7 @@ export function PublicDashboard({ data, records, exclusions, storageAvailable, i
             {canAccessCrm && <a href="/crm" className="portal-module"><UsersRound size={23} /><strong>CRM Gerencial</strong><span>Clientes e vendas</span></a>}
             {isOwner && <a href="/crm-comercial" className="portal-module"><BriefcaseBusiness size={23} /><strong>CRM Comercial</strong><span>Oportunidades e contatos</span></a>}
             {canAccessOrderInvoice && <a href="/pedido-nf" className="portal-module"><FileSearch2 size={23} /><strong>Pedido ↔ NF</strong><span>Consulta rápida por filial</span></a>}
+            {canAccessXml && <a href="/xml-recebidos" className="portal-module"><FileCode2 size={23} /><strong>XML Recebidos</strong><span>NF-e de fornecedores</span></a>}
             {isOwner && <a href="/difal" className="portal-module"><Calculator size={23} /><strong>Simular DIFAL</strong><span>Prévia por pedido</span></a>}
             {isOwner && <a href="/admin" className="portal-module"><LockKeyhole size={23} /><strong>Administração</strong><span>Importações e usuários</span></a>}
           </div>

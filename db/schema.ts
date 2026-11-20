@@ -47,6 +47,7 @@ export const viewerAccounts = sqliteTable("viewer_accounts", {
   crmBranch: text("crm_branch"),
   transfersAccess: integer("transfers_access").notNull().default(1),
   orderInvoiceAccess: integer("order_invoice_access").notNull().default(0),
+  xmlAccess: integer("xml_access").notNull().default(0),
   mustChangePassword: integer("must_change_password").notNull().default(1),
   failedAttempts: integer("failed_attempts").notNull().default(0),
   lockedUntil: text("locked_until"),
@@ -379,3 +380,62 @@ export const commercialActivities = sqliteTable("commercial_activities", {
   createdAt: text("created_at").notNull(),
   createdBy: text("created_by").notNull(),
 }, (table) => [index("idx_commercial_activities_branch").on(table.branch, table.customerCode, table.customerStore)]);
+
+export const receivedXmlInvoices = sqliteTable("received_xml_invoices", {
+  id: text("id").primaryKey(),
+  branch: text("branch").notNull(),
+  recipientCnpj: text("recipient_cnpj").notNull(),
+  accessKey: text("access_key").notNull(),
+  supplierName: text("supplier_name"),
+  supplierCnpj: text("supplier_cnpj"),
+  invoiceNumber: text("invoice_number"),
+  issueDate: text("issue_date"),
+  amountCents: integer("amount_cents"),
+  hasSummary: integer("has_summary").notNull().default(0),
+  hasFullXml: integer("has_full_xml").notNull().default(0),
+  canceled: integer("canceled").notNull().default(0),
+  firstSeenAt: text("first_seen_at").notNull(),
+  lastSeenAt: text("last_seen_at").notNull(),
+}, (table) => [
+  index("idx_received_xml_branch_date").on(table.branch, table.issueDate),
+  index("idx_received_xml_supplier").on(table.supplierCnpj),
+  index("idx_received_xml_number").on(table.invoiceNumber),
+  index("idx_received_xml_key").on(table.accessKey),
+]);
+
+export const receivedXmlFiles = sqliteTable("received_xml_files", {
+  id: text("id").primaryKey(),
+  invoiceId: text("invoice_id").notNull(),
+  branch: text("branch").notNull(),
+  recipientCnpj: text("recipient_cnpj").notNull(),
+  nsu: text("nsu").notNull(),
+  accessKey: text("access_key").notNull(),
+  kind: text("kind").notNull(),
+  schema: text("schema").notNull(),
+  objectKey: text("object_key").notNull(),
+  receivedAt: text("received_at").notNull(),
+}, (table) => [index("idx_received_xml_files_invoice").on(table.invoiceId, table.kind)]);
+
+export const receivedXmlCursors = sqliteTable("received_xml_cursors", {
+  cnpj: text("cnpj").primaryKey(),
+  branch: text("branch").notNull(),
+  lastNsu: text("last_nsu").notNull().default("000000000000000"),
+  maxNsu: text("max_nsu").notNull().default("000000000000000"),
+  lastCheckedAt: text("last_checked_at"),
+  nextCheckAt: text("next_check_at"),
+  lastStatus: text("last_status"),
+  lastError: text("last_error"),
+});
+
+export const receivedXmlSyncRuns = sqliteTable("received_xml_sync_runs", {
+  id: text("id").primaryKey(),
+  branch: text("branch").notNull(),
+  cnpj: text("cnpj").notNull(),
+  requestNsu: text("request_nsu").notNull(),
+  returnedNsu: text("returned_nsu"),
+  maxNsu: text("max_nsu"),
+  statusCode: text("status_code").notNull(),
+  documentCount: integer("document_count").notNull(),
+  checkedAt: text("checked_at").notNull(),
+  message: text("message"),
+}, (table) => [index("idx_received_xml_runs_checked").on(table.checkedAt)]);

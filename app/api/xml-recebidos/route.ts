@@ -1,0 +1,48 @@
+import { env } from "cloudflare:workers";
+import { getXmlActor } from "@/lib/fiscal-access";
+import { getTransferConfig } from "@/lib/transfer-store";
+
+export const dynamic = "force-dynamic";
+
+export async function GET(request: Request): Promise<Response> {
+  const actor = await getXmlActor();
+  if (!actor) return Response.json({ error: "Acesso não autorizado." }, { status: 403 });
+  if (!env.DB || !env.BUCKET) return Response.json({ error: "Armazenamento indisponível." }, { status: 503 });
+  try {
+    const query = new URL(request.url).searchParams;
+    const branch = (query.get("branch") ?? "").trim();
+    const supplier = (query.get("supplier") ?? "").trim();
+    const number = (query.get("number") ?? "").trim();
+    const key = (query.get("key") ?? "").trim();
+    const from = (query.get("from") ?? "").trim();
+    const to = (query.get("to") ?? "").trim();
+    const status = (query.get("status") ?? "").trim();
+    const page = Math.max(1, Math.min(2000, Number(query.get("page") ?? 1) || 1));
+    if ((branch && !/^\d{4}$/.test(branch)) || supplier.length > 100 || (number && !/^\d{1,9}$/.test(number)) || (key && !/^\d{1,44}$/.test(key)) || (from && !/^20\d{2}-\d{2}-\d{2}$/.test(from)) || (to && !/^20\d{2}-\d{2}-\d{2}$/.test(to)) || !["", "full", "summary", "canceled"].includes(status)) return Response.json({ error: "Filtros inválidos." }, { status: 400 });
+    const where: string[] = [];
+    const binds: (string | number)[] = [];
+    if (branch) { where.push("branch = ?"); binds.push(branch); }
+    if (supplier) { where.push("(supplier_name LIKE ? OR supplier_cnpj LIKE ?)"); binds.push(`%${supplier}%`, `%${supplier.replace(/\D/g, "")}%`); }
+    if (number) { where.push("invoice_number = ?"); binds.push(String(Number(number))); }
+    if (key) { where.push("access_key LIKE ?"); binds.push(`${key}%`); }
+    if (from) { where.push("issue_date >= ?"); binds.push(from); }
+    if (to) { where.push("issue_date <= ?"); binds.push(to); }
+    if (status === "full") where.push("has_full_xml = 1 AND canceled = 0");
+    if (status === "summary") where.push("has_full_xml = 0 AND canceled = 0");
+    if (status === "canceled") where.push("canceled = 1");
+    const sql = `SELECT id, branch, recipient_cnpj AS recipientCnpj, access_key AS accessKey, supplier_name AS supplierName, supplier_cnpj AS supplierCnpj, invoice_number AS invoiceNumber, issue_date AS issueDate, amount_cents AS amountCents, has_summary AS hasSummary, has_full_xml AS hasFullXml, canceled, first_seen_at AS firstSeenAt, last_seen_at AS lastSeenAt, (SELECT COUNT(*) FROM received_xml_files WHERE invoice_id = received_xml_invoices.id AND kind = 'event') AS eventCount FROM received_xml_invoices ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY COALESCE(issue_date, first_seen_at) DESC, id DESC LIMIT 51 OFFSET ?`;
+    const [records, cursors, runs, config] = await Promise.all([
+      env.DB.prepare(sql).bind(...binds, (page - 1) * 50).all(),
+      env.DB.prepare("SELECT cnpj, branch, last_nsu AS lastNsu, max_nsu AS maxNsu, last_checked_at AS lastCheckedAt, next_check_at AS nextCheckAt, last_status AS lastStatus, last_error AS lastError FROM received_xml_cursors ORDER BY branch").all(),
+      env.DB.prepare("SELECT branch, cnpj, status_code AS statusCode, document_count AS documentCount, checked_at AS checkedAt, message FROM received_xml_sync_runs ORDER BY checked_at DESC LIMIT 30").all(),
+      getTransferConfig(),
+    ]);
+    return Response.json({ records: records.results.slice(0, 50), hasMore: records.results.length > 50,
+      branches: config.branches.filter((item) => item.active).map(({ code, city, uf, cnpj }) => ({ code, city, uf, cnpj })),
+      cursors: cursors.results, runs: runs.results, syncConfigured: Boolean(env.XML_COLLECTOR_TOKEN), owner: actor.owner,
+    }, { headers: { "Cache-Control": "no-store" } });
+  } catch (error) {
+    console.error("Falha ao consultar XML recebidos:", error);
+    return Response.json({ error: "Não foi possível consultar os XMLs." }, { status: 503 });
+  }
+}

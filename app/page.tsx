@@ -33,6 +33,6 @@ export default async function Home() {
     itensDetalhe: record.itensDetalhe,
   }));
   return <PublicDashboard data={data} records={queryRecords} exclusions={owner ? exclusions : []} storageAvailable={storageAvailable}
-    isOwner={owner} canAccessFiscal={owner || Boolean(viewer?.fiscalAccess)} canAccessToolbox={owner || Boolean(viewer?.toolboxAccess)} canAccessCrm={owner || Boolean(viewer?.crmAccess)} canAccessTransfers={owner || Boolean(viewer?.transfersAccess)} canAccessOrderInvoice={owner || Boolean(viewer?.orderInvoiceAccess)}
+    isOwner={owner} canAccessFiscal={owner || Boolean(viewer?.fiscalAccess)} canAccessToolbox={owner || Boolean(viewer?.toolboxAccess)} canAccessCrm={owner || Boolean(viewer?.crmAccess)} canAccessTransfers={owner || Boolean(viewer?.transfersAccess)} canAccessOrderInvoice={owner || Boolean(viewer?.orderInvoiceAccess)} canAccessXml={owner || Boolean(viewer?.xmlAccess)}
     lastImportAt={recentImports[0]?.uploadedAt ?? null} userEmail={owner ? chatGPTUser!.email : viewer!.username} signOutPath={owner ? chatGPTSignOutPath("/") : ""} />;
 }

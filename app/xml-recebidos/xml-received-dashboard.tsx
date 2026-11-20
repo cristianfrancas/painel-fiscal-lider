@@ -1,0 +1,85 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { Download, FileArchive, RefreshCw } from "lucide-react";
+
+type Invoice = { id: string; branch: string; accessKey: string; supplierName: string | null; supplierCnpj: string | null; invoiceNumber: string | null; issueDate: string | null; amountCents: number | null; hasSummary: number; hasFullXml: number; canceled: number; eventCount: number; firstSeenAt: string };
+type Cursor = { branch: string; cnpj: string; lastNsu: string; maxNsu: string; lastCheckedAt: string | null; nextCheckAt: string | null; lastStatus: string | null };
+type Run = { branch: string; checkedAt: string; statusCode: string; documentCount: number; message: string | null };
+type Payload = { records: Invoice[]; hasMore: boolean; branches: { code: string; city: string; uf: string; cnpj: string }[]; cursors: Cursor[]; runs: Run[]; syncConfigured: boolean; owner: boolean };
+const brl = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
+const date = (value: string | null) => value ? new Date(`${value.slice(0, 10)}T12:00:00`).toLocaleDateString("pt-BR") : "—";
+
+export function XmlReceivedDashboard() {
+  const [filters, setFilters] = useState({ branch: "", supplier: "", number: "", key: "", from: "", to: "", status: "" });
+  const [applied, setApplied] = useState(filters);
+  const [page, setPage] = useState(1);
+  const [data, setData] = useState<Payload | null>(null);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(async () => {
+    setBusy(true); setError("");
+    try {
+      const params = new URLSearchParams({ ...applied, page: String(page) });
+      const response = await fetch(`/api/xml-recebidos?${params}`, { cache: "no-store" });
+      const payload = await response.json() as Payload & { error?: string };
+      if (!response.ok) throw new Error(payload.error ?? "Não foi possível consultar os documentos.");
+      setData(payload); setSelected([]);
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "Falha na consulta."); }
+    finally { setBusy(false); }
+  }, [applied, page]);
+  useEffect(() => { void load(); }, [load]);
+
+  async function downloadZip() {
+    if (!selected.length) return;
+    setBusy(true); setError("");
+    try {
+      const response = await fetch("/api/xml-recebidos/download", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: selected }) });
+      if (!response.ok) { const payload = await response.json().catch(() => ({})) as { error?: string }; throw new Error(payload.error ?? "Não foi possível baixar o ZIP."); }
+      const url = URL.createObjectURL(await response.blob());
+      const link = document.createElement("a"); link.href = url; link.download = "xml-recebidos.zip"; link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 30_000);
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "Falha no download."); }
+    finally { setBusy(false); }
+  }
+
+  return <main style={{ maxWidth: 1440, margin: "0 auto", padding: "28px 22px 60px", color: "var(--foreground)" }}>
+    <Link href="/" style={{ color: "var(--primary)" }}>← Voltar ao painel</Link>
+    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, flexWrap: "wrap", marginTop: 20 }}>
+      <div><p style={{ color: "#2b8156", fontSize: 12, fontWeight: 800, letterSpacing: 2 }}>PAINEL FISCAL</p><h1 style={{ fontSize: 30, fontWeight: 800 }}>XML Recebidos</h1><p>NF-e emitidas por fornecedores contra as filiais da Líder.</p></div>
+      <button type="button" onClick={() => void load()} disabled={busy} className="xml-button"><RefreshCw size={16} /> Atualizar tela</button>
+    </div>
+    <section className="xml-card" style={{ marginTop: 24 }}>
+      <strong>{data?.syncConfigured ? "Conector configurado" : "Consulta à SEFAZ ainda não ativada"}</strong>
+      <p>{data?.syncConfigured ? "O histórico abaixo mostra as consultas reais recebidas do conector. A tela pode ser atualizada sem iniciar uma nova consulta à SEFAZ." : "O painel está preparado para armazenar e pesquisar documentos reais. A sincronização exige um conector de nuvem com certificado A1; nenhuma consulta foi simulada."}</p>
+      <p>Sem manifestação automática, a SEFAZ pode disponibilizar apenas o resumo da NF-e. Documentos antigos podem não estar mais disponíveis para distribuição.</p>
+    </section>
+    <form className="xml-card" style={{ marginTop: 18 }} onSubmit={(event) => { event.preventDefault(); setPage(1); setApplied({ ...filters }); }}>
+      <h2 style={{ fontSize: 18, fontWeight: 700, marginBottom: 16 }}>Pesquisar documentos</h2>
+      <div className="xml-filters">
+        <label>Filial<select value={filters.branch} onChange={(event) => setFilters({ ...filters, branch: event.target.value })}><option value="">Todas</option>{data?.branches.map((branch) => <option key={branch.code} value={branch.code}>{branch.code} · {branch.city}/{branch.uf}</option>)}</select></label>
+        <label>Fornecedor / CNPJ<input value={filters.supplier} onChange={(event) => setFilters({ ...filters, supplier: event.target.value })} /></label>
+        <label>Número NF-e<input inputMode="numeric" value={filters.number} onChange={(event) => setFilters({ ...filters, number: event.target.value })} /></label>
+        <label>Chave de acesso<input inputMode="numeric" value={filters.key} onChange={(event) => setFilters({ ...filters, key: event.target.value })} /></label>
+        <label>Emissão desde<input type="date" value={filters.from} onChange={(event) => setFilters({ ...filters, from: event.target.value })} /></label>
+        <label>Emissão até<input type="date" value={filters.to} onChange={(event) => setFilters({ ...filters, to: event.target.value })} /></label>
+        <label>Situação<select value={filters.status} onChange={(event) => setFilters({ ...filters, status: event.target.value })}><option value="">Todas</option><option value="full">XML completo</option><option value="summary">Somente resumo</option><option value="canceled">Cancelada</option></select></label>
+      </div>
+      <button className="xml-button" type="submit" disabled={busy}>Pesquisar</button>
+    </form>
+    {error && <p role="alert" style={{ background: "#fee2e2", color: "#7f1d1d", padding: 12, borderRadius: 8, marginTop: 16 }}>{error}</p>}
+    <section className="xml-card" style={{ marginTop: 18 }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}><h2 style={{ fontSize: 18, fontWeight: 700 }}>Documentos encontrados</h2><button type="button" onClick={() => void downloadZip()} disabled={!selected.length || busy} className="xml-button"><FileArchive size={16} /> Baixar ZIP ({selected.length}/20)</button></div>
+      <div style={{ overflowX: "auto", marginTop: 14 }}><table className="xml-table"><thead><tr><th><input type="checkbox" aria-label="Selecionar página" checked={Boolean(data?.records.length) && selected.length === data?.records.length} onChange={(event) => setSelected(event.target.checked ? (data?.records ?? []).slice(0, 20).map((row) => row.id) : [])} /></th><th>Filial</th><th>NF-e</th><th>Fornecedor</th><th>CNPJ</th><th>Emissão</th><th>Valor</th><th>Situação</th><th>Arquivo</th></tr></thead><tbody>
+        {data?.records.map((row) => <tr key={row.id}><td><input type="checkbox" aria-label={`Selecionar NF-e ${row.invoiceNumber ?? row.accessKey}`} checked={selected.includes(row.id)} onChange={(event) => setSelected((current) => event.target.checked ? current.length < 20 ? [...current, row.id] : current : current.filter((id) => id !== row.id))} /></td><td>{row.branch}</td><td title={row.accessKey}>{row.invoiceNumber ?? "—"}<small style={{ display: "block", maxWidth: 190, overflow: "hidden", textOverflow: "ellipsis" }}>{row.accessKey}</small></td><td>{row.supplierName ?? "—"}</td><td>{row.supplierCnpj ?? "—"}</td><td>{date(row.issueDate)}</td><td>{row.amountCents === null ? "—" : brl.format(row.amountCents / 100)}</td><td>{row.canceled ? "Cancelada" : row.hasFullXml ? "XML completo" : "Somente resumo"}</td><td><a href={`/api/xml-recebidos/download?id=${encodeURIComponent(row.id)}`} className="xml-download"><Download size={14} /> Baixar {row.hasFullXml ? "XML" : "resumo"}</a>{row.eventCount > 0 && <a href={`/api/xml-recebidos/download?id=${encodeURIComponent(row.id)}&kind=event`} className="xml-download" style={{ display: "flex", marginTop: 5 }}>Evento ({row.eventCount})</a>}</td></tr>)}
+        {!data?.records.length && <tr><td colSpan={9} style={{ textAlign: "center", padding: 32 }}>{busy ? "Carregando..." : "Nenhum documento real recebido até agora."}</td></tr>}
+      </tbody></table></div>
+      <div style={{ display: "flex", justifyContent: "flex-end", gap: 12, marginTop: 16 }}><button type="button" disabled={page === 1 || busy} onClick={() => setPage(page - 1)}>Anterior</button><span>Página {page}</span><button type="button" disabled={!data?.hasMore || busy} onClick={() => setPage(page + 1)}>Próxima</button></div>
+    </section>
+    <section className="xml-card" style={{ marginTop: 18 }}><h2 style={{ fontSize: 18, fontWeight: 700 }}>Consulta por filial</h2><div style={{ overflowX: "auto", marginTop: 12 }}><table className="xml-table"><thead><tr><th>Filial</th><th>CNPJ</th><th>Última consulta</th><th>Último NSU</th><th>Próxima consulta permitida</th><th>SEFAZ</th></tr></thead><tbody>{data?.branches.map((branch) => { const cursor = data.cursors.find((item) => item.cnpj === branch.cnpj); return <tr key={branch.code}><td>{branch.code} · {branch.city}</td><td>{branch.cnpj}</td><td>{cursor?.lastCheckedAt ? new Date(cursor.lastCheckedAt).toLocaleString("pt-BR") : "Ainda não consultada"}</td><td>{cursor?.lastNsu ?? "—"}</td><td>{cursor?.nextCheckAt ? new Date(cursor.nextCheckAt).toLocaleString("pt-BR") : "—"}</td><td>{cursor?.lastStatus ?? "—"}</td></tr>; })}</tbody></table></div></section>
+    <section className="xml-card" style={{ marginTop: 18 }}><h2 style={{ fontSize: 18, fontWeight: 700 }}>Histórico de sincronização</h2>{data?.runs.length ? <div style={{ overflowX: "auto", marginTop: 12 }}><table className="xml-table"><thead><tr><th>Data</th><th>Filial</th><th>Código SEFAZ</th><th>Documentos</th><th>Mensagem</th></tr></thead><tbody>{data.runs.map((run, index) => <tr key={`${run.checkedAt}:${index}`}><td>{new Date(run.checkedAt).toLocaleString("pt-BR")}</td><td>{run.branch}</td><td>{run.statusCode}</td><td>{run.documentCount}</td><td>{run.message ?? "—"}</td></tr>)}</tbody></table></div> : <p style={{ marginTop: 12 }}>Ainda não houve consulta real à SEFAZ.</p>}</section>
+    <style jsx>{`.xml-card{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:22px}.xml-button{display:inline-flex;align-items:center;gap:8px;background:#276b4b;color:#fff;border:0;border-radius:8px;padding:10px 15px;font-weight:700;cursor:pointer}.xml-button:disabled{opacity:.5;cursor:default}.xml-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-bottom:16px}.xml-filters label{display:flex;flex-direction:column;gap:5px;font-size:13px;font-weight:600}.xml-filters input,.xml-filters select{width:100%;background:var(--background);color:var(--foreground);border:1px solid var(--border);border-radius:7px;padding:9px}.xml-table{width:100%;border-collapse:collapse;min-width:850px;font-size:13px}.xml-table th,.xml-table td{text-align:left;border-bottom:1px solid var(--border);padding:10px;vertical-align:top}.xml-table th{font-weight:800}.xml-download{display:inline-flex;align-items:center;gap:5px;color:#26764f;font-weight:700;white-space:nowrap}`}</style>
+  </main>;
+}

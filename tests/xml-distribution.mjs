@@ -1,0 +1,25 @@
+import assert from "node:assert/strict";
+import { gzipSync } from "fflate";
+import { parseDistributionResponse } from "../lib/xml-distribution.ts";
+
+const recipient = "21615084000148";
+const key = "43" + "2611" + "21615084009900" + "55" + "001" + "000000001" + "1" + "11111111" + "1";
+assert.equal(key.length, 44);
+const zip = (xml) => Buffer.from(gzipSync(new TextEncoder().encode(xml))).toString("base64");
+const soap = (status, docs = "") => `<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body><nfeDistDFeInteresseResponse><nfeDistDFeInteresseResult><retDistDFeInt><tpAmb>1</tpAmb><cStat>${status}</cStat><xMotivo>Consulta realizada</xMotivo><ultNSU>000000000000002</ultNSU><maxNSU>000000000000002</maxNSU><loteDistDFeInt>${docs}</loteDistDFeInt></retDistDFeInt></nfeDistDFeInteresseResult></nfeDistDFeInteresseResponse></soap:Body></soap:Envelope>`;
+const doc = (nsu, schema, xml) => `<docZip NSU="${nsu}" schema="${schema}">${zip(xml)}</docZip>`;
+const summary = `<resNFe><chNFe>${key}</chNFe><CNPJ>21615084009900</CNPJ><xNome>Fornecedor</xNome><dhEmi>2026-11-19T09:00:00-03:00</dhEmi><vNF>150.25</vNF><cSitNFe>1</cSitNFe></resNFe>`;
+const full = `<nfeProc><NFe><infNFe Id="NFe${key}"><ide><nNF>1</nNF><dhEmi>2026-11-19T09:00:00-03:00</dhEmi></ide><emit><CNPJ>21615084009900</CNPJ><xNome>Fornecedor</xNome></emit><dest><CNPJ>${recipient}</CNPJ></dest><total><ICMSTot><vNF>150.25</vNF></ICMSTot></total></infNFe></NFe><protNFe><infProt><chNFe>${key}</chNFe></infProt></protNFe></nfeProc>`;
+const event = `<procEventoNFe><evento><infEvento><chNFe>${key}</chNFe><tpEvento>110111</tpEvento></infEvento></evento><retEvento><infEvento><cStat>135</cStat></infEvento></retEvento></procEventoNFe>`;
+const result = await parseDistributionResponse(soap("138", doc("000000000000001", "resNFe_v1.01.xsd", summary) + doc("000000000000002", "procNFe_v4.00.xsd", full)), recipient);
+assert.equal(result.documents.length, 2);
+assert.equal(result.documents[0].kind, "summary");
+assert.equal(result.documents[0].amountCents, 15025);
+assert.equal(result.documents[1].kind, "full");
+assert.equal(result.documents[1].invoiceNumber, "1");
+assert.equal((await parseDistributionResponse(soap("138", doc("000000000000002", "procEventoNFe_v1.00.xsd", event)), recipient)).documents[0].canceled, true);
+assert.equal((await parseDistributionResponse(soap("137"), recipient)).documents.length, 0);
+const limited = await parseDistributionResponse(soap("656").replace("<ultNSU>000000000000002</ultNSU><maxNSU>000000000000002</maxNSU>", ""), recipient, "000000000000010");
+assert.equal(limited.lastNsu, "000000000000010");
+await assert.rejects(() => parseDistributionResponse(soap("138", doc("000000000000002", "procNFe_v4.00.xsd", full.replace(recipient, "00000000000000"))), recipient), /outro destinatário/);
+console.log("Parser da distribuição NF-e: resumo, XML completo, cancelamento e destinatário conferidos.");
