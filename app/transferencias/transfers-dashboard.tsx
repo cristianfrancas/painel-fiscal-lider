@@ -17,7 +17,7 @@ type DanfePreview = { id: string; file: Blob };
 const initialFilters: Filters = { from: "", to: "", origin: "", destination: "", uf: "", nf: "", key: "", cfop: "", status: "", days: "" };
 const money = (cents: number) => (cents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const dateLabel = (value: string | null) => value ? `${value.slice(8, 10)}/${value.slice(5, 7)}/${value.slice(0, 4)}` : "—";
-const branchLabel = (branch: TransferBranch | undefined) => branch ? `${branch.code} · ${branch.city}/${branch.uf}` : "Não identificado";
+const branchLabel = (branch: TransferBranch | undefined) => branch ? `${branch.code} · ${branch.code === "0101" ? "Matriz" : branch.city}/${branch.uf}` : "Não identificado";
 function downloadDanfeFile(file: Blob, invoice: string) {
   const url = URL.createObjectURL(file);
   const anchor = document.createElement("a");
