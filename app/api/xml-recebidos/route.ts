@@ -43,7 +43,7 @@ export async function GET(request: Request): Promise<Response> {
       getTransferConfig(),
     ]);
     return Response.json({ records: records.results.slice(0, 50), hasMore: records.results.length > 50,
-      branches: config.branches.filter((item) => item.active).map(({ code, city, uf, cnpj }) => ({ code, city, uf, cnpj })),
+      branches: config.branches.filter((item) => item.active).map(({ code, city, uf, cnpj }) => ({ code, city, uf, cnpj, displayName: code === "0101" ? "Matriz" : city })),
       cursors: cursors.results, runs: runs.results, syncConfigured: Boolean(env.XML_COLLECTOR_TOKEN), owner: actor.owner,
     }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {

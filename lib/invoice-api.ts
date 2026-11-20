@@ -7,6 +7,9 @@ export type InvoiceHeader = {
   accessKey: string; totalValue: number; deleted: boolean; cancelDate?: string;
   supplierTaxId?: string; customerTaxId?: string;
 };
+export type Sf1Header = InvoiceHeader & {
+  supplierName?: string; classified: boolean; itemCount: number; preInvoiceItems: number;
+};
 type InvoiceResponse<T = InvoiceHeader> = { apiVersion: string; data: T[] };
 type InvoicePage<T = InvoiceHeader> = { data: T[]; meta: { apiVersion: string; branch?: string; page: number; pageSize: number; totalItems: number; totalPages: number; view: string } };
 type Sf2OrderItem = { branch: string; invoice: string; series: string; issueDate: string; salesOrder: string;
@@ -65,6 +68,32 @@ export async function findInvoice(base: string, kind: InvoiceKind, branch: strin
   return result.data.map(({ branch: code, invoice: number, series: invoiceSeries, issueDate, entryDate, accessKey, totalValue,
     deleted, cancelDate, supplierTaxId, customerTaxId }) => ({ branch: code, invoice: number, series: invoiceSeries, issueDate,
     entryDate, accessKey, totalValue, deleted, cancelDate, supplierTaxId, customerTaxId }));
+}
+
+export async function listSf1HeadersPage(base: string, branch: string, from: string, to: string, page: number,
+  credentials: FiscalBookCredentials, fetcher: typeof fetch = fetch): Promise<{ records: Sf1Header[]; totalPages: number; totalItems: number }> {
+  if (!/^20\d{2}-\d{2}-\d{2}$/.test(from) || !/^20\d{2}-\d{2}-\d{2}$/.test(to) || from > to ||
+    !Number.isSafeInteger(page) || page < 1 || page > 100) throw new Error("Período ou página inválidos.");
+  const url = invoiceBase(base, "sf1", branch);
+  url.searchParams.set("VIEW", "HEADERS");
+  url.searchParams.set("DATEFIELD", "ISSUE");
+  url.searchParams.set("DATEFROM", from.replaceAll("-", ""));
+  url.searchParams.set("DATETO", to.replaceAll("-", ""));
+  url.searchParams.set("DELETED", "N");
+  url.searchParams.set("PAGE", String(page));
+  url.searchParams.set("PAGESIZE", "200");
+  const result = await readResponse(url, credentials, fetcher) as InvoicePage<Sf1Header> | null;
+  if (!result || !Array.isArray(result.data) || !result.meta || result.meta.apiVersion !== "1.0.0" ||
+    result.meta.view !== "HEADERS" || ("dateField" in result.meta && result.meta.dateField !== "ISSUE") ||
+    result.meta.page !== page || result.meta.pageSize !== 200 ||
+    !Number.isSafeInteger(result.meta.totalPages) || result.meta.totalPages < 0 || result.meta.totalPages > 100 ||
+    !Number.isSafeInteger(result.meta.totalItems) || result.data.length > 200 ||
+    result.data.some((row) => !validHeader(row, branch) || typeof row.issueDate !== "string" ||
+      typeof row.classified !== "boolean" || !Number.isSafeInteger(row.itemCount) || row.itemCount < 0 ||
+      !Number.isSafeInteger(row.preInvoiceItems) || row.preInvoiceItems < 0)) {
+    throw new Error(`Resposta SF1 inválida para a filial ${branch}, página ${page}.`);
+  }
+  return { records: result.data.filter((row) => !row.deleted), totalPages: result.meta.totalPages, totalItems: result.meta.totalItems };
 }
 
 export async function findInvoiceOrders(base: string, branch: string, invoice: string,
