@@ -21,6 +21,8 @@
 # misc
 .DS_Store
 *.pem
+*.pfx
+*.p12
 
 # debug
 npm-debug.log*
@@ -39,6 +41,7 @@ next-env.d.ts
 tsconfig.tsbuildinfo
 /dist/
 /.wrangler/
+**/.wrangler/
 # Checkout-local execution profile and tool state; never publish them.
 /.sites-runtime/
 /.agents/

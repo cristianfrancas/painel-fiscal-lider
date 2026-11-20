@@ -134,8 +134,12 @@ export async function parseDistributionResponse(soapXml: string, recipientCnpj: 
   const statusCode = field(response.cStat);
   if (!["137", "138", "656"].includes(statusCode)) throw new Error(`SEFAZ retornou ${statusCode || "resposta inválida"}: ${field(response.xMotivo).slice(0, 180)}`);
   if (field(response.tpAmb) !== "1") throw new Error("A resposta não é do ambiente de produção da SEFAZ.");
-  const lastNsu = normalizeNsu(statusCode === "656" && !response.ultNSU ? requestNsu : response.ultNSU);
-  const maxNsu = normalizeNsu(statusCode === "656" && !response.maxNSU ? lastNsu : response.maxNSU);
+  // A rejeição 656 não confirma um novo cursor; algumas respostas trazem ultNSU
+  // maior que maxNSU. Preserve a posição solicitada e aguarde antes de repetir.
+  if (statusCode === "656") return { statusCode, message: field(response.xMotivo).slice(0, 180),
+    lastNsu: normalizeNsu(requestNsu), maxNsu: normalizeNsu(requestNsu), documents: [], ignoredCount: 0 };
+  const lastNsu = normalizeNsu(response.ultNSU);
+  const maxNsu = normalizeNsu(response.maxNSU);
   const docZip = asObject(response.loteDistDFeInt).docZip;
   const zipped = docZip === undefined ? [] : Array.isArray(docZip) ? docZip : [docZip];
   if (zipped.length > 50) throw new Error("A resposta trouxe documentos demais.");

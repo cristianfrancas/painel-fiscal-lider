@@ -1,14 +1,21 @@
-# Conector da distribuição NF-e
+# XML Recebidos: conector SEFAZ
 
-Este conector é separado do Painel Fiscal. O Painel não pode apresentar o certificado de cliente em suas chamadas de saída com a configuração atual. O conector usa o certificado A1 somente no servidor da conta de nuvem responsável pela tarefa agendada e envia as respostas reais ao endpoint protegido do Painel. Não realiza manifestação de destinatário.
+O Painel Fiscal recebe documentos reais do NFeDistribuicaoDFe por este Worker separado. O certificado A1 fica no cofre de certificados mTLS da conta Cloudflare da Líder; a senha do PFX não é armazenada no Painel, no Worker ou no repositório. Não há manifestação automática do destinatário nem escrituração no Protheus.
 
-## Para ativar
+## Configuração atual
 
-1. Criar uma conta Cloudflare sob controle da Líder e um Worker para este código, com cron a cada hora (`0 * * * *`). Confirmar os limites do plano gratuito antes da ativação e monitorar consumo.
-2. Converter o A1 localmente, em ambiente protegido, de PFX/P12 para certificado e chave PEM; enviar ambos pelo Wrangler diretamente à conta Cloudflare como **mTLS certificate**. Remover os PEM temporários com o procedimento seguro da TI. O certificado e a senha não passam pelo chat, navegador ou repositório.
-3. Vincular o certificado mTLS ao Worker como `NFE_CERT`. Definir `PANEL_URL` como a URL HTTPS pública do Painel. Criar um token aleatório longo e igual em dois segredos: `COLLECTOR_TOKEN` no Worker e `XML_COLLECTOR_TOKEN` no ambiente do Painel. Não colocar token no código.
-4. Aplicar a migração `0033_young_wonder_man.sql` no banco do Painel antes da primeira sincronização. Fazer teste controlado com uma filial e conferir resposta `137` ou `138`, cursor NSU e XML gravado. Só depois ativar o cron para todas.
+- Worker `lider-nfe-distribuicao`, com agendamento `0 * * * *` (horário UTC).
+- `wrangler.jsonc` vincula o certificado como `NFE_CERT` e aponta para o Painel por HTTPS.
+- O segredo `COLLECTOR_TOKEN` do Worker corresponde ao segredo `XML_COLLECTOR_TOKEN` do Painel. Ambos são guardados nas respectivas plataformas, fora do código.
+- O certificado A1 instalado vence em 12/11/2027. Planeje a renovação antes dessa data.
+- A migração `0033_young_wonder_man.sql` já foi aplicada. O Painel guarda um NSU por CNPJ, as consultas e os XML recebidos.
 
-O conector consulta uma página por CNPJ por ciclo. O Painel controla um NSU separado por filial, evita consulta durante a espera de 65 minutos após fim de lote/rejeição 656 e registra cada consulta. Outras aplicações que consultem os mesmos CNPJs também podem interferir no limite da SEFAZ; coordenar com a TI.
+Cada execução consulta uma página por filial apta. Quando a SEFAZ informa fim do lote ou consumo indevido, o Painel impede nova consulta dessa filial por 65 minutos. O início com NSU zero recupera apenas o período disponibilizado pela SEFAZ, normalmente os últimos três meses. XML completo depende da disponibilidade para o destinatário; a versão inicial não manifesta notas para obtê-lo.
 
-Sem a configuração do certificado e dos dois segredos, a área do Painel pode ser consultada, mas não recebe dados da SEFAZ.
+## Renovar o certificado
+
+Use `upload-certificate.ps1` localmente com o caminho do novo PFX. A senha é digitada na janela local, e os arquivos PEM temporários são apagados após o envio. Depois, substitua o `certificate_id` em `wrangler.jsonc` pelo novo ID retornado por `pnpm exec wrangler mtls-certificate list` e publique o Worker com `pnpm exec wrangler deploy --config integrations/nfe-distribuicao/wrangler.jsonc` a partir da raiz do site. Nunca coloque PFX, senha ou PEM no repositório.
+
+## Diagnóstico
+
+Consulte `received_xml_sync_runs` e `received_xml_cursors` no banco do Painel para conferir status, NSU e data da última consulta. Para falhas no Worker, use `pnpm exec wrangler tail lider-nfe-distribuicao --format pretty`. O endpoint público do Worker responde 404; a sincronização ocorre somente pelo agendamento.

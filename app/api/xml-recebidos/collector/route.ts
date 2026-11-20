@@ -38,12 +38,13 @@ export async function POST(request: Request): Promise<Response> {
     const config = await getTransferConfig();
     const branch = config.branches.find((item) => item.active && item.code === body.branch && /^\d{14}$/.test(item.cnpj));
     if (!config.storageAvailable || !branch) return new Response(null, { status: 400 });
-    const existing = await env.DB.prepare("SELECT last_nsu AS lastNsu, next_check_at AS nextCheckAt FROM received_xml_cursors WHERE cnpj = ?").bind(branch.cnpj).first<{ lastNsu: string; nextCheckAt: string | null }>();
+    const existing = await env.DB.prepare("SELECT last_nsu AS lastNsu, max_nsu AS maxNsu, next_check_at AS nextCheckAt FROM received_xml_cursors WHERE cnpj = ?").bind(branch.cnpj).first<{ lastNsu: string; maxNsu: string; nextCheckAt: string | null }>();
     if ((existing?.lastNsu ?? zero) !== body.requestNsu) return Response.json({ error: "Cursor NSU alterado; consulte novamente." }, { status: 409 });
     const now = new Date();
     if (existing?.nextCheckAt && existing.nextCheckAt > now.toISOString()) return Response.json({ error: "Aguarde o intervalo de consulta da SEFAZ." }, { status: 429 });
     const result = await parseDistributionResponse(body.soapXml, branch.cnpj, body.requestNsu);
     if (result.lastNsu < body.requestNsu || result.maxNsu < result.lastNsu || result.documents.some((doc) => doc.nsu <= String(body.requestNsu))) throw new Error("Sequência NSU inválida.");
+    const maxNsu = result.statusCode === "656" ? (existing?.maxNsu ?? result.maxNsu) : result.maxNsu;
     const timestamp = now.toISOString();
     const nextCheckAt = result.statusCode === "656" || result.statusCode === "137" || result.lastNsu === result.maxNsu
       ? new Date(now.getTime() + 65 * 60_000).toISOString() : null;
@@ -63,9 +64,9 @@ export async function POST(request: Request): Promise<Response> {
           .bind(`${branch.code}:${doc.nsu}`, invoiceId, branch.code, branch.cnpj, doc.nsu, doc.accessKey, doc.kind, doc.schema, objectKey, timestamp));
       }
       statements.push(env.DB.prepare("INSERT INTO received_xml_cursors (cnpj, branch, last_nsu, max_nsu, last_checked_at, next_check_at, last_status, last_error) VALUES (?, ?, ?, ?, ?, ?, ?, NULL) ON CONFLICT(cnpj) DO UPDATE SET last_nsu=excluded.last_nsu, max_nsu=excluded.max_nsu, last_checked_at=excluded.last_checked_at, next_check_at=excluded.next_check_at, last_status=excluded.last_status, last_error=NULL")
-        .bind(branch.cnpj, branch.code, result.lastNsu, result.maxNsu, timestamp, nextCheckAt, result.statusCode));
+        .bind(branch.cnpj, branch.code, result.lastNsu, maxNsu, timestamp, nextCheckAt, result.statusCode));
       statements.push(env.DB.prepare("INSERT INTO received_xml_sync_runs (id, branch, cnpj, request_nsu, returned_nsu, max_nsu, status_code, document_count, checked_at, message) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-        .bind(crypto.randomUUID(), branch.code, branch.cnpj, body.requestNsu, result.lastNsu, result.maxNsu, result.statusCode, result.documents.length, timestamp, result.message));
+        .bind(crypto.randomUUID(), branch.code, branch.cnpj, body.requestNsu, result.lastNsu, maxNsu, result.statusCode, result.documents.length, timestamp, result.message));
       await env.DB.batch(statements);
     } catch (error) {
       await Promise.all(uploaded.map((key) => env.BUCKET!.delete(key).catch(() => undefined)));
