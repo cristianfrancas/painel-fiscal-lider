@@ -35,9 +35,10 @@ function auth(credentials: FiscalBookCredentials): string {
   return `Basic ${btoa(binary)}`;
 }
 
-async function readApi<T>(url: URL, authorization: string): Promise<T> {
+async function readApi<T>(url: URL, authorization: string, notFoundMessage?: string): Promise<T> {
   const response = await fetch(url, { method: "GET", headers: { Accept: "application/json", Authorization: authorization },
     cache: "no-store", redirect: "manual", signal: AbortSignal.timeout(30_000) });
+  if (response.status === 404 && notFoundMessage) throw new Error(notFoundMessage);
   if (!response.ok) throw new Error(`Protheus não respondeu à consulta (HTTP ${response.status}).`);
   const data = await response.json() as T;
   if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("Resposta incompleta do Protheus.");
@@ -53,14 +54,14 @@ export async function analyzeOrderDifal(branch: string, number: string) {
   const base = apiBase(branch);
   const orderUrl = new URL(base);
   orderUrl.pathname += `/API_V2_SO/api/v2/sales-orders/${number}`;
-  const order = await readApi<ApiOrder>(orderUrl, authorization);
+  const order = await readApi<ApiOrder>(orderUrl, authorization, `Pedido ${number} não localizado na filial ${branch}.`);
   if (!order.number || !order.customerCode || !order.customerStore || !Array.isArray(order.items) || !order.items.length ||
     order.items.length > 150 || order.items.some((item) => !item.item || !item.productCode || !Number.isFinite(item.total) || Number(item.total) < 0))
     throw new Error("O pedido não trouxe cliente, itens ou valores válidos.");
 
   const customerUrl = new URL(base);
   customerUrl.pathname += `/API_V2_CUSTOMERS/api/v2/customers/${encodeURIComponent(order.customerCode)}/${encodeURIComponent(order.customerStore)}`;
-  const customer = await readApi<ApiCustomer>(customerUrl, authorization);
+  const customer = await readApi<ApiCustomer>(customerUrl, authorization, "Cliente do pedido não localizado no Protheus.");
   if (typeof customer.icmsTaxpayer !== "string") throw new Error("O cadastro do cliente não trouxe a condição de contribuinte.");
   const destinationState = (order.deliveryAddress?.state || order.customerState || customer.state || "").trim().toUpperCase();
   const originState = branchStates[branch];
