@@ -4,7 +4,7 @@ O Painel Fiscal recebe documentos reais do NFeDistribuicaoDFe por este Worker se
 
 ## Configuração atual
 
-- Worker `lider-nfe-distribuicao`, com agendamento `0 * * * *` (horário UTC).
+- Worker `lider-nfe-distribuicao`, com agendamento `45 * * * *` (horário UTC).
 - `wrangler.jsonc` vincula o certificado como `NFE_CERT` e aponta para o Painel por HTTPS.
 - O segredo `COLLECTOR_TOKEN` do Worker corresponde ao segredo `XML_COLLECTOR_TOKEN` do Painel. Ambos são guardados nas respectivas plataformas, fora do código.
 - O certificado A1 instalado vence em 12/11/2027. Planeje a renovação antes dessa data.
