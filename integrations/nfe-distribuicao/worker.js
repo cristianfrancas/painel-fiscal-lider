@@ -8,6 +8,15 @@ function envelope(cnpj, nsu) {
   return `<?xml version="1.0" encoding="UTF-8"?><soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body><nfeDistDFeInteresse xmlns="http://www.portalfiscal.inf.br/nfe/wsdl/NFeDistribuicaoDFe"><nfeDadosMsg xmlns="http://www.portalfiscal.inf.br/nfe/wsdl/NFeDistribuicaoDFe"><distDFeInt xmlns="http://www.portalfiscal.inf.br/nfe" versao="1.01"><tpAmb>1</tpAmb><CNPJ>${cnpj}</CNPJ><distNSU><ultNSU>${nsu}</ultNSU></distNSU></distDFeInt></nfeDadosMsg></nfeDistDFeInteresse></soap:Body></soap:Envelope>`;
 }
 
+async function recordAttempt(base, headers, claim, stage, details = {}) {
+  if (!claim.attemptId) return;
+  const response = await fetch(new URL("/api/xml-recebidos/collector", base), {
+    method: "PATCH", headers: { ...headers, "Content-Type": "application/json" },
+    body: JSON.stringify({ branch: claim.branch, lease: claim.lease, attemptId: claim.attemptId, stage, ...details }),
+  });
+  if (!response.ok) throw new Error(`Painel recusou auditoria ${stage}: HTTP ${response.status}`);
+}
+
 async function sync(env, requestedBranch) {
   if (!env.NFE_CERT || !env.COLLECTOR_TOKEN || !env.PANEL_URL) throw new Error("Conector sem certificado, token ou URL do painel");
   const base = new URL(env.PANEL_URL);
@@ -28,6 +37,7 @@ async function sync(env, requestedBranch) {
       skipped++; results.push({ branch: branch.branch, status: "cooldown", nextCheckAt: branch.nextCheckAt }); continue;
     }
     let claim;
+    let responseDetails = {};
     try {
       const locked = await fetch(new URL("/api/xml-recebidos/collector", base), { method: "PUT", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify({ branch: branch.branch }) });
       if (locked.status === 409 || locked.status === 429) {
@@ -38,8 +48,13 @@ async function sync(env, requestedBranch) {
       const response = await env.NFE_CERT.fetch(new Request(sefazUrl, { method: "POST", headers: {
         "Content-Type": "text/xml; charset=utf-8", SOAPAction: soapAction,
       }, body: envelope(claim.cnpj, claim.lastNsu) }));
-      if (!response.ok) throw new Error(`SEFAZ HTTP ${response.status}`);
+      responseDetails = { httpStatus: response.status };
       const soapXml = await response.text();
+      const field = (tag) => soapXml.match(new RegExp(`<${tag}>([^<]*)</${tag}>`))?.[1];
+      const sefazStatus = field("cStat"), responseNsu = field("ultNSU"), maxNsu = field("maxNSU");
+      responseDetails = { ...responseDetails, ...(sefazStatus && /^\d{3}$/.test(sefazStatus) ? { sefazStatus } : {}), ...(responseNsu && /^\d{15}$/.test(responseNsu) ? { responseNsu } : {}), ...(maxNsu && /^\d{15}$/.test(maxNsu) ? { maxNsu } : {}) };
+      await recordAttempt(base, headers, claim, "response", responseDetails).catch((error) => console.error(`Falha ao auditar resposta ${branch.branch}:`, error));
+      if (!response.ok) throw new Error(`SEFAZ HTTP ${response.status}`);
       if (soapXml.length > 12_000_000) throw new Error("Resposta da SEFAZ acima de 12 MB");
       const stored = await fetch(new URL("/api/xml-recebidos/collector", base), { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify({ branch: claim.branch, requestNsu: claim.lastNsu, soapXml }) });
       if (!stored.ok) {
@@ -49,8 +64,12 @@ async function sync(env, requestedBranch) {
         throw new Error(`Painel recusou lote: HTTP ${stored.status}: ${(await stored.text()).slice(0, 200)}`);
       }
       const saved = await stored.json();
+      await recordAttempt(base, headers, claim, "saved", responseDetails).catch((error) => console.error(`Falha ao auditar gravação ${branch.branch}:`, error));
       success++; results.push({ branch: branch.branch, status: saved.statusCode, documents: saved.documents, message: saved.message, nextCheckAt: saved.nextCheckAt });
-    } catch (error) { failures++; results.push({ branch: branch.branch, status: "error", message: error instanceof Error ? error.message : "Falha na consulta" }); console.error(`Falha na filial ${branch.branch}:`, error); }
+    } catch (error) {
+      if (claim) await recordAttempt(base, headers, claim, "error", { ...responseDetails, error: error instanceof Error ? error.message : "Falha na consulta" }).catch((auditError) => console.error(`Falha ao auditar erro ${branch.branch}:`, auditError));
+      failures++; results.push({ branch: branch.branch, status: "error", message: error instanceof Error ? error.message : "Falha na consulta" }); console.error(`Falha na filial ${branch.branch}:`, error);
+    }
     finally {
       if (claim?.lease) await fetch(new URL("/api/xml-recebidos/collector", base), { method: "DELETE", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify({ cnpj: claim.cnpj, lease: claim.lease }) }).catch((error) => console.error(`Falha ao liberar filial ${branch.branch}:`, error));
     }

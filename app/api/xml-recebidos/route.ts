@@ -39,7 +39,7 @@ export async function GET(request: Request): Promise<Response> {
     const [records, cursors, runs, config] = await Promise.all([
       env.DB.prepare(sql).bind(...binds, (page - 1) * 50).all(),
       env.DB.prepare("SELECT cnpj, branch, last_nsu AS lastNsu, max_nsu AS maxNsu, last_checked_at AS lastCheckedAt, next_check_at AS nextCheckAt, last_status AS lastStatus, last_error AS lastError FROM received_xml_cursors ORDER BY branch").all(),
-      env.DB.prepare("SELECT branch, cnpj, status_code AS statusCode, document_count AS documentCount, checked_at AS checkedAt, message FROM received_xml_sync_runs ORDER BY checked_at DESC LIMIT 30").all(),
+      env.DB.prepare("SELECT branch, cnpj, status_code AS statusCode, document_count AS documentCount, checked_at AS checkedAt, message FROM received_xml_sync_runs WHERE status_code NOT LIKE 'AUDIT_%' ORDER BY checked_at DESC LIMIT 30").all(),
       getTransferConfig(),
     ]);
     return Response.json({ records: records.results.slice(0, 50), hasMore: records.results.length > 50,

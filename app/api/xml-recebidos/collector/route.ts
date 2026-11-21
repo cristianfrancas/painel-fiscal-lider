@@ -49,7 +49,37 @@ export async function PUT(request: Request): Promise<Response> {
     await env.DB.prepare("DELETE FROM site_state WHERE key = ? AND value = ?").bind(key, lease).run();
     return Response.json({ error: "Aguarde o intervalo de consulta da SEFAZ.", nextCheckAt: cursor.nextCheckAt }, { status: 429 });
   }
-  return Response.json({ branch: branch.code, cnpj: branch.cnpj, lastNsu: cursor?.lastNsu ?? zero, lease });
+  const attemptId = crypto.randomUUID();
+  const lastNsu = cursor?.lastNsu ?? zero;
+  try {
+    await env.DB.prepare("INSERT INTO received_xml_sync_runs (id, branch, cnpj, request_nsu, returned_nsu, max_nsu, status_code, document_count, checked_at, message) VALUES (?, ?, ?, ?, NULL, NULL, 'AUDIT_START', 0, ?, ?)")
+      .bind(attemptId, branch.code, branch.cnpj, lastNsu, now.toISOString(), JSON.stringify({ stage: "authorized" })).run();
+  } catch (error) {
+    await env.DB.prepare("DELETE FROM site_state WHERE key = ? AND value = ?").bind(key, lease).run();
+    throw error;
+  }
+  return Response.json({ branch: branch.code, cnpj: branch.cnpj, lastNsu, lease, attemptId });
+}
+
+// Registra a resposta antes de tentar processar e salvar os XMLs. Uma resposta
+// sem o registro final revela uma falha do próprio conector, sem expor XML ou certificado.
+export async function PATCH(request: Request): Promise<Response> {
+  if (!await authorized(request)) return new Response(null, { status: 401 });
+  if (!env.DB) return new Response(null, { status: 503 });
+  const body = await request.json().catch(() => null) as { branch?: unknown; lease?: unknown; attemptId?: unknown; stage?: unknown; httpStatus?: unknown; sefazStatus?: unknown; responseNsu?: unknown; maxNsu?: unknown; error?: unknown } | null;
+  if (!body || typeof body.branch !== "string" || !/^\d{4}$/.test(body.branch) || typeof body.lease !== "string" || typeof body.attemptId !== "string" || !/^[0-9a-f-]{36}$/i.test(body.attemptId) || !["response", "saved", "error"].includes(String(body.stage))) return new Response(null, { status: 400 });
+  if (body.httpStatus !== undefined && (!Number.isInteger(body.httpStatus) || Number(body.httpStatus) < 100 || Number(body.httpStatus) > 599)) return new Response(null, { status: 400 });
+  for (const value of [body.responseNsu, body.maxNsu]) if (value !== undefined && (typeof value !== "string" || !/^\d{15}$/.test(value))) return new Response(null, { status: 400 });
+  if (body.sefazStatus !== undefined && (typeof body.sefazStatus !== "string" || !/^\d{3}$/.test(body.sefazStatus))) return new Response(null, { status: 400 });
+  const attempt = await env.DB.prepare("SELECT cnpj FROM received_xml_sync_runs WHERE id = ? AND branch = ? AND status_code LIKE 'AUDIT_%'").bind(body.attemptId, body.branch).first<{ cnpj: string }>();
+  if (!attempt) return new Response(null, { status: 404 });
+  const currentLease = await env.DB.prepare("SELECT value FROM site_state WHERE key = ?").bind(`xml_sync_lease:${attempt.cnpj}`).first<{ value: string }>();
+  if (currentLease?.value !== body.lease) return new Response(null, { status: 409 });
+  const code = body.stage === "response" ? "AUDIT_REPLY" : body.stage === "saved" ? "AUDIT_SAVED" : "AUDIT_ERROR";
+  const message = JSON.stringify({ stage: body.stage, httpStatus: body.httpStatus, sefazStatus: body.sefazStatus, error: typeof body.error === "string" ? body.error.slice(0, 160) : undefined });
+  await env.DB.prepare("UPDATE received_xml_sync_runs SET status_code = ?, returned_nsu = COALESCE(?, returned_nsu), max_nsu = COALESCE(?, max_nsu), message = ? WHERE id = ? AND branch = ? AND status_code LIKE 'AUDIT_%'")
+    .bind(code, body.responseNsu ?? null, body.maxNsu ?? null, message, body.attemptId, body.branch).run();
+  return Response.json({ ok: true });
 }
 
 export async function DELETE(request: Request): Promise<Response> {
