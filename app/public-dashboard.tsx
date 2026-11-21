@@ -272,7 +272,7 @@ export function PublicDashboard({ data, records, exclusions, storageAvailable, i
           <div className="flex items-center gap-3">
             <div className="brand-logo"><img src="/lider-logo.png" alt="Líder Construção a seco" /></div>
             <div>
-              <h1 className="brand-title">Cancelamentos</h1>
+              <h1 className="brand-title">Painel Líder</h1>
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-3">

@@ -185,7 +185,7 @@ export function CommercialDashboard({ userEmail, branches }: { userEmail: string
 
   return <div className="commercial-page">
     <header className="commercial-header"><div className="commercial-brand"><img src="/lider-logo.png" alt="Líder" /><div><small>RELACIONAMENTO E OPORTUNIDADES</small><h1>CRM Comercial</h1></div></div>
-      <nav><a href="/"><ArrowLeft size={16} /> Início</a><a href="/crm">CRM Gerencial</a><a href="/admin">Administração</a></nav></header>
+      <nav><a href="/"><ArrowLeft size={16} /> Painel</a><a href="/fiscal">Apuração Fiscal</a><a href="/transferencias">Transferências</a><a href="/toolbox">Toolbox</a><a href="/crm">CRM Gerencial</a><a href="/pedido-nf">Pedido ↔ NF</a><a href="/xml-recebidos">XML Recebidos</a><a href="/difal">Simular DIFAL</a><a href="/admin">Administração</a></nav></header>
     <main className="commercial-main">
       <section className="commercial-hero"><div><span className="commercial-kicker">ACESSO EXCLUSIVO · {userEmail}</span><h2>Oportunidades que merecem uma conversa.</h2>
         <p>Consulte o movimento de cada filial no Protheus e registre seus contatos e próximos passos. Esta área não altera pedidos, clientes ou o CRM Gerencial.</p></div>
