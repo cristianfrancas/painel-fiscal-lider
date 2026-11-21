@@ -11,7 +11,7 @@ import type { InvoiceHeader, InvoiceKind } from "@/lib/invoice-api";
 import { createTransferWorkbook } from "@/lib/transfer-xlsx";
 import type { PDFDocumentLoadingTask, RenderTask } from "pdfjs-dist";
 
-type Props = { data: TransferData; exclusions: TransferExclusion[]; isOwner: boolean; canAccessFiscal: boolean; canAccessToolbox: boolean; canAccessCrm: boolean; canAccessOrderInvoice: boolean; userEmail: string; signOutPath: string };
+type Props = { data: TransferData; exclusions: TransferExclusion[]; isOwner: boolean; canAccessFiscal: boolean; canAccessToolbox: boolean; canAccessCrm: boolean; canAccessOrderInvoice: boolean; canAccessXml: boolean; userEmail: string; signOutPath: string };
 type Filters = { from: string; to: string; origin: string; destination: string; uf: string; nf: string; key: string; cfop: string; status: string; days: string };
 type DanfePreview = { id: string; file: Blob };
 const initialFilters: Filters = { from: "", to: "", origin: "", destination: "", uf: "", nf: "", key: "", cfop: "", status: "", days: "" };
@@ -41,7 +41,7 @@ function todayBrazil(): string {
   return `${values.year}-${values.month}-${values.day}`;
 }
 
-export function TransfersDashboard({ data, exclusions, isOwner, canAccessFiscal, canAccessToolbox, canAccessCrm, canAccessOrderInvoice, userEmail, signOutPath }: Props) {
+export function TransfersDashboard({ data, exclusions, isOwner, canAccessFiscal, canAccessToolbox, canAccessCrm, canAccessOrderInvoice, canAccessXml, userEmail, signOutPath }: Props) {
   const router = useRouter();
   const [day, setDay] = useState(todayBrazil);
   const [filters, setFilters] = useState<Filters>(initialFilters);
@@ -187,7 +187,7 @@ export function TransfersDashboard({ data, exclusions, isOwner, canAccessFiscal,
   return <div className="min-h-screen bg-[var(--background)]">
     <header className="site-header"><div className="site-container flex min-h-[76px] flex-wrap items-center justify-between gap-4 py-3">
       <div className="flex items-center gap-3"><div className="brand-logo"><img src="/lider-logo.png" alt="Líder Construção a seco" /></div><h1 className="brand-title">TRANSFERÊNCIAS</h1></div>
-      <nav className="flex flex-wrap items-center gap-3" aria-label="Menu principal"><span className="header-date">{userEmail}</span><a href="/" className="admin-link">Cancelamentos</a>{canAccessFiscal && <a href="/fiscal" className="admin-link">Apuração Fiscal</a>}<a href="/transferencias" className="admin-link" aria-current="page">Transferências</a>{canAccessToolbox && <a href="/toolbox" className="admin-link">TOOLBOX</a>}{canAccessCrm && <a href="/crm" className="admin-link">CRM</a>}{canAccessOrderInvoice && <a href="/pedido-nf" className="admin-link">Pedido ↔ NF</a>}{isOwner && <a href="/admin" className="admin-link"><LockKeyhole size={15} /> Administração</a>}{isOwner ? <a href={signOutPath} target="_top" className="admin-link">Sair</a> : <button type="button" className="admin-link" disabled={signingOut} onClick={() => void signOutViewer()}>{signingOut ? "Saindo…" : "Sair"}</button>}</nav>
+      <nav className="flex flex-wrap items-center gap-3" aria-label="Menu principal"><span className="header-date">{userEmail}</span><a href="/" className="admin-link">Painel</a>{canAccessFiscal && <a href="/fiscal" className="admin-link">Apuração Fiscal</a>}<a href="/transferencias" className="admin-link" aria-current="page">Transferências</a>{canAccessToolbox && <a href="/toolbox" className="admin-link">TOOLBOX</a>}{canAccessCrm && <a href="/crm" className="admin-link">CRM</a>}{canAccessOrderInvoice && <a href="/pedido-nf" className="admin-link">Pedido ↔ NF</a>}{canAccessXml && <a href="/xml-recebidos" className="admin-link">XML Recebidos</a>}{isOwner && <a href="/crm-comercial" className="admin-link">CRM Comercial</a>}{isOwner && <a href="/difal" className="admin-link">Simular DIFAL</a>}{isOwner && <a href="/admin" className="admin-link"><LockKeyhole size={15} /> Administração</a>}{isOwner ? <a href={signOutPath} target="_top" className="admin-link">Sair</a> : <button type="button" className="admin-link" disabled={signingOut} onClick={() => void signOutViewer()}>{signingOut ? "Saindo…" : "Sair"}</button>}</nav>
     </div></header>
     <main className="site-container space-y-5 pb-16 pt-7">
       <div><p className="section-eyebrow">CONTROLE ENTRE FILIAIS</p><h2 className="page-title">Transferências</h2><p className="toolbox-muted mt-1">Saídas e entradas conciliadas pela chave da NF-e na SFT já importada pelo ADM. Prazo: 5 dias corridos após a saída; quando essa data não existe na SFT, usamos a emissão.</p></div>

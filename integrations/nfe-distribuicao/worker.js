@@ -8,7 +8,7 @@ function envelope(cnpj, nsu) {
   return `<?xml version="1.0" encoding="UTF-8"?><soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body><nfeDistDFeInteresse xmlns="http://www.portalfiscal.inf.br/nfe/wsdl/NFeDistribuicaoDFe"><nfeDadosMsg xmlns="http://www.portalfiscal.inf.br/nfe/wsdl/NFeDistribuicaoDFe"><distDFeInt xmlns="http://www.portalfiscal.inf.br/nfe" versao="1.01"><tpAmb>1</tpAmb><CNPJ>${cnpj}</CNPJ><distNSU><ultNSU>${nsu}</ultNSU></distNSU></distDFeInt></nfeDadosMsg></nfeDistDFeInteresse></soap:Body></soap:Envelope>`;
 }
 
-async function sync(env) {
+async function sync(env, requestedBranch) {
   if (!env.NFE_CERT || !env.COLLECTOR_TOKEN || !env.PANEL_URL) throw new Error("Conector sem certificado, token ou URL do painel");
   const base = new URL(env.PANEL_URL);
   if (base.protocol !== "https:") throw new Error("O painel deve usar HTTPS");
@@ -17,32 +17,57 @@ async function sync(env) {
   if (!state.ok) throw new Error(`Painel recusou consulta de cursores: HTTP ${state.status}`);
   const { branches } = await state.json();
   if (!Array.isArray(branches) || branches.length > 30) throw new Error("Cadastro de filiais inválido");
-  const selected = env.TEST_BRANCH ? branches.filter((branch) => branch.branch === env.TEST_BRANCH) : branches;
+  const selected = requestedBranch ? branches.filter((branch) => branch.branch === requestedBranch)
+    : env.TEST_BRANCH ? branches.filter((branch) => branch.branch === env.TEST_BRANCH) : branches;
+  if (requestedBranch && selected.length !== 1) throw new Error("Filial não encontrada no Painel");
   if (env.TEST_BRANCH && selected.length !== 1) throw new Error("Filial de teste não encontrada no Painel");
-  let success = 0, failures = 0;
+  let success = 0, failures = 0, skipped = 0;
+  const results = [];
   for (const branch of selected) {
-    if (branch.nextCheckAt && new Date(branch.nextCheckAt).getTime() > Date.now()) continue;
+    if (branch.nextCheckAt && new Date(branch.nextCheckAt).getTime() > Date.now()) {
+      skipped++; results.push({ branch: branch.branch, status: "cooldown", nextCheckAt: branch.nextCheckAt }); continue;
+    }
+    let claim;
     try {
+      const locked = await fetch(new URL("/api/xml-recebidos/collector", base), { method: "PUT", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify({ branch: branch.branch }) });
+      if (locked.status === 409 || locked.status === 429) {
+        skipped++; results.push({ branch: branch.branch, status: "skipped", message: (await locked.json()).error }); continue;
+      }
+      if (!locked.ok) throw new Error(`Painel recusou bloqueio: HTTP ${locked.status}`);
+      claim = await locked.json();
       const response = await env.NFE_CERT.fetch(new Request(sefazUrl, { method: "POST", headers: {
         "Content-Type": "text/xml; charset=utf-8", SOAPAction: soapAction,
-      }, body: envelope(branch.cnpj, branch.lastNsu) }));
+      }, body: envelope(claim.cnpj, claim.lastNsu) }));
       if (!response.ok) throw new Error(`SEFAZ HTTP ${response.status}`);
       const soapXml = await response.text();
       if (soapXml.length > 12_000_000) throw new Error("Resposta da SEFAZ acima de 12 MB");
-      const stored = await fetch(new URL("/api/xml-recebidos/collector", base), { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify({ branch: branch.branch, requestNsu: branch.lastNsu, soapXml }) });
+      const stored = await fetch(new URL("/api/xml-recebidos/collector", base), { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify({ branch: claim.branch, requestNsu: claim.lastNsu, soapXml }) });
       if (!stored.ok) {
         const value = (tag) => soapXml.match(new RegExp(`<${tag}>([^<]*)</${tag}>`))?.[1] ?? "ausente";
         const firstNsu = soapXml.match(/<docZip\b[^>]*\bNSU="([^"]+)"/)?.[1] ?? "nenhum";
-        console.error(`Resposta rejeitada ${branch.branch}: cStat=${value("cStat")}, ultNSU=${value("ultNSU")}, maxNSU=${value("maxNSU")}, primeiroDocNSU=${firstNsu}, pedidoNSU=${branch.lastNsu}`);
+        console.error(`Resposta rejeitada ${branch.branch}: cStat=${value("cStat")}, ultNSU=${value("ultNSU")}, maxNSU=${value("maxNSU")}, primeiroDocNSU=${firstNsu}, pedidoNSU=${claim.lastNsu}`);
         throw new Error(`Painel recusou lote: HTTP ${stored.status}: ${(await stored.text()).slice(0, 200)}`);
       }
-      success++;
-    } catch (error) { failures++; console.error(`Falha na filial ${branch.branch}:`, error); }
+      const saved = await stored.json();
+      success++; results.push({ branch: branch.branch, status: saved.statusCode, documents: saved.documents, message: saved.message, nextCheckAt: saved.nextCheckAt });
+    } catch (error) { failures++; results.push({ branch: branch.branch, status: "error", message: error instanceof Error ? error.message : "Falha na consulta" }); console.error(`Falha na filial ${branch.branch}:`, error); }
+    finally {
+      if (claim?.lease) await fetch(new URL("/api/xml-recebidos/collector", base), { method: "DELETE", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify({ cnpj: claim.cnpj, lease: claim.lease }) }).catch((error) => console.error(`Falha ao liberar filial ${branch.branch}:`, error));
+    }
   }
-  console.log(`Distribuição NF-e: ${success} filiais consultadas, ${failures} falhas`);
+  console.log(`Distribuição NF-e: ${success} filiais consultadas, ${skipped} aguardando, ${failures} falhas`);
+  return { success, skipped, failures, results };
 }
 
 export default {
   async scheduled(_event, env) { await sync(env); },
-  async fetch() { return new Response("Conector sem acesso público.", { status: 404 }); },
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (request.method !== "POST" || url.pathname !== "/manual-sync") return new Response("Não encontrado.", { status: 404 });
+    if (!env.COLLECTOR_TOKEN || request.headers.get("authorization") !== `Bearer ${env.COLLECTOR_TOKEN}`) return new Response(null, { status: 401 });
+    const body = await request.json().catch(() => null);
+    if (!body || typeof body.branch !== "string" || !/^\d{4}$/.test(body.branch)) return new Response(null, { status: 400 });
+    try { return Response.json(await sync(env, body.branch), { headers: { "Cache-Control": "no-store" } }); }
+    catch (error) { console.error("Falha na consulta manual:", error); return Response.json({ error: error instanceof Error ? error.message : "Falha na consulta" }, { status: 502 }); }
+  },
 };

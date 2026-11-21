@@ -28,6 +28,39 @@ export async function GET(request: Request): Promise<Response> {
   })) }, { headers: { "Cache-Control": "no-store" } });
 }
 
+// A consulta agendada e a manual compartilham um único bloqueio por CNPJ.
+export async function PUT(request: Request): Promise<Response> {
+  if (!await authorized(request)) return new Response(null, { status: 401 });
+  if (!env.DB) return Response.json({ error: "Banco de dados indisponível." }, { status: 503 });
+  const body = await request.json().catch(() => null) as { branch?: unknown } | null;
+  if (typeof body?.branch !== "string" || !/^\d{4}$/.test(body.branch)) return new Response(null, { status: 400 });
+  const config = await getTransferConfig();
+  const branch = config.branches.find((item) => item.active && item.code === body.branch && /^\d{14}$/.test(item.cnpj));
+  if (!branch) return new Response(null, { status: 404 });
+  const key = `xml_sync_lease:${branch.cnpj}`;
+  const now = new Date();
+  const lease = `${new Date(now.getTime() + 5 * 60_000).toISOString()}|${crypto.randomUUID()}`;
+  const claimed = await env.DB.prepare("INSERT INTO site_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE substr(site_state.value, 1, 24) < ?")
+    .bind(key, lease, now.toISOString()).run();
+  if (!claimed.meta.changes) return Response.json({ error: "Já existe uma consulta desta filial em andamento." }, { status: 409 });
+  const cursor = await env.DB.prepare("SELECT last_nsu AS lastNsu, next_check_at AS nextCheckAt FROM received_xml_cursors WHERE cnpj = ?")
+    .bind(branch.cnpj).first<{ lastNsu: string; nextCheckAt: string | null }>();
+  if (cursor?.nextCheckAt && cursor.nextCheckAt > now.toISOString()) {
+    await env.DB.prepare("DELETE FROM site_state WHERE key = ? AND value = ?").bind(key, lease).run();
+    return Response.json({ error: "Aguarde o intervalo de consulta da SEFAZ.", nextCheckAt: cursor.nextCheckAt }, { status: 429 });
+  }
+  return Response.json({ branch: branch.code, cnpj: branch.cnpj, lastNsu: cursor?.lastNsu ?? zero, lease });
+}
+
+export async function DELETE(request: Request): Promise<Response> {
+  if (!await authorized(request)) return new Response(null, { status: 401 });
+  if (!env.DB) return new Response(null, { status: 503 });
+  const body = await request.json().catch(() => null) as { cnpj?: unknown; lease?: unknown } | null;
+  if (typeof body?.cnpj !== "string" || !/^\d{14}$/.test(body.cnpj) || typeof body.lease !== "string" || body.lease.length > 80) return new Response(null, { status: 400 });
+  await env.DB.prepare("DELETE FROM site_state WHERE key = ? AND value = ?").bind(`xml_sync_lease:${body.cnpj}`, body.lease).run();
+  return Response.json({ ok: true });
+}
+
 export async function POST(request: Request): Promise<Response> {
   if (!await authorized(request)) return new Response(null, { status: 401 });
   if (!env.DB || !env.BUCKET) return Response.json({ error: "Armazenamento indisponível." }, { status: 503 });
@@ -46,6 +79,9 @@ export async function POST(request: Request): Promise<Response> {
     if (result.lastNsu < body.requestNsu || result.maxNsu < result.lastNsu || result.documents.some((doc) => doc.nsu <= String(body.requestNsu))) throw new Error("Sequência NSU inválida.");
     const maxNsu = result.statusCode === "656" ? (existing?.maxNsu ?? result.maxNsu) : result.maxNsu;
     const timestamp = now.toISOString();
+    const message = result.statusCode === "656" && result.reportedNsu
+      ? `${result.message} NSU solicitado: ${body.requestNsu}; último NSU informado pela SEFAZ: ${result.reportedNsu}. O NSU local foi preservado para não perder documentos.`
+      : result.message;
     const nextCheckAt = result.statusCode === "656" || result.statusCode === "137" || result.lastNsu === result.maxNsu
       ? new Date(now.getTime() + 65 * 60_000).toISOString() : null;
     const uploaded: string[] = [];
@@ -66,13 +102,13 @@ export async function POST(request: Request): Promise<Response> {
       statements.push(env.DB.prepare("INSERT INTO received_xml_cursors (cnpj, branch, last_nsu, max_nsu, last_checked_at, next_check_at, last_status, last_error) VALUES (?, ?, ?, ?, ?, ?, ?, NULL) ON CONFLICT(cnpj) DO UPDATE SET last_nsu=excluded.last_nsu, max_nsu=excluded.max_nsu, last_checked_at=excluded.last_checked_at, next_check_at=excluded.next_check_at, last_status=excluded.last_status, last_error=NULL")
         .bind(branch.cnpj, branch.code, result.lastNsu, maxNsu, timestamp, nextCheckAt, result.statusCode));
       statements.push(env.DB.prepare("INSERT INTO received_xml_sync_runs (id, branch, cnpj, request_nsu, returned_nsu, max_nsu, status_code, document_count, checked_at, message) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-        .bind(crypto.randomUUID(), branch.code, branch.cnpj, body.requestNsu, result.lastNsu, maxNsu, result.statusCode, result.documents.length, timestamp, result.message));
+        .bind(crypto.randomUUID(), branch.code, branch.cnpj, body.requestNsu, result.lastNsu, maxNsu, result.statusCode, result.documents.length, timestamp, message));
       await env.DB.batch(statements);
     } catch (error) {
       await Promise.all(uploaded.map((key) => env.BUCKET!.delete(key).catch(() => undefined)));
       throw error;
     }
-    return Response.json({ ok: true, statusCode: result.statusCode, documents: result.documents.length, ignored: result.ignoredCount, lastNsu: result.lastNsu, nextCheckAt });
+    return Response.json({ ok: true, statusCode: result.statusCode, documents: result.documents.length, ignored: result.ignoredCount, lastNsu: result.lastNsu, reportedNsu: result.reportedNsu, message, nextCheckAt });
   } catch (error) {
     console.error("Falha ao registrar distribuição NF-e:", error);
     return Response.json({ error: error instanceof Error ? error.message.slice(0, 200) : "Resposta inválida." }, { status: 422 });

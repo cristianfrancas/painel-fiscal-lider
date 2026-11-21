@@ -8,7 +8,7 @@ export type ReceivedXmlDocument = {
 };
 export type DistributionResult = {
   statusCode: string; message: string; lastNsu: string; maxNsu: string;
-  documents: ReceivedXmlDocument[]; ignoredCount: number;
+  reportedNsu: string | null; documents: ReceivedXmlDocument[]; ignoredCount: number;
 };
 
 const parser = new XMLParser({ ignoreAttributes: false, removeNSPrefix: true, processEntities: false,
@@ -136,8 +136,13 @@ export async function parseDistributionResponse(soapXml: string, recipientCnpj: 
   if (field(response.tpAmb) !== "1") throw new Error("A resposta não é do ambiente de produção da SEFAZ.");
   // A rejeição 656 não confirma um novo cursor; algumas respostas trazem ultNSU
   // maior que maxNSU. Preserve a posição solicitada e aguarde antes de repetir.
-  if (statusCode === "656") return { statusCode, message: field(response.xMotivo).slice(0, 180),
-    lastNsu: normalizeNsu(requestNsu), maxNsu: normalizeNsu(requestNsu), documents: [], ignoredCount: 0 };
+  if (statusCode === "656") {
+    const reported = field(response.ultNSU);
+    return { statusCode, message: field(response.xMotivo).slice(0, 180),
+      lastNsu: normalizeNsu(requestNsu), maxNsu: normalizeNsu(requestNsu),
+      reportedNsu: /^\d{1,15}$/.test(reported) ? normalizeNsu(reported) : null,
+      documents: [], ignoredCount: 0 };
+  }
   const lastNsu = normalizeNsu(response.ultNSU);
   const maxNsu = normalizeNsu(response.maxNSU);
   const docZip = asObject(response.loteDistDFeInt).docZip;
@@ -155,5 +160,5 @@ export async function parseDistributionResponse(soapXml: string, recipientCnpj: 
     if (parsed) documents.push(parsed);
     else ignoredCount += 1;
   }
-  return { statusCode, message: field(response.xMotivo).slice(0, 180), lastNsu, maxNsu, documents, ignoredCount };
+  return { statusCode, message: field(response.xMotivo).slice(0, 180), lastNsu, maxNsu, reportedNsu: lastNsu, documents, ignoredCount };
 }

@@ -10,7 +10,7 @@ O Painel Fiscal recebe documentos reais do NFeDistribuicaoDFe por este Worker se
 - O certificado A1 instalado vence em 12/11/2027. Planeje a renovação antes dessa data.
 - A migração `0033_young_wonder_man.sql` já foi aplicada. O Painel guarda um NSU por CNPJ, as consultas e os XML recebidos.
 
-Cada execução consulta uma página por filial apta. Quando a SEFAZ informa fim do lote ou consumo indevido, o Painel impede nova consulta dessa filial por 65 minutos. O início com NSU zero recupera apenas o período disponibilizado pela SEFAZ, normalmente os últimos três meses. XML completo depende da disponibilidade para o destinatário; a versão inicial não manifesta notas para obtê-lo.
+Cada execução consulta uma página por filial apta. As consultas automáticas e manuais usam um bloqueio por CNPJ para evitar chamadas simultâneas. Quando a SEFAZ informa fim do lote ou consumo indevido, o Painel impede nova consulta dessa filial por 65 minutos. O NSU solicitado e o último NSU informado pela SEFAZ aparecem no histórico do código 656. O cursor local não avança nessa rejeição para não pular documentos. Se outro sistema consultar o mesmo CNPJ com um cursor independente, as consultas devem ser coordenadas, pois a SEFAZ pode continuar retornando 656. O início com NSU zero recupera apenas o período disponibilizado pela SEFAZ, normalmente os últimos três meses. XML completo depende da disponibilidade para o destinatário; a versão inicial não manifesta notas para obtê-lo.
 
 ## Renovar o certificado
 
@@ -18,4 +18,4 @@ Use `upload-certificate.ps1` localmente com o caminho do novo PFX. A senha é di
 
 ## Diagnóstico
 
-Consulte `received_xml_sync_runs` e `received_xml_cursors` no banco do Painel para conferir status, NSU e data da última consulta. Para falhas no Worker, use `pnpm exec wrangler tail lider-nfe-distribuicao --format pretty`. O endpoint público do Worker responde 404; a sincronização ocorre somente pelo agendamento.
+Consulte `received_xml_sync_runs` e `received_xml_cursors` no banco do Painel para conferir status, NSU e data da última consulta. Para falhas no Worker, use `pnpm exec wrangler tail lider-nfe-distribuicao --format pretty`. O Worker também aceita `POST /manual-sync` com o segredo `COLLECTOR_TOKEN` em `Authorization: Bearer`, chamado exclusivamente pelo servidor do Painel. Configure a variável `XML_WORKER_URL` do Painel com o endereço HTTPS do Worker para habilitar o botão manual no site.

@@ -21,9 +21,11 @@ assert.equal((await parseDistributionResponse(soap("138", doc("000000000000002",
 assert.equal((await parseDistributionResponse(soap("137"), recipient)).documents.length, 0);
 const limited = await parseDistributionResponse(soap("656").replace("<ultNSU>000000000000002</ultNSU><maxNSU>000000000000002</maxNSU>", ""), recipient, "000000000000010");
 assert.equal(limited.lastNsu, "000000000000010");
+assert.equal(limited.reportedNsu, null);
 const limitedWithMismatchedNsu = await parseDistributionResponse(soap("656").replace("<maxNSU>000000000000002</maxNSU>", "<maxNSU>000000000000000</maxNSU>"), recipient, "000000000000010");
 assert.equal(limitedWithMismatchedNsu.lastNsu, "000000000000010");
 assert.equal(limitedWithMismatchedNsu.maxNsu, "000000000000010");
+assert.equal(limitedWithMismatchedNsu.reportedNsu, "000000000000002");
 assert.equal(limitedWithMismatchedNsu.documents.length, 0);
 await assert.rejects(() => parseDistributionResponse(soap("138", doc("000000000000002", "procNFe_v4.00.xsd", full.replace(recipient, "00000000000000"))), recipient), /outro destinatário/);
 console.log("Parser da distribuição NF-e: resumo, XML completo, cancelamento e destinatário conferidos.");

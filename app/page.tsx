@@ -5,6 +5,7 @@ import { isActiveCancellation, makePublicData, type QueryRecord } from "@/lib/da
 import { branches, getCancellationView, getRecentImports } from "@/lib/data-store";
 import { getViewerSession } from "@/lib/viewer-auth";
 import { PublicDashboard } from "./public-dashboard";
+import { RestrictedPortalHome } from "./restricted-portal-home";
 
 export const dynamic = "force-dynamic";
 
@@ -14,7 +15,7 @@ export default async function Home() {
   const viewer = owner ? null : await getViewerSession();
   if (!owner && !viewer) redirect("/entrar");
   if (viewer?.mustChangePassword) redirect("/trocar-senha");
-  if (viewer?.crmBranches.length) redirect("/crm");
+  if (viewer?.crmBranches.length) return <RestrictedPortalHome viewer={viewer} />;
   const [{ records, exclusions, storageAvailable }, recentImports] = await Promise.all([getCancellationView(), getRecentImports()]);
   const data = makePublicData(records, branches);
   const queryRecords: QueryRecord[] = records.filter(isActiveCancellation).map((record) => ({

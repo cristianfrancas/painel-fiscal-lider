@@ -1,14 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
 import { Download, FileArchive, RefreshCw } from "lucide-react";
 import { XmlSf1Comparison } from "./xml-sf1-comparison";
 
 type Invoice = { id: string; branch: string; accessKey: string; supplierName: string | null; supplierCnpj: string | null; invoiceNumber: string | null; issueDate: string | null; amountCents: number | null; hasSummary: number; hasFullXml: number; canceled: number; eventCount: number; firstSeenAt: string };
 type Cursor = { branch: string; cnpj: string; lastNsu: string; maxNsu: string; lastCheckedAt: string | null; nextCheckAt: string | null; lastStatus: string | null };
 type Run = { branch: string; checkedAt: string; statusCode: string; documentCount: number; message: string | null };
-type Payload = { records: Invoice[]; hasMore: boolean; branches: { code: string; city: string; displayName: string; uf: string; cnpj: string }[]; cursors: Cursor[]; runs: Run[]; syncConfigured: boolean; owner: boolean };
+type Payload = { records: Invoice[]; hasMore: boolean; branches: { code: string; city: string; displayName: string; uf: string; cnpj: string }[]; cursors: Cursor[]; runs: Run[]; syncConfigured: boolean; manualSyncConfigured: boolean; owner: boolean; access: { fiscal: boolean; transfers: boolean; toolbox: boolean; crm: boolean; orderInvoice: boolean } };
 const brl = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
 const date = (value: string | null) => value ? new Date(`${value.slice(0, 10)}T12:00:00`).toLocaleDateString("pt-BR") : "—";
 
@@ -20,6 +19,10 @@ export function XmlReceivedDashboard() {
   const [selected, setSelected] = useState<string[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [tab, setTab] = useState<"documents" | "comparison">("documents");
+  const [syncBranch, setSyncBranch] = useState("0101");
+  const [syncBusy, setSyncBusy] = useState(false);
+  const [syncMessage, setSyncMessage] = useState("");
   const load = useCallback(async () => {
     setBusy(true); setError("");
     try {
@@ -46,16 +49,36 @@ export function XmlReceivedDashboard() {
     finally { setBusy(false); }
   }
 
+  async function syncNow() {
+    setSyncBusy(true); setSyncMessage("");
+    try {
+      const response = await fetch("/api/xml-recebidos/sync", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ branch: syncBranch }) });
+      const payload = await response.json() as { error?: string; results?: { status: string; documents?: number; message?: string; nextCheckAt?: string }[] };
+      if (!response.ok) throw new Error(payload.error ?? "Falha na consulta à SEFAZ.");
+      const result = payload.results?.[0];
+      setSyncMessage(result?.status === "138" ? `${result.documents ?? 0} documento(s) recebido(s) da SEFAZ.`
+        : result?.status === "137" ? "Consulta concluída: nenhum documento novo disponível."
+        : result?.status === "656" ? `SEFAZ recusou a consulta por consumo indevido. ${result.message ?? ""}`
+        : result?.status === "cooldown" || result?.status === "skipped" ? `Consulta em espera. ${result.message ?? (result.nextCheckAt ? `Permitida após ${new Date(result.nextCheckAt).toLocaleString("pt-BR")}.` : "")}`
+        : result?.message ?? "Consulta concluída.");
+      await load();
+    } catch (reason) { setSyncMessage(reason instanceof Error ? reason.message : "Falha na consulta."); }
+    finally { setSyncBusy(false); }
+  }
+
   return <main style={{ maxWidth: 1440, margin: "0 auto", padding: "28px 22px 60px", color: "var(--foreground)" }}>
-    <Link href="/" style={{ color: "var(--primary)" }}>← Voltar ao painel</Link>
+    <nav className="xml-main-menu" aria-label="Menu principal"><a href="/">← Voltar ao painel</a>{data?.access.fiscal && <a href="/fiscal">Apuração Fiscal</a>}{data?.access.transfers && <a href="/transferencias">Transferências</a>}{data?.access.toolbox && <a href="/toolbox">Toolbox</a>}{data?.access.crm && <a href="/crm">CRM</a>}{data?.access.orderInvoice && <a href="/pedido-nf">Pedido ↔ NF</a>}{data?.owner && <a href="/crm-comercial">CRM Comercial</a>}{data?.owner && <a href="/difal">Simular DIFAL</a>}{data?.owner && <a href="/admin">Administração</a>}</nav>
     <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, flexWrap: "wrap", marginTop: 20 }}>
       <div><p style={{ color: "#2b8156", fontSize: 12, fontWeight: 800, letterSpacing: 2 }}>PAINEL FISCAL</p><h1 style={{ fontSize: 30, fontWeight: 800 }}>XML Recebidos</h1><p>NF-e emitidas por fornecedores contra as filiais da Líder.</p></div>
       <button type="button" onClick={() => void load()} disabled={busy} className="xml-button"><RefreshCw size={16} /> Atualizar tela</button>
     </div>
+    <nav className="xml-tabs" aria-label="Áreas do buscador XML"><button type="button" className={tab === "documents" ? "active" : ""} aria-current={tab === "documents" ? "page" : undefined} onClick={() => setTab("documents")}>XML Recebidos</button><button type="button" className={tab === "comparison" ? "active" : ""} aria-current={tab === "comparison" ? "page" : undefined} onClick={() => setTab("comparison")}>Comparar com Protheus (SF1)</button></nav>
+    {tab === "comparison" ? <XmlSf1Comparison branches={data?.branches ?? []} /> : <>
     <section className="xml-card" style={{ marginTop: 24 }}>
       <strong>{data?.syncConfigured ? "Conector configurado" : "Consulta à SEFAZ ainda não ativada"}</strong>
       <p>{data?.syncConfigured ? "O histórico abaixo mostra as consultas reais recebidas do conector. A tela pode ser atualizada sem iniciar uma nova consulta à SEFAZ." : "O painel está preparado para armazenar e pesquisar documentos reais. A sincronização exige um conector de nuvem com certificado A1; nenhuma consulta foi simulada."}</p>
       <p>Sem manifestação automática, a SEFAZ pode disponibilizar apenas o resumo da NF-e. Documentos antigos podem não estar mais disponíveis para distribuição.</p>
+      {data?.owner && <div className="xml-sync"><label>Filial<select value={syncBranch} onChange={(event) => setSyncBranch(event.target.value)}>{data.branches.map((branch) => <option key={branch.code} value={branch.code}>{branch.code} · {branch.displayName}</option>)}</select></label><button type="button" className="xml-button" onClick={() => void syncNow()} disabled={!data.manualSyncConfigured || syncBusy || Boolean(data.cursors.find((item) => item.branch === syncBranch)?.nextCheckAt && new Date(data.cursors.find((item) => item.branch === syncBranch)!.nextCheckAt!).getTime() > Date.now())}>{syncBusy ? "Consultando SEFAZ..." : "Consultar SEFAZ agora"}</button>{!data.manualSyncConfigured && <small>Consulta manual aguardando publicação do conector.</small>}{syncMessage && <p role="status">{syncMessage}</p>}</div>}
     </section>
     <form className="xml-card" style={{ marginTop: 18 }} onSubmit={(event) => { event.preventDefault(); setPage(1); setApplied({ ...filters }); }}>
       <h2 style={{ fontSize: 18, fontWeight: 700, marginBottom: 16 }}>Pesquisar documentos</h2>
@@ -71,7 +94,6 @@ export function XmlReceivedDashboard() {
       <button className="xml-button" type="submit" disabled={busy}>Pesquisar</button>
     </form>
     {error && <p role="alert" style={{ background: "#fee2e2", color: "#7f1d1d", padding: 12, borderRadius: 8, marginTop: 16 }}>{error}</p>}
-    <XmlSf1Comparison branches={data?.branches ?? []} />
     <section className="xml-card" style={{ marginTop: 18 }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}><h2 style={{ fontSize: 18, fontWeight: 700 }}>Documentos encontrados</h2><button type="button" onClick={() => void downloadZip()} disabled={!selected.length || busy} className="xml-button"><FileArchive size={16} /> Baixar ZIP ({selected.length}/20)</button></div>
       <div style={{ overflowX: "auto", marginTop: 14 }}><table className="xml-table"><thead><tr><th><input type="checkbox" aria-label="Selecionar página" checked={Boolean(data?.records.length) && selected.length === data?.records.length} onChange={(event) => setSelected(event.target.checked ? (data?.records ?? []).slice(0, 20).map((row) => row.id) : [])} /></th><th>Filial</th><th>NF-e</th><th>Fornecedor</th><th>CNPJ</th><th>Emissão</th><th>Valor</th><th>Situação</th><th>Arquivo</th></tr></thead><tbody>
@@ -82,6 +104,7 @@ export function XmlReceivedDashboard() {
     </section>
     <section className="xml-card" style={{ marginTop: 18 }}><h2 style={{ fontSize: 18, fontWeight: 700 }}>Consulta por filial</h2><div style={{ overflowX: "auto", marginTop: 12 }}><table className="xml-table"><thead><tr><th>Filial</th><th>CNPJ</th><th>Última consulta</th><th>Último NSU</th><th>Próxima consulta permitida</th><th>SEFAZ</th></tr></thead><tbody>{data?.branches.map((branch) => { const cursor = data.cursors.find((item) => item.cnpj === branch.cnpj); return <tr key={branch.code}><td>{branch.code} · {branch.displayName}</td><td>{branch.cnpj}</td><td>{cursor?.lastCheckedAt ? new Date(cursor.lastCheckedAt).toLocaleString("pt-BR") : "Ainda não consultada"}</td><td>{cursor?.lastNsu ?? "—"}</td><td>{cursor?.nextCheckAt ? new Date(cursor.nextCheckAt).toLocaleString("pt-BR") : "—"}</td><td>{cursor?.lastStatus ?? "—"}</td></tr>; })}</tbody></table></div></section>
     <section className="xml-card" style={{ marginTop: 18 }}><h2 style={{ fontSize: 18, fontWeight: 700 }}>Histórico de sincronização</h2>{data?.runs.length ? <div style={{ overflowX: "auto", marginTop: 12 }}><table className="xml-table"><thead><tr><th>Data</th><th>Filial</th><th>Código SEFAZ</th><th>Documentos</th><th>Mensagem</th></tr></thead><tbody>{data.runs.map((run, index) => <tr key={`${run.checkedAt}:${index}`}><td>{new Date(run.checkedAt).toLocaleString("pt-BR")}</td><td>{run.branch}</td><td>{run.statusCode}</td><td>{run.documentCount}</td><td>{run.message ?? "—"}</td></tr>)}</tbody></table></div> : <p style={{ marginTop: 12 }}>Ainda não houve consulta real à SEFAZ.</p>}</section>
-    <style jsx>{`.xml-card{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:22px}.xml-button{display:inline-flex;align-items:center;gap:8px;background:#276b4b;color:#fff;border:0;border-radius:8px;padding:10px 15px;font-weight:700;cursor:pointer}.xml-button:disabled{opacity:.5;cursor:default}.xml-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-bottom:16px}.xml-filters label{display:flex;flex-direction:column;gap:5px;font-size:13px;font-weight:600}.xml-filters input,.xml-filters select{width:100%;background:var(--background);color:var(--foreground);border:1px solid var(--border);border-radius:7px;padding:9px}.xml-table{width:100%;border-collapse:collapse;min-width:850px;font-size:13px}.xml-table th,.xml-table td{text-align:left;border-bottom:1px solid var(--border);padding:10px;vertical-align:top}.xml-table th{font-weight:800}.xml-download{display:inline-flex;align-items:center;gap:5px;color:#26764f;font-weight:700;white-space:nowrap}`}</style>
+    </>}
+    <style jsx>{`.xml-main-menu{display:flex;gap:12px;flex-wrap:wrap}.xml-main-menu a{color:var(--primary);font-size:14px;font-weight:650}.xml-card{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:22px}.xml-tabs{display:flex;gap:8px;flex-wrap:wrap;margin-top:22px}.xml-tabs button{border:1px solid var(--border);border-radius:8px;background:var(--card);color:var(--foreground);padding:11px 15px;font-weight:700;cursor:pointer}.xml-tabs button.active{background:#276b4b;color:#fff;border-color:#276b4b}.xml-sync{display:flex;align-items:end;gap:10px;flex-wrap:wrap;margin-top:16px}.xml-sync label{display:flex;flex-direction:column;gap:5px;font-weight:650}.xml-sync select{padding:9px;border:1px solid var(--border);border-radius:7px;background:var(--background);color:var(--foreground)}.xml-sync p{width:100%}.xml-button{display:inline-flex;align-items:center;gap:8px;background:#276b4b;color:#fff;border:0;border-radius:8px;padding:10px 15px;font-weight:700;cursor:pointer}.xml-button:disabled{opacity:.5;cursor:default}.xml-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-bottom:16px}.xml-filters label{display:flex;flex-direction:column;gap:5px;font-size:13px;font-weight:600}.xml-filters input,.xml-filters select{width:100%;background:var(--background);color:var(--foreground);border:1px solid var(--border);border-radius:7px;padding:9px}.xml-table{width:100%;border-collapse:collapse;min-width:850px;font-size:13px}.xml-table th,.xml-table td{text-align:left;border-bottom:1px solid var(--border);padding:10px;vertical-align:top}.xml-table th{font-weight:800}.xml-download{display:inline-flex;align-items:center;gap:5px;color:#26764f;font-weight:700;white-space:nowrap}`}</style>
   </main>;
 }

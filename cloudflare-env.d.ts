@@ -6,5 +6,6 @@ declare namespace Cloudflare {
     SFT_API_BASE_URL?: string;
     SFT_CREDENTIAL_KEY?: string;
     XML_COLLECTOR_TOKEN?: string;
+    XML_WORKER_URL?: string;
   }
 }
