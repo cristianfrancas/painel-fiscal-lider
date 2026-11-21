@@ -4,7 +4,7 @@ import type { Sf1Header } from "@/lib/invoice-api";
 export type ReceivedXmlNote = {
   id: string; branch: string; accessKey: string; supplierName: string | null;
   supplierCnpj: string | null; invoiceNumber: string | null; issueDate: string | null;
-  amountCents: number | null; canceled: number;
+  amountCents: number | null; canceled: number; hasFullXml: number;
 };
 export type ComparisonStatus = "conferida" | "pre_nota" | "sem_itens" | "valor_divergente" |
   "fornecedor_divergente" | "sf1_duplicada" | "chave_pendente" | "nao_localizada" | "cancelada";

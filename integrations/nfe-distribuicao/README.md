@@ -1,6 +1,8 @@
 # XML Recebidos: conector SEFAZ
 
-O Painel Fiscal recebe documentos reais do NFeDistribuicaoDFe por este Worker separado. O certificado A1 fica no cofre de certificados mTLS da conta Cloudflare da Líder; a senha do PFX não é armazenada no Painel, no Worker ou no repositório. Não há manifestação automática do destinatário nem escrituração no Protheus.
+O Painel Fiscal recebe documentos reais do NFeDistribuicaoDFe por este Worker separado. O certificado A1 fica no cofre de certificados mTLS da conta Cloudflare da Líder; a senha do PFX não é armazenada no Painel, no Worker ou no repositório. A Ciência da Operação é transmitida apenas quando o administrador a confirma para uma ou até 20 NF-e, e somente depois de instalar a chave de assinatura como segredo separado no Worker. Não há manifestação automática do destinatário nem escrituração no Protheus.
+
+Para ativar a Ciência, executar `install-signing-key.ps1` neste computador com o caminho do mesmo A1 da Líder. A senha é pedida em janela local e não é salva; a chave privada e o certificado público são enviados diretamente aos segredos `NFE_SIGNING_KEY` e `NFE_SIGNING_CERT` do Worker. O certificado mTLS, isoladamente, não expõe a chave para assinar o evento XML. O evento 210210 é enviado ao `NFeRecepcaoEvento4`, e somente `cStat=135` com protocolo é exibido como Ciência registrada. Depois, a distribuição por NSU traz o XML completo quando a SEFAZ o disponibilizar. O usuário ainda deve fazer manifestação conclusiva no prazo aplicável.
 
 ## Configuração atual
 

@@ -1,5 +1,6 @@
 // Conector independente: requer binding mTLS NFE_CERT e segredo COLLECTOR_TOKEN.
-// Nunca recebe PFX, senha ou XML pelo navegador. Não manifesta documentos.
+// Nunca recebe PFX, senha ou XML pelo navegador. Ciência ocorre só após pedido autenticado do administrador.
+import { sendManifest } from "./manifest.js";
 const sefazUrl = "https://www1.nfe.fazenda.gov.br/NFeDistribuicaoDFe/NFeDistribuicaoDFe.asmx";
 const soapAction = "http://www.portalfiscal.inf.br/nfe/wsdl/NFeDistribuicaoDFe/nfeDistDFeInteresse";
 
@@ -82,9 +83,14 @@ export default {
   async scheduled(_event, env) { await sync(env); },
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (request.method !== "POST" || url.pathname !== "/manual-sync") return new Response("Não encontrado.", { status: 404 });
+    if (request.method !== "POST" || !["/manual-sync", "/manifest"].includes(url.pathname)) return new Response("Não encontrado.", { status: 404 });
     if (!env.COLLECTOR_TOKEN || request.headers.get("authorization") !== `Bearer ${env.COLLECTOR_TOKEN}`) return new Response(null, { status: 401 });
     const body = await request.json().catch(() => null);
+    if (url.pathname === "/manifest") {
+      if (!Array.isArray(body?.documents) || body.documents.length < 1 || body.documents.length > 20 || body.documents.some((doc) => !/^\d{44}$/.test(doc?.accessKey) || !/^\d{14}$/.test(doc?.cnpj))) return new Response(null, { status: 400 });
+      try { return Response.json({ results: await sendManifest(env, body.documents) }, { headers: { "Cache-Control": "no-store" } }); }
+      catch (error) { console.error("Falha na Ciência da Operação:", error); return Response.json({ error: error instanceof Error ? error.message : "Falha na Ciência da Operação." }, { status: 502 }); }
+    }
     if (!body || typeof body.branch !== "string" || !/^\d{4}$/.test(body.branch)) return new Response(null, { status: 400 });
     try { return Response.json(await sync(env, body.branch), { headers: { "Cache-Control": "no-store" } }); }
     catch (error) { console.error("Falha na consulta manual:", error); return Response.json({ error: error instanceof Error ? error.message : "Falha na consulta" }, { status: 502 }); }

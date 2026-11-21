@@ -2,6 +2,7 @@
   "name": "lider-nfe-distribuicao",
   "main": "./worker.js",
   "compatibility_date": "2026-11-20",
+  "compatibility_flags": ["nodejs_compat"],
   "triggers": { "crons": ["45 * * * *"] },
   "vars": { "PANEL_URL": "https://painel-lider-drywall-2026.cristian-silva808424.chatgpt.site" },
   "mtls_certificates": [
