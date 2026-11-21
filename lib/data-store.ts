@@ -467,8 +467,8 @@ export async function saveUnifiedImport(
   const uploadedAt = new Date().toISOString();
   const id = crypto.randomUUID();
   let preservedBranches: string[] = [];
-  const statements = Array.from({ length: Math.ceil(records.length / 40) }, (_, groupIndex) => {
-    const group = records.slice(groupIndex * 40, groupIndex * 40 + 40);
+  const statements = Array.from({ length: Math.ceil(records.length / 20) }, (_, groupIndex) => {
+    const group = records.slice(groupIndex * 20, groupIndex * 20 + 20);
     return env.DB!.prepare(`INSERT INTO uploaded_documents (key, payload, source_filename, updated_at) VALUES ${group.map(() => "(?, ?, ?, ?)").join(", ")} ON CONFLICT(key) DO UPDATE SET payload=excluded.payload, source_filename=excluded.source_filename, updated_at=excluded.updated_at`)
       .bind(...group.flatMap((record) => [record.chave, JSON.stringify(record), info.filename, uploadedAt]));
   });
@@ -507,8 +507,8 @@ export async function saveUnifiedImport(
       statements.push(env.DB.prepare(`DELETE FROM fiscal_summaries WHERE month = ?${openClause}`).bind(...openBindings));
       statements.push(env.DB.prepare("DELETE FROM fiscal_line_chunks WHERE month = ?").bind(month));
       const summaryRows = fiscal.filter((item) => item.month === month && !closedSet.has(item.filial));
-      for (let index = 0; index < summaryRows.length; index += 12) {
-        const group = summaryRows.slice(index, index + 12);
+      for (let index = 0; index < summaryRows.length; index += 6) {
+        const group = summaryRows.slice(index, index + 6);
         statements.push(env.DB.prepare(`INSERT INTO fiscal_summaries (key, month, filial, direction, cfop, lines, accounting, icms_base, icms, icms_exempt, icms_other, icms_complement, ipi_base, ipi) VALUES ${group.map(() => "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").join(", ")}`)
           .bind(...group.flatMap((row) => [`${row.month}|${row.filial}|${row.direction}|${row.cfop}`, row.month, row.filial, row.direction, row.cfop, row.lines, row.accounting, row.icmsBase, row.icms, row.icmsExempt, row.icmsOther, row.icmsComplement, row.ipiBase, row.ipi])));
       }
