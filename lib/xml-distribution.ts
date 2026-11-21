@@ -99,6 +99,9 @@ function parseDocument(xml: string, nsu: string, schema: string, recipientCnpj: 
   } else return null;
 
   if (!keyPattern.test(accessKey)) throw new Error("Documento da SEFAZ sem chave NF-e válida.");
+  // O serviço distribui também eventos de notas emitidas pelo próprio CNPJ.
+  // Esta área é exclusiva de notas recebidas de fornecedores.
+  if (accessKey.slice(6, 20) === recipientCnpj) return null;
   if (supplierCnpj && !/^\d{14}$/.test(supplierCnpj)) supplierCnpj = null;
   if (supplierCnpj && supplierCnpj !== accessKey.slice(6, 20)) throw new Error("CNPJ do fornecedor diverge da chave NF-e.");
   supplierCnpj ||= accessKey.slice(6, 20);

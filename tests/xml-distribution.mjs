@@ -18,6 +18,8 @@ assert.equal(result.documents[0].amountCents, 15025);
 assert.equal(result.documents[1].kind, "full");
 assert.equal(result.documents[1].invoiceNumber, "1");
 assert.equal((await parseDistributionResponse(soap("138", doc("000000000000002", "procEventoNFe_v1.00.xsd", event)), recipient)).documents[0].canceled, true);
+const ownKey = key.slice(0, 6) + recipient + key.slice(20);
+assert.equal((await parseDistributionResponse(soap("138", doc("000000000000002", "procEventoNFe_v1.00.xsd", event.replaceAll(key, ownKey))), recipient)).documents.length, 0);
 assert.equal((await parseDistributionResponse(soap("137"), recipient)).documents.length, 0);
 const limited = await parseDistributionResponse(soap("656").replace("<ultNSU>000000000000002</ultNSU><maxNSU>000000000000002</maxNSU>", ""), recipient, "000000000000010");
 assert.equal(limited.lastNsu, "000000000000010");

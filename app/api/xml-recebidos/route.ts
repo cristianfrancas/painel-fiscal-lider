@@ -19,7 +19,7 @@ export async function GET(request: Request): Promise<Response> {
     const status = (query.get("status") ?? "").trim();
     const page = Math.max(1, Math.min(2000, Number(query.get("page") ?? 1) || 1));
     if ((branch && !/^\d{4}$/.test(branch)) || supplier.length > 100 || (number && !/^\d{1,9}$/.test(number)) || (key && !/^\d{1,44}$/.test(key)) || (from && !/^20\d{2}-\d{2}-\d{2}$/.test(from)) || (to && !/^20\d{2}-\d{2}-\d{2}$/.test(to)) || !["", "full", "summary", "canceled"].includes(status)) return Response.json({ error: "Filtros inválidos." }, { status: 400 });
-    const where: string[] = [];
+    const where: string[] = ["(has_summary = 1 OR has_full_xml = 1)", "substr(access_key, 7, 14) <> recipient_cnpj"];
     const binds: (string | number)[] = [];
     if (branch) { where.push("branch = ?"); binds.push(branch); }
     if (supplier) {
