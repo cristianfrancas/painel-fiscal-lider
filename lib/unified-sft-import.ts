@@ -3,11 +3,12 @@ import { parseUnifiedSft } from "@/lib/parse-unified-sft";
 import { consolidateModalityErrors } from "@/lib/modality-errors";
 import { getTransferConfig } from "@/lib/transfer-store";
 
-export async function importUnifiedSft(buffer: ArrayBuffer, filename: string, uploadedBy: string) {
+export async function importUnifiedSft(buffer: ArrayBuffer, filename: string, uploadedBy: string, onParsed?: (rows: number) => Promise<void>) {
   const [{ records, storageAvailable }, transferConfig] = await Promise.all([getMergedRecords(), getTransferConfig()]);
   if (!storageAvailable) throw new Error("A base de dados está indisponível. Tente novamente mais tarde.");
   const knownBranches = { ...Object.fromEntries(transferConfig.branches.map((branch) => [branch.code, branch.city.toUpperCase()])), ...branches };
   const parsed = parseUnifiedSft(buffer, knownBranches, new Map(records.map((record) => [record.chave, record])));
+  await onParsed?.(parsed.sourceRows);
   const operational = new Set(Object.keys(branches));
   const fiscalLines = parsed.fiscalLines.filter((line) => operational.has(line.filial));
   const fiscalMonth = fiscalLines.length ? parsed.fiscalMonth : null;

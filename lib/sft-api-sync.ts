@@ -30,6 +30,12 @@ function configuredBase(): string {
   return base;
 }
 
+async function reportSyncProgress(month: string, stage: string, rows?: number): Promise<void> {
+  if (!env.DB) return;
+  await env.DB.prepare("INSERT INTO site_state (key, value) VALUES ('sft_api_progress', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+    .bind(JSON.stringify({ month, stage, rows, at: new Date().toISOString() })).run();
+}
+
 export async function stageSftBranch(month: string, branch: string): Promise<{ branch: string; rows: number; pages: number; runDay: string }> {
   if (!fiscalBookBranches.some((value) => value === branch)) throw new Error("Filial inválida para a API da SFT.");
   if (!env.BUCKET) throw new Error("Armazenamento temporário da SFT indisponível.");
@@ -69,10 +75,12 @@ export async function commitStagedSft(month: string) {
   syncPeriod(month);
   if (!env.BUCKET || !env.DB) throw new Error("Armazenamento da SFT indisponível.");
   configuredBase();
+  await reportSyncProgress(month, "Carregando filiais");
   const runDay = todayInBrazil();
   const objects = await Promise.all(fiscalBookBranches.map((branch) => env.BUCKET!.get(stagingKey(month, branch, runDay))));
   if (objects.some((item) => !item)) throw new Error("Ainda faltam filiais consultadas hoje; a base não foi alterada.");
   const staged = await Promise.all(objects.map(async (item) => JSON.parse(await item!.text()) as StagedBranch));
+  await reportSyncProgress(month, "Reunindo dados");
   const rows: FiscalBookRow[] = [];
   staged.forEach((item, index) => {
     if (item.month !== month || item.runDay !== runDay || item.branch !== fiscalBookBranches[index] || !Array.isArray(item.rows)) {
@@ -83,10 +91,13 @@ export async function commitStagedSft(month: string) {
   if (!rows.length) throw new Error("A API não retornou movimentos para o mês; a base não foi alterada.");
   const csv = fiscalBookRowsToSftCsv(rows);
   if (csv.byteLength > maximumCsvBytes) throw new Error("A SFT recebida excede 30 MB; a base não foi alterada.");
-  const result = await importUnifiedSft(csv, `SFT-API-${month}.csv`, "atualização automática da API");
+  await reportSyncProgress(month, "Validando dados", rows.length);
+  const result = await importUnifiedSft(csv, `SFT-API-${month}.csv`, "atualização automática da API",
+    async () => reportSyncProgress(month, "Gravando no painel", rows.length));
   await env.DB.prepare("INSERT INTO site_state (key, value) VALUES ('sft_api_last_sync', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
     .bind(JSON.stringify({ month, runDay, completedAt: new Date().toISOString(), rows: rows.length, fiscalRows: result.fiscalRows, documents: result.documents })).run();
   await Promise.all(fiscalBookBranches.map((branch) => env.BUCKET!.delete(stagingKey(month, branch, runDay))));
+  await reportSyncProgress(month, "Concluído", rows.length);
   return { month, runDay, rows: rows.length, fiscalRows: result.fiscalRows, documents: result.documents, preservedBranches: result.preservedBranches };
 }
 

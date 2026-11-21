@@ -2,7 +2,7 @@ import { SignedXml } from "xml-crypto";
 import { XMLParser } from "fast-xml-parser";
 
 const eventUrl = "https://www.nfe.fazenda.gov.br/NFeRecepcaoEvento4/NFeRecepcaoEvento4.asmx";
-const soapAction = "http://www.portalfiscal.inf.br/nfe/wsdl/NFeRecepcaoEvento4/nfeRecepcaoEvento";
+const soapAction = "http://www.portalfiscal.inf.br/nfe/wsdl/NFeRecepcaoEvento4/nfeRecepcaoEventoNF";
 const nfeNs = "http://www.portalfiscal.inf.br/nfe";
 const c14n = "http://www.w3.org/TR/2001/REC-xml-c14n-20010315";
 
@@ -23,7 +23,7 @@ export function buildManifestEnvelope(documents, signingKey, signingCert, now = 
   const events = documents.map((doc) => eventXml(doc, signingKey, signingCert, timestamp)).join("");
   const lot = String(now.getTime()).slice(-15);
   const data = `<envEvento xmlns="${nfeNs}" versao="1.00"><idLote>${lot}</idLote>${events}</envEvento>`;
-  return `<?xml version="1.0" encoding="UTF-8"?><soap:Envelope xmlns:soap="http://www.w3.org/2003/05/soap-envelope"><soap:Body><nfeRecepcaoEvento xmlns="http://www.portalfiscal.inf.br/nfe/wsdl/NFeRecepcaoEvento4"><nfeDadosMsg>${data}</nfeDadosMsg></nfeRecepcaoEvento></soap:Body></soap:Envelope>`;
+  return `<?xml version="1.0" encoding="UTF-8"?><soap:Envelope xmlns:soap="http://www.w3.org/2003/05/soap-envelope"><soap:Body><nfeRecepcaoEventoNF xmlns="http://www.portalfiscal.inf.br/nfe/wsdl/NFeRecepcaoEvento4"><nfeDadosMsg>${data}</nfeDadosMsg></nfeRecepcaoEventoNF></soap:Body></soap:Envelope>`;
 }
 
 function getLocal(node, name) {
@@ -74,6 +74,10 @@ export async function sendManifest(env, documents) {
   const response = await env.NFE_CERT.fetch(new Request(eventUrl, { method: "POST", headers: {
     "Content-Type": "application/soap+xml; charset=utf-8; action=\"" + soapAction + "\"",
   }, body }));
-  if (!response.ok) throw new Error(`Serviço de manifestação da SEFAZ indisponível (HTTP ${response.status}).`);
+  if (!response.ok) {
+    const fault = (await response.text()).slice(0, 12_000);
+    const reason = fault.match(/<(?:\w+:)?(?:faultstring|Text)\b[^>]*>([^<]+)/i)?.[1]?.replace(/[\r\n\t]+/g, " ").slice(0, 180);
+    throw new Error(`Serviço de manifestação da SEFAZ recusou a chamada (HTTP ${response.status})${reason ? `: ${reason}` : ""}.`);
+  }
   return parseManifestResponse(await response.text(), documents);
 }

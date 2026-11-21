@@ -467,20 +467,24 @@ export async function saveUnifiedImport(
   const uploadedAt = new Date().toISOString();
   const id = crypto.randomUUID();
   let preservedBranches: string[] = [];
-  const statements = records.map((record) => env.DB!.prepare(
-    "INSERT INTO uploaded_documents (key, payload, source_filename, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET payload=excluded.payload, source_filename=excluded.source_filename, updated_at=excluded.updated_at",
-  ).bind(record.chave, JSON.stringify(record), info.filename, uploadedAt));
+  const statements = Array.from({ length: Math.ceil(records.length / 40) }, (_, groupIndex) => {
+    const group = records.slice(groupIndex * 40, groupIndex * 40 + 40);
+    return env.DB!.prepare(`INSERT INTO uploaded_documents (key, payload, source_filename, updated_at) VALUES ${group.map(() => "(?, ?, ?, ?)").join(", ")} ON CONFLICT(key) DO UPDATE SET payload=excluded.payload, source_filename=excluded.source_filename, updated_at=excluded.updated_at`)
+      .bind(...group.flatMap((record) => [record.chave, JSON.stringify(record), info.filename, uploadedAt]));
+  });
   const seriesRMonths = new Set(seriesRLines.map((line) => line.month));
   if (fiscalMonth) seriesRMonths.add(fiscalMonth);
   for (const month of seriesRMonths) {
     statements.push(env.DB.prepare("DELETE FROM series_r_line_chunks WHERE month = ?").bind(month));
     const monthLines = seriesRLines.filter((line) => line.month === month);
-    for (let index = 0; index < monthLines.length; index += 150) {
-      const chunk = monthLines.slice(index, index + 150);
-      const chunkIndex = Math.floor(index / 150);
-      statements.push(env.DB.prepare(
-        "INSERT INTO series_r_line_chunks (key, month, chunk_index, line_count, payload) VALUES (?, ?, ?, ?, ?)",
-      ).bind(`${month}|${chunkIndex}`, month, chunkIndex, chunk.length, JSON.stringify(chunk)));
+    const seriesChunks = Array.from({ length: Math.ceil(monthLines.length / 150) }, (_, chunkIndex) => {
+      const chunk = monthLines.slice(chunkIndex * 150, chunkIndex * 150 + 150);
+      return [`${month}|${chunkIndex}`, month, chunkIndex, chunk.length, JSON.stringify(chunk)];
+    });
+    for (let index = 0; index < seriesChunks.length; index += 8) {
+      const group = seriesChunks.slice(index, index + 8);
+      statements.push(env.DB.prepare(`INSERT INTO series_r_line_chunks (key, month, chunk_index, line_count, payload) VALUES ${group.map(() => "(?, ?, ?, ?, ?)").join(", ")}`)
+        .bind(...group.flat()));
     }
     statements.push(env.DB.prepare(
       "INSERT INTO series_r_periods (month, filename, imported_at, rows) VALUES (?, ?, ?, ?) ON CONFLICT(month) DO UPDATE SET filename=excluded.filename, imported_at=excluded.imported_at, rows=excluded.rows",
@@ -502,10 +506,11 @@ export async function saveUnifiedImport(
       statements.push(env.DB.prepare(`DELETE FROM agenda_steps WHERE month = ?${openClause}`).bind(...openBindings));
       statements.push(env.DB.prepare(`DELETE FROM fiscal_summaries WHERE month = ?${openClause}`).bind(...openBindings));
       statements.push(env.DB.prepare("DELETE FROM fiscal_line_chunks WHERE month = ?").bind(month));
-      for (const row of fiscal.filter((item) => item.month === month && !closedSet.has(item.filial))) {
-        statements.push(env.DB.prepare(
-          "INSERT INTO fiscal_summaries (key, month, filial, direction, cfop, lines, accounting, icms_base, icms, icms_exempt, icms_other, icms_complement, ipi_base, ipi) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        ).bind(`${row.month}|${row.filial}|${row.direction}|${row.cfop}`, row.month, row.filial, row.direction, row.cfop, row.lines, row.accounting, row.icmsBase, row.icms, row.icmsExempt, row.icmsOther, row.icmsComplement, row.ipiBase, row.ipi));
+      const summaryRows = fiscal.filter((item) => item.month === month && !closedSet.has(item.filial));
+      for (let index = 0; index < summaryRows.length; index += 12) {
+        const group = summaryRows.slice(index, index + 12);
+        statements.push(env.DB.prepare(`INSERT INTO fiscal_summaries (key, month, filial, direction, cfop, lines, accounting, icms_base, icms, icms_exempt, icms_other, icms_complement, ipi_base, ipi) VALUES ${group.map(() => "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").join(", ")}`)
+          .bind(...group.flatMap((row) => [`${row.month}|${row.filial}|${row.direction}|${row.cfop}`, row.month, row.filial, row.direction, row.cfop, row.lines, row.accounting, row.icmsBase, row.icms, row.icmsExempt, row.icmsOther, row.icmsComplement, row.ipiBase, row.ipi])));
       }
       let monthLines = fiscalLines.filter((line) => line.month === month && !closedSet.has(line.filial));
       if (closedCodes.length) {
@@ -518,12 +523,14 @@ export async function saveUnifiedImport(
         }
         monthLines = [...preserved, ...monthLines];
       }
-      for (let index = 0; index < monthLines.length; index += 150) {
-        const chunk = monthLines.slice(index, index + 150);
-        const chunkIndex = Math.floor(index / 150);
-        statements.push(env.DB.prepare(
-          "INSERT INTO fiscal_line_chunks (key, month, chunk_index, line_count, payload) VALUES (?, ?, ?, ?, ?)",
-        ).bind(`${month}|${chunkIndex}`, month, chunkIndex, chunk.length, JSON.stringify(chunk)));
+      const fiscalChunks = Array.from({ length: Math.ceil(monthLines.length / 150) }, (_, chunkIndex) => {
+        const chunk = monthLines.slice(chunkIndex * 150, chunkIndex * 150 + 150);
+        return [`${month}|${chunkIndex}`, month, chunkIndex, chunk.length, JSON.stringify(chunk)];
+      });
+      for (let index = 0; index < fiscalChunks.length; index += 8) {
+        const group = fiscalChunks.slice(index, index + 8);
+        statements.push(env.DB.prepare(`INSERT INTO fiscal_line_chunks (key, month, chunk_index, line_count, payload) VALUES ${group.map(() => "(?, ?, ?, ?, ?)").join(", ")}`)
+          .bind(...group.flat()));
       }
       statements.push(env.DB.prepare(
         "INSERT INTO fiscal_periods (month, filename, imported_at, rows) VALUES (?, ?, ?, ?) ON CONFLICT(month) DO UPDATE SET filename=excluded.filename, imported_at=excluded.imported_at, rows=excluded.rows",
@@ -534,11 +541,14 @@ export async function saveUnifiedImport(
     const month = transfer.month;
     const extraLines = transfer.extraLines.filter((line) => line.month === month);
     statements.push(env.DB.prepare("DELETE FROM transfer_extra_line_chunks WHERE month = ?").bind(month));
-    for (let index = 0; index < extraLines.length; index += 150) {
-      const chunk = extraLines.slice(index, index + 150);
-      const chunkIndex = Math.floor(index / 150);
-      statements.push(env.DB.prepare("INSERT INTO transfer_extra_line_chunks (key, month, chunk_index, payload) VALUES (?, ?, ?, ?)")
-        .bind(`${month}|${chunkIndex}`, month, chunkIndex, JSON.stringify(chunk)));
+    const transferChunks = Array.from({ length: Math.ceil(extraLines.length / 150) }, (_, chunkIndex) => {
+      const chunk = extraLines.slice(chunkIndex * 150, chunkIndex * 150 + 150);
+      return [`${month}|${chunkIndex}`, month, chunkIndex, JSON.stringify(chunk)];
+    });
+    for (let index = 0; index < transferChunks.length; index += 8) {
+      const group = transferChunks.slice(index, index + 8);
+      statements.push(env.DB.prepare(`INSERT INTO transfer_extra_line_chunks (key, month, chunk_index, payload) VALUES ${group.map(() => "(?, ?, ?, ?)").join(", ")}`)
+        .bind(...group.flat()));
     }
     statements.push(env.DB.prepare("DELETE FROM transfer_month_docs WHERE month = ?").bind(month));
   }
