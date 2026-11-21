@@ -83,14 +83,26 @@ export async function listSf1HeadersPage(base: string, branch: string, from: str
   url.searchParams.set("PAGE", String(page));
   url.searchParams.set("PAGESIZE", "200");
   const result = await readResponse(url, credentials, fetcher) as InvoicePage<Sf1Header> | null;
+  const invalidRow = Array.isArray(result?.data) ? result.data.find((row) => !validHeader(row, branch) || typeof row.issueDate !== "string" ||
+    typeof row.classified !== "boolean" || !Number.isSafeInteger(row.itemCount) || row.itemCount < 0 ||
+    !Number.isSafeInteger(row.preInvoiceItems) || row.preInvoiceItems < 0) : undefined;
   if (!result || !Array.isArray(result.data) || !result.meta || result.meta.apiVersion !== "1.0.0" ||
     result.meta.view !== "HEADERS" || ("dateField" in result.meta && result.meta.dateField !== "ISSUE") ||
     result.meta.page !== page || result.meta.pageSize !== 200 ||
     !Number.isSafeInteger(result.meta.totalPages) || result.meta.totalPages < 0 || result.meta.totalPages > 100 ||
     !Number.isSafeInteger(result.meta.totalItems) || result.data.length > 200 ||
-    result.data.some((row) => !validHeader(row, branch) || typeof row.issueDate !== "string" ||
-      typeof row.classified !== "boolean" || !Number.isSafeInteger(row.itemCount) || row.itemCount < 0 ||
-      !Number.isSafeInteger(row.preInvoiceItems) || row.preInvoiceItems < 0)) {
+    invalidRow) {
+    console.error("Formato da página SF1:", {
+      hasData: Array.isArray(result?.data), dataLength: Array.isArray(result?.data) ? result.data.length : null,
+      meta: result?.meta ? { apiVersion: result.meta.apiVersion, view: result.meta.view, page: result.meta.page,
+        pageSize: result.meta.pageSize, totalPages: result.meta.totalPages, totalItems: result.meta.totalItems,
+        dateField: "dateField" in result.meta ? result.meta.dateField : undefined } : null,
+      invalidRow: invalidRow ? { branchMatches: invalidRow.branch === branch, invoiceNumeric: /^\d{1,12}$/.test(invalidRow.invoice?.trim()),
+        seriesValid: /^[A-Za-z0-9]{1,5}$/.test(invalidRow.series?.trim()), accessKeyType: typeof invalidRow.accessKey,
+        totalValueType: typeof invalidRow.totalValue, deletedType: typeof invalidRow.deleted, issueDateType: typeof invalidRow.issueDate,
+        classifiedType: typeof invalidRow.classified, itemCountType: typeof invalidRow.itemCount,
+        preInvoiceItemsType: typeof invalidRow.preInvoiceItems } : null,
+    });
     throw new Error(`Resposta SF1 inválida para a filial ${branch}, página ${page}.`);
   }
   return { records: result.data.filter((row) => !row.deleted), totalPages: result.meta.totalPages, totalItems: result.meta.totalItems };
