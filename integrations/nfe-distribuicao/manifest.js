@@ -19,11 +19,11 @@ function eventXml({ accessKey, cnpj }, signingKey, signingCert, timestamp) {
 
 export function buildManifestEnvelope(documents, signingKey, signingCert, now = new Date()) {
   if (!Array.isArray(documents) || documents.length < 1 || documents.length > 20 || new Set(documents.map((doc) => doc.accessKey)).size !== documents.length) throw new Error("Selecione de 1 a 20 NF-e distintas.");
-  const timestamp = now.toISOString().replace(/\.\d{3}Z$/, "Z");
+  const timestamp = now.toISOString().replace(/\.\d{3}Z$/, "+00:00");
   const events = documents.map((doc) => eventXml(doc, signingKey, signingCert, timestamp)).join("");
   const lot = String(now.getTime()).slice(-15);
   const data = `<envEvento xmlns="${nfeNs}" versao="1.00"><idLote>${lot}</idLote>${events}</envEvento>`;
-  return `<?xml version="1.0" encoding="UTF-8"?><soap:Envelope xmlns:soap="http://www.w3.org/2003/05/soap-envelope"><soap:Body><nfeRecepcaoEventoNF xmlns="http://www.portalfiscal.inf.br/nfe/wsdl/NFeRecepcaoEvento4"><nfeDadosMsg>${data}</nfeDadosMsg></nfeRecepcaoEventoNF></soap:Body></soap:Envelope>`;
+  return `<?xml version="1.0" encoding="UTF-8"?><soap:Envelope xmlns:soap="http://www.w3.org/2003/05/soap-envelope"><soap:Body><nfeDadosMsg xmlns="http://www.portalfiscal.inf.br/nfe/wsdl/NFeRecepcaoEvento4">${data}</nfeDadosMsg></soap:Body></soap:Envelope>`;
 }
 
 function getLocal(node, name) {
