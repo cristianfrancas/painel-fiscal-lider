@@ -83,7 +83,11 @@ export async function listSf1HeadersPage(base: string, branch: string, from: str
   url.searchParams.set("PAGE", String(page));
   url.searchParams.set("PAGESIZE", "200");
   const result = await readResponse(url, credentials, fetcher) as InvoicePage<Sf1Header> | null;
-  const invalidRow = Array.isArray(result?.data) ? result.data.find((row) => !validHeader(row, branch) || typeof row.issueDate !== "string" ||
+  // A SF1 inclui documentos sem série. A chave continua sendo a identificação principal da NF-e.
+  const invalidRow = Array.isArray(result?.data) ? result.data.find((row) => !row || row.branch !== branch ||
+    typeof row.invoice !== "string" || !/^\d{1,12}$/.test(row.invoice.trim()) || typeof row.series !== "string" ||
+    typeof row.accessKey !== "string" || typeof row.totalValue !== "number" || !Number.isFinite(row.totalValue) ||
+    typeof row.deleted !== "boolean" || typeof row.issueDate !== "string" ||
     typeof row.classified !== "boolean" || !Number.isSafeInteger(row.itemCount) || row.itemCount < 0 ||
     !Number.isSafeInteger(row.preInvoiceItems) || row.preInvoiceItems < 0) : undefined;
   if (!result || !Array.isArray(result.data) || !result.meta || result.meta.apiVersion !== "1.0.0" ||

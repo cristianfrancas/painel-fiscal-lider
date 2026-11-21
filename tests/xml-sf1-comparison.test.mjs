@@ -16,6 +16,9 @@ function loadTs(relative, dependencies = {}) {
 
 const keys = loadTs("../lib/nfe-keys.ts");
 const { compareXmlWithSf1 } = loadTs("../lib/xml-sf1-comparison.ts", { "@/lib/nfe-keys": keys });
+const { listSf1HeadersPage } = loadTs("../lib/invoice-api.ts", {
+  "@/lib/nfe-keys": keys, "@/lib/fiscal-book-api": { fiscalBookBranches: ["0101"] },
+});
 const cnpj = "12345678000195";
 function key(invoice, code = "12345678") {
   const base = `352611${cnpj}55001${String(invoice).padStart(9, "0")}1${code}`;
@@ -37,4 +40,12 @@ const result = compareXmlWithSf1([note(1), note(2), note(3), note(4, 1), note(5)
 ]);
 assert.deepEqual(result.rows.map((row) => row.status), ["conferida", "pre_nota", "valor_divergente", "cancelada", "chave_pendente", "nao_localizada"]);
 assert.deepEqual(result.sf1WithoutXml.map((row) => row.invoice), ["6"]);
+const apiPage = await listSf1HeadersPage("http://200.187.72.81:2999/rest/06", "0101", "2026-11-01", "2026-11-20", 1,
+  { username: "test", password: "test" }, async (url) => {
+    assert.equal(url.searchParams.get("DATEFIELD"), "ISSUE");
+    return { ok: true, status: 200, json: async () => ({ data: [sf1(1, key(1), { series: "" })],
+      meta: { apiVersion: "1.0.0", view: "HEADERS", dateField: "ISSUE", page: 1, pageSize: 200, totalItems: 1, totalPages: 1 } }) };
+  });
+assert.equal(apiPage.records.length, 1);
+assert.equal(apiPage.records[0].series, "");
 console.log("Conferência XML/SF1: chave, pré-nota, valor, cancelamento e ausência testados.");
