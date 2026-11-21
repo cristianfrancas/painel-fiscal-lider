@@ -79,6 +79,8 @@ export async function POST(request: Request): Promise<Response> {
     if (result.lastNsu < body.requestNsu || result.maxNsu < result.lastNsu || result.documents.some((doc) => doc.nsu <= String(body.requestNsu))) throw new Error("Sequência NSU inválida.");
     const maxNsu = result.statusCode === "656" ? (existing?.maxNsu ?? result.maxNsu) : result.maxNsu;
     const timestamp = now.toISOString();
+    const cursorWarning = result.statusCode === "656" && result.reportedNsu && result.reportedNsu > body.requestNsu
+      ? `NSU_SEFAZ:${result.reportedNsu}` : null;
     const message = result.statusCode === "656" && result.reportedNsu
       ? `${result.message} NSU solicitado: ${body.requestNsu}; último NSU informado pela SEFAZ: ${result.reportedNsu}. O NSU local foi preservado para não perder documentos.`
       : result.message;
@@ -99,8 +101,8 @@ export async function POST(request: Request): Promise<Response> {
         statements.push(env.DB.prepare("INSERT INTO received_xml_files (id, invoice_id, branch, recipient_cnpj, nsu, access_key, kind, schema, object_key, received_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING")
           .bind(`${branch.code}:${doc.nsu}`, invoiceId, branch.code, branch.cnpj, doc.nsu, doc.accessKey, doc.kind, doc.schema, objectKey, timestamp));
       }
-      statements.push(env.DB.prepare("INSERT INTO received_xml_cursors (cnpj, branch, last_nsu, max_nsu, last_checked_at, next_check_at, last_status, last_error) VALUES (?, ?, ?, ?, ?, ?, ?, NULL) ON CONFLICT(cnpj) DO UPDATE SET last_nsu=excluded.last_nsu, max_nsu=excluded.max_nsu, last_checked_at=excluded.last_checked_at, next_check_at=excluded.next_check_at, last_status=excluded.last_status, last_error=NULL")
-        .bind(branch.cnpj, branch.code, result.lastNsu, maxNsu, timestamp, nextCheckAt, result.statusCode));
+      statements.push(env.DB.prepare("INSERT INTO received_xml_cursors (cnpj, branch, last_nsu, max_nsu, last_checked_at, next_check_at, last_status, last_error) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(cnpj) DO UPDATE SET last_nsu=excluded.last_nsu, max_nsu=excluded.max_nsu, last_checked_at=excluded.last_checked_at, next_check_at=excluded.next_check_at, last_status=excluded.last_status, last_error=excluded.last_error")
+        .bind(branch.cnpj, branch.code, result.lastNsu, maxNsu, timestamp, nextCheckAt, result.statusCode, cursorWarning));
       statements.push(env.DB.prepare("INSERT INTO received_xml_sync_runs (id, branch, cnpj, request_nsu, returned_nsu, max_nsu, status_code, document_count, checked_at, message) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
         .bind(crypto.randomUUID(), branch.code, branch.cnpj, body.requestNsu, result.lastNsu, maxNsu, result.statusCode, result.documents.length, timestamp, message));
       await env.DB.batch(statements);
