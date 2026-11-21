@@ -77,17 +77,17 @@ export async function commitStagedSft(month: string) {
   configuredBase();
   await reportSyncProgress(month, "Carregando filiais");
   const runDay = todayInBrazil();
-  const objects = await Promise.all(fiscalBookBranches.map((branch) => env.BUCKET!.get(stagingKey(month, branch, runDay))));
-  if (objects.some((item) => !item)) throw new Error("Ainda faltam filiais consultadas hoje; a base não foi alterada.");
-  const staged = await Promise.all(objects.map(async (item) => JSON.parse(await item!.text()) as StagedBranch));
-  await reportSyncProgress(month, "Reunindo dados");
   const rows: FiscalBookRow[] = [];
-  staged.forEach((item, index) => {
-    if (item.month !== month || item.runDay !== runDay || item.branch !== fiscalBookBranches[index] || !Array.isArray(item.rows)) {
+  for (const branch of fiscalBookBranches) {
+    await reportSyncProgress(month, `Abrindo filial ${branch}`, rows.length);
+    const object = await env.BUCKET.get(stagingKey(month, branch, runDay));
+    if (!object) throw new Error(`A filial ${branch} ainda não foi consultada hoje; a base não foi alterada.`);
+    const item = JSON.parse(await object.text()) as StagedBranch;
+    if (item.month !== month || item.runDay !== runDay || item.branch !== branch || !Array.isArray(item.rows)) {
       throw new Error("Dados temporários de filial inválidos; a base não foi alterada.");
     }
     rows.push(...item.rows);
-  });
+  }
   if (!rows.length) throw new Error("A API não retornou movimentos para o mês; a base não foi alterada.");
   const csv = fiscalBookRowsToSftCsv(rows);
   if (csv.byteLength > maximumCsvBytes) throw new Error("A SFT recebida excede 30 MB; a base não foi alterada.");
