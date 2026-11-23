@@ -4,7 +4,7 @@ import { getCrmData } from "@/lib/crm-store";
 import {
   createViewerAccount, deleteViewerAccount, listViewerAccounts, normalizeUsername, resetViewerPassword,
   setViewerCrmBranches,
-  setViewerActive, setViewerAdjustmentAccess, setViewerCrmAccess, setViewerFiscalAccess, setViewerToolboxAccess, setViewerTransfersAccess, setViewerOrderInvoiceAccess, setViewerXmlAccess, validPassword, validUsername,
+  setViewerActive, setViewerAdjustmentAccess, setViewerCrmAccess, setViewerCrmModalitiesAccess, setViewerFiscalAccess, setViewerToolboxAccess, setViewerTransfersAccess, setViewerOrderInvoiceAccess, setViewerXmlAccess, validPassword, validUsername,
 } from "@/lib/viewer-auth";
 
 export const dynamic = "force-dynamic";
@@ -73,14 +73,14 @@ export async function PATCH(request: Request): Promise<Response> {
   const denied = await authorize(request);
   if (denied) return denied;
   try {
-    const body = await request.json() as { username?: unknown; action?: unknown; password?: unknown; active?: unknown; fiscalAccess?: unknown; adjustmentAccess?: unknown; toolboxAccess?: unknown; crmAccess?: unknown; crmBranches?: unknown; transfersAccess?: unknown; orderInvoiceAccess?: unknown; xmlAccess?: unknown };
+    const body = await request.json() as { username?: unknown; action?: unknown; password?: unknown; active?: unknown; fiscalAccess?: unknown; adjustmentAccess?: unknown; toolboxAccess?: unknown; crmAccess?: unknown; crmModalitiesAccess?: unknown; crmBranches?: unknown; transfersAccess?: unknown; orderInvoiceAccess?: unknown; xmlAccess?: unknown };
     const username = typeof body.username === "string" ? normalizeUsername(body.username) : "";
     if (!validUsername(username)) return Response.json({ error: "Usuário inválido." }, { status: 400 });
     const account = (await listViewerAccounts()).find((item) => item.username === username);
     if (!account) {
       return Response.json({ error: "Usuário não encontrado." }, { status: 404 });
     }
-    if (account.crmBranches.length && !["reset", "set_active", "set_crm_access", "set_crm_branches"].includes(String(body.action))) {
+    if (account.crmBranches.length && !["reset", "set_active", "set_crm_access", "set_crm_modalities_access", "set_crm_branches"].includes(String(body.action))) {
       return Response.json({ error: "O gerente de filial tem acesso restrito ao CRM." }, { status: 403 });
     }
     if (body.action === "set_crm_branches") {
@@ -108,6 +108,8 @@ export async function PATCH(request: Request): Promise<Response> {
       await setViewerToolboxAccess(username, body.toolboxAccess);
     } else if (body.action === "set_crm_access" && typeof body.crmAccess === "boolean") {
       await setViewerCrmAccess(username, body.crmAccess);
+    } else if (body.action === "set_crm_modalities_access" && typeof body.crmModalitiesAccess === "boolean") {
+      await setViewerCrmModalitiesAccess(username, body.crmModalitiesAccess);
     } else if (body.action === "set_transfers_access" && typeof body.transfersAccess === "boolean") {
       await setViewerTransfersAccess(username, body.transfersAccess);
     } else if (body.action === "set_order_invoice_access" && typeof body.orderInvoiceAccess === "boolean") {

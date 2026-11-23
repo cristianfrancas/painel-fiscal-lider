@@ -27,6 +27,9 @@ export type FiscalBookRow = {
   cofins: number;
   csll: number;
   accessKey: string;
+  movementType?: string;
+  invoiceType?: string;
+  icmsRate?: number;
   deleted?: boolean;
 };
 

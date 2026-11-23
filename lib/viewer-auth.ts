@@ -24,6 +24,7 @@ export type ViewerAccount = {
   adjustmentAccess: boolean;
   toolboxAccess: boolean;
   crmAccess: boolean;
+  crmModalitiesAccess: boolean;
   crmBranches: string[];
   crmBranch: string | null;
   transfersAccess: boolean;
@@ -40,6 +41,7 @@ export type ViewerSession = {
   adjustmentAccess: boolean;
   toolboxAccess: boolean;
   crmAccess: boolean;
+  crmModalitiesAccess: boolean;
   crmBranches: string[];
   transfersAccess: boolean;
   orderInvoiceAccess: boolean;
@@ -144,9 +146,9 @@ export async function getViewerSession(): Promise<ViewerSession | null> {
   if (!token || !env.DB) return null;
   try {
     const row = await env.DB.prepare(
-      "SELECT a.username, a.fiscal_access AS fiscalAccess, a.adjustment_access AS adjustmentAccess, a.toolbox_access AS toolboxAccess, a.crm_access AS crmAccess, a.crm_branch AS crmBranch, a.transfers_access AS transfersAccess, a.order_invoice_access AS orderInvoiceAccess, a.xml_access AS xmlAccess, a.must_change_password AS mustChangePassword FROM viewer_sessions s JOIN viewer_accounts a ON a.username = s.username WHERE s.token_hash = ? AND s.expires_at > ? AND a.active = 1 LIMIT 1",
-    ).bind(await tokenHash(token), new Date().toISOString()).first<{ username: string; fiscalAccess: number; adjustmentAccess: number; toolboxAccess: number; crmAccess: number; crmBranch: string | null; transfersAccess: number; orderInvoiceAccess: number; xmlAccess: number; mustChangePassword: number }>();
-    return row ? { username: row.username, fiscalAccess: Boolean(row.fiscalAccess), adjustmentAccess: Boolean(row.adjustmentAccess), toolboxAccess: Boolean(row.toolboxAccess), crmAccess: Boolean(row.crmAccess), crmBranches: parseCrmBranches(row.crmBranch), transfersAccess: Boolean(row.transfersAccess), orderInvoiceAccess: Boolean(row.orderInvoiceAccess), xmlAccess: Boolean(row.xmlAccess), mustChangePassword: Boolean(row.mustChangePassword) } : null;
+      "SELECT a.username, a.fiscal_access AS fiscalAccess, a.adjustment_access AS adjustmentAccess, a.toolbox_access AS toolboxAccess, a.crm_access AS crmAccess, a.crm_modalities_access AS crmModalitiesAccess, a.crm_branch AS crmBranch, a.transfers_access AS transfersAccess, a.order_invoice_access AS orderInvoiceAccess, a.xml_access AS xmlAccess, a.must_change_password AS mustChangePassword FROM viewer_sessions s JOIN viewer_accounts a ON a.username = s.username WHERE s.token_hash = ? AND s.expires_at > ? AND a.active = 1 LIMIT 1",
+    ).bind(await tokenHash(token), new Date().toISOString()).first<{ username: string; fiscalAccess: number; adjustmentAccess: number; toolboxAccess: number; crmAccess: number; crmModalitiesAccess: number; crmBranch: string | null; transfersAccess: number; orderInvoiceAccess: number; xmlAccess: number; mustChangePassword: number }>();
+    return row ? { username: row.username, fiscalAccess: Boolean(row.fiscalAccess), adjustmentAccess: Boolean(row.adjustmentAccess), toolboxAccess: Boolean(row.toolboxAccess), crmAccess: Boolean(row.crmAccess), crmModalitiesAccess: Boolean(row.crmModalitiesAccess), crmBranches: parseCrmBranches(row.crmBranch), transfersAccess: Boolean(row.transfersAccess), orderInvoiceAccess: Boolean(row.orderInvoiceAccess), xmlAccess: Boolean(row.xmlAccess), mustChangePassword: Boolean(row.mustChangePassword) } : null;
   } catch (error) {
     console.error("Falha ao verificar a sessão de consulta:", error);
     return null;
@@ -156,13 +158,13 @@ export async function getViewerSession(): Promise<ViewerSession | null> {
 export async function listViewerAccounts(): Promise<ViewerAccount[]> {
   if (!env.DB) throw new Error("Banco de dados indisponível.");
   const result = await env.DB.prepare(
-    "SELECT username, active, fiscal_access AS fiscalAccess, adjustment_access AS adjustmentAccess, toolbox_access AS toolboxAccess, crm_access AS crmAccess, crm_branch AS crmBranch, transfers_access AS transfersAccess, order_invoice_access AS orderInvoiceAccess, xml_access AS xmlAccess, must_change_password AS mustChangePassword, created_at AS createdAt, last_login_at AS lastLoginAt FROM viewer_accounts ORDER BY username",
-  ).all<{ username: string; active: number; fiscalAccess: number; adjustmentAccess: number; toolboxAccess: number; crmAccess: number; crmBranch: string | null; transfersAccess: number; orderInvoiceAccess: number; xmlAccess: number; mustChangePassword: number; createdAt: string; lastLoginAt: string | null }>();
+    "SELECT username, active, fiscal_access AS fiscalAccess, adjustment_access AS adjustmentAccess, toolbox_access AS toolboxAccess, crm_access AS crmAccess, crm_modalities_access AS crmModalitiesAccess, crm_branch AS crmBranch, transfers_access AS transfersAccess, order_invoice_access AS orderInvoiceAccess, xml_access AS xmlAccess, must_change_password AS mustChangePassword, created_at AS createdAt, last_login_at AS lastLoginAt FROM viewer_accounts ORDER BY username",
+  ).all<{ username: string; active: number; fiscalAccess: number; adjustmentAccess: number; toolboxAccess: number; crmAccess: number; crmModalitiesAccess: number; crmBranch: string | null; transfersAccess: number; orderInvoiceAccess: number; xmlAccess: number; mustChangePassword: number; createdAt: string; lastLoginAt: string | null }>();
   return result.results.map((row) => {
     const crmBranches = parseCrmBranches(row.crmBranch);
     return { ...row, crmBranch: crmBranches.join(", ") || null, crmBranches, active: Boolean(row.active),
       fiscalAccess: Boolean(row.fiscalAccess), adjustmentAccess: Boolean(row.adjustmentAccess), toolboxAccess: Boolean(row.toolboxAccess),
-      crmAccess: Boolean(row.crmAccess), transfersAccess: Boolean(row.transfersAccess), orderInvoiceAccess: Boolean(row.orderInvoiceAccess), xmlAccess: Boolean(row.xmlAccess),
+      crmAccess: Boolean(row.crmAccess), crmModalitiesAccess: Boolean(row.crmModalitiesAccess), transfersAccess: Boolean(row.transfersAccess), orderInvoiceAccess: Boolean(row.orderInvoiceAccess), xmlAccess: Boolean(row.xmlAccess),
       mustChangePassword: Boolean(row.mustChangePassword) };
   });
 }
@@ -221,8 +223,15 @@ export async function setViewerToolboxAccess(username: string, toolboxAccess: bo
 
 export async function setViewerCrmAccess(username: string, crmAccess: boolean): Promise<void> {
   if (!env.DB) throw new Error("Banco de dados indisponível.");
-  await env.DB.prepare("UPDATE viewer_accounts SET crm_access = ?, updated_at = ? WHERE username = ?")
-    .bind(crmAccess ? 1 : 0, new Date().toISOString(), username).run();
+  await env.DB.prepare("UPDATE viewer_accounts SET crm_access = ?, crm_modalities_access = CASE WHEN ? = 0 THEN 0 ELSE crm_modalities_access END, updated_at = ? WHERE username = ?")
+    .bind(crmAccess ? 1 : 0, crmAccess ? 1 : 0, new Date().toISOString(), username).run();
+}
+
+export async function setViewerCrmModalitiesAccess(username: string, granted: boolean): Promise<void> {
+  if (!env.DB) throw new Error("Banco de dados indisponível.");
+  const result = await env.DB.prepare("UPDATE viewer_accounts SET crm_modalities_access = ?, updated_at = ? WHERE username = ? AND crm_access = 1")
+    .bind(granted ? 1 : 0, new Date().toISOString(), username).run();
+  if (!result.meta.changes) throw new Error("Libere o CRM antes de conceder Modalidades.");
 }
 
 export async function setViewerTransfersAccess(username: string, transfersAccess: boolean): Promise<void> {

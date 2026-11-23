@@ -44,6 +44,7 @@ export const viewerAccounts = sqliteTable("viewer_accounts", {
   adjustmentAccess: integer("adjustment_access").notNull().default(0),
   toolboxAccess: integer("toolbox_access").notNull().default(0),
   crmAccess: integer("crm_access").notNull().default(0),
+  crmModalitiesAccess: integer("crm_modalities_access").notNull().default(0),
   crmBranch: text("crm_branch"),
   transfersAccess: integer("transfers_access").notNull().default(1),
   orderInvoiceAccess: integer("order_invoice_access").notNull().default(0),
@@ -352,6 +353,13 @@ export const crmMonths = sqliteTable("crm_months", {
   updatedAt: text("updated_at").notNull(),
   updatedBy: text("updated_by").notNull(),
 });
+
+export const crmModalityMonths = sqliteTable("crm_modality_months", {
+  month: text("month").notNull(),
+  branch: text("branch").notNull(),
+  payload: text("payload").notNull(),
+  updatedAt: text("updated_at").notNull(),
+}, (table) => [uniqueIndex("idx_crm_modality_month_branch").on(table.month, table.branch)]);
 
 export const crmConsiderations = sqliteTable("crm_considerations", {
   key: text("key").primaryKey(),

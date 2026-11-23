@@ -239,6 +239,13 @@
       "when": 1795198158944,
       "tag": "0033_young_wonder_man",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "6",
+      "when": 1795442713862,
+      "tag": "0034_hesitant_tattoo",
+      "breakpoints": true
     }
   ]
 }
