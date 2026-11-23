@@ -38,7 +38,7 @@ const digits = (value: string) => String(value ?? "").replace(/\D/g, "");
 const monthOf = (value: string) => digits(value).slice(0, 6);
 const dayOf = (value: string) => digits(value).slice(0, 8);
 const numberOf = (value: string) => digits(value).replace(/^0+(?=\d)/, "");
-const seriesOf = (value: string): Modality | null => {
+export const seriesOf = (value: string): Modality | null => {
   const normalized = String(value ?? "").trim().toUpperCase();
   return normalized === "R" ? "R" : normalized.replace(/^0+(?=\d)/, "") === "2" ? "2" : null;
 };
@@ -51,7 +51,7 @@ export function isSaleCfop(value: string): boolean {
     number === 7101 || number === 7102
   );
 }
-const documentKey = (series: Modality, invoice: string, issueDate: string, customer: string, store: string) =>
+export const documentKey = (series: Modality, invoice: string, issueDate: string, customer: string, store: string) =>
   [series, numberOf(invoice), dayOf(issueDate), customer.trim(), store.trim()].join("|");
 
 export function buildBranchMonthlyModalities(
