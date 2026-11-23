@@ -3,7 +3,7 @@ import { fiscalBookBranches, fiscalBookUrl, type FiscalBookCredentials } from "@
 import { todayInBrazil } from "@/lib/fiscal-agenda";
 import { getStoredSftCredentials } from "@/lib/sft-api-credentials";
 import type { FiscalBookRow } from "@/lib/sft-api-format";
-import { buildBranchMonthlyModalities, MODALITIES_START, type ModalityHeader, type ModalitySaleItem } from "@/lib/crm-modalities";
+import { buildBranchMonthlyModalities, isSaleCfop, MODALITIES_START, type ModalityHeader, type ModalitySaleItem } from "@/lib/crm-modalities";
 
 type ApiPage<T> = { data: T[]; meta: { apiVersion: string; branch?: string; page: number; pageSize: number; totalItems: number; totalPages: number; view?: string } };
 type SellerRow = { sellerCode?: string; sellerName?: string };
@@ -129,4 +129,49 @@ export async function syncCrmModalityBranch(month: string, branch: string): Prom
   await env.DB.prepare("INSERT INTO crm_modality_months (month, branch, payload, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(month, branch) DO UPDATE SET payload=excluded.payload, updated_at=excluded.updated_at")
     .bind(month, branch, JSON.stringify(payload), updatedAt).run();
   return { branch, month, invoices: payload.invoiceCount, updatedAt };
+}
+
+// Owner-only reconciliation of the source APIs; this does not change the stored CRM data.
+export async function diagnoseCrmModalityBranch(month: string, branch: string) {
+  if (!fiscalBookBranches.some((code) => code === branch)) throw new Error("Filial inválida.");
+  const base = env.SFT_API_BASE_URL?.trim();
+  const credentials = await getStoredSftCredentials();
+  if (!base || !credentials) throw new Error("Configure a API e guarde o acesso do Protheus na Administração.");
+  const period = monthPeriod(month);
+  const [headers, sftRows, salesItems] = await Promise.all([
+    fetchAll<ModalityHeader>(base, branch, period, "sf2", credentials),
+    fetchAll<FiscalBookRow>(base, branch, period, "sft", credentials),
+    fetchAll<ModalitySaleItem>(base, branch, period, "sales", credentials),
+  ]);
+  const keyOf = (invoice: string, issueDate: string, customer: string, store: string) =>
+    [String(Number(invoice)), issueDate.replace(/\D/g, "").slice(0, 8), customer.trim(), store.trim()].join("|");
+  const active = new Set(headers.filter((row) => String(row.series).replace(/^0+/, "") === "2" &&
+    (!row.invoiceType || row.invoiceType.trim().toUpperCase() === "N") && !row.deleted && !row.cancelDate?.trim())
+    .map((row) => keyOf(row.invoice, row.issueDate, row.customerCode ?? "", row.customerStore ?? "")));
+  const taxedSft = new Set(sftRows.filter((row) => String(row.series).replace(/^0+/, "") === "2" &&
+    ["5116", "5117", "6116", "6117"].includes(row.cfop.replace(/\D/g, "")) &&
+    String(row.movementType ?? "S").trim().toUpperCase() === "S" && !row.deleted && !row.cancelDate?.trim() &&
+    typeof row.icms === "number" && row.icms > 0)
+    .map((row) => keyOf(row.invoice, row.issueDate, row.partnerCode ?? "", row.partnerStore ?? "")));
+  const totals: Record<string, { items: number; value: number }> = {};
+  const examples: { invoice: string; cfop: string; value: number; icms: number | null; matchedSft: boolean }[] = [];
+  for (const item of salesItems) {
+    if (String(item.series).replace(/^0+/, "") !== "2") continue;
+    const key = keyOf(item.invoice, item.issueDate, item.customerCode, item.customerStore);
+    if (!active.has(key)) continue;
+    const cfop = item.cfop.replace(/\D/g, "");
+    const bucket = ["5922", "6922"].includes(cfop) ? "faturamento_antecipado" :
+      ["5116", "5117", "6116", "6117"].includes(cfop) ?
+        ((typeof item.icms === "number" && item.icms > 0) || taxedSft.has(key) ? "remessa_com_icms" : "remessa_sem_icms_identificado") :
+      isSaleCfop(cfop, "2") ? "outras_vendas" : "outras_operacoes";
+    const entry = totals[bucket] ?? { items: 0, value: 0 };
+    entry.items++;
+    entry.value += item.invoiceTotal;
+    totals[bucket] = entry;
+    if (["faturamento_antecipado", "remessa_sem_icms_identificado"].includes(bucket))
+      examples.push({ invoice: item.invoice, cfop, value: item.invoiceTotal,
+        icms: typeof item.icms === "number" ? item.icms : null, matchedSft: taxedSft.has(key) });
+  }
+  return { month, branch, sourceRows: { headers: headers.length, sft: sftRows.length, sales: salesItems.length },
+    totals, examples: examples.sort((a, b) => b.value - a.value).slice(0, 12) };
 }
