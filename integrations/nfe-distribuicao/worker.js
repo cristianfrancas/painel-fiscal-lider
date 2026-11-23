@@ -79,8 +79,36 @@ async function sync(env, requestedBranch) {
   return { success, skipped, failures, results };
 }
 
+async function syncModalities(env, scheduledTime) {
+  if (!env.COLLECTOR_TOKEN || !env.PANEL_URL) throw new Error("Atualização de Modalidades sem token ou URL do painel");
+  const when = new Date(scheduledTime);
+  const hour = when.getUTCHours();
+  const slot = (hour - 10) % 6;
+  if (slot < 0 || slot > 5) throw new Error("Horário de Modalidades inválido");
+  const branches = ["0101", "0102", "0103", "0104", "0105", "0106", "0107", "0108", "0109", "0110", "0111", "0112"];
+  const pair = branches.slice(slot * 2, slot * 2 + 2);
+  const base = new URL(env.PANEL_URL);
+  if (base.protocol !== "https:") throw new Error("O painel deve usar HTTPS");
+  const target = new URL("/api/crm/modalidades/automatic", base);
+  const run = async (branch, selectedPeriod) => {
+    const response = await fetch(target, { method: "POST", headers: {
+      Authorization: `Bearer ${env.COLLECTOR_TOKEN}`, "Content-Type": "application/json",
+    }, body: JSON.stringify({ branch, period: selectedPeriod }), signal: AbortSignal.timeout(300_000) });
+    if (!response.ok) throw new Error(`${branch}/${selectedPeriod}: HTTP ${response.status} ${(await response.text()).slice(0, 160)}`);
+    return `${branch}/${selectedPeriod}: ${JSON.stringify(await response.json()).slice(0, 160)}`;
+  };
+  const jobs = pair.map((branch) => run(branch, "current"));
+  if (hour >= 16 && when.getUTCDate() <= 2) jobs.push(...pair.map((branch) => run(branch, "previous")));
+  const results = await Promise.allSettled(jobs);
+  for (const result of results) result.status === "fulfilled" ? console.log(`Modalidades ${result.value}`) : console.error("Modalidades: falha na consulta diária:", result.reason);
+  if (results.some((result) => result.status === "rejected")) throw new Error("Uma ou mais filiais falharam na atualização diária de Modalidades");
+}
+
 export default {
-  async scheduled(_event, env) { await sync(env); },
+  async scheduled(event, env) {
+    if (event.cron === "15 10-21 * * *") await syncModalities(env, event.scheduledTime);
+    else await sync(env);
+  },
   async fetch(request, env) {
     const url = new URL(request.url);
     if (request.method !== "POST" || !["/manual-sync", "/manifest"].includes(url.pathname)) return new Response("Não encontrado.", { status: 404 });

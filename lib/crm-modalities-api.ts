@@ -59,15 +59,16 @@ async function fetchPage<T>(base: string, branch: string, period: { from: string
   });
   if (!response.ok) throw new Error(`API ${kind.toUpperCase()} da filial ${branch}: HTTP ${response.status}.`);
   const result = await response.json() as ApiPage<T>;
-  if (!result || !Array.isArray(result.data) || !result.meta || result.meta.page !== page || result.meta.pageSize !== 200 ||
+  if (!result || !Array.isArray(result.data) || !result.meta || result.meta.page !== page ||
     !Number.isSafeInteger(result.meta.totalPages) || result.meta.totalPages < 0 || result.meta.totalPages > 500 ||
     !Number.isSafeInteger(result.meta.totalItems) || result.meta.totalItems < 0 || result.data.length > 200 ||
-    result.meta.apiVersion !== (kind === "sft" ? "1.1.0" : kind === "sf2" ? "1.0.0" : "4.0.0") ||
+    ((kind === "sft" || kind === "sf2") && (result.meta.pageSize !== 200 ||
+      result.meta.apiVersion !== (kind === "sft" ? "1.1.0" : "1.0.0"))) ||
     (kind === "sft" && result.meta.branch !== branch) ||
     (kind === "sf2" && result.meta.view !== "HEADERS") ||
-    (kind === "sales" && result.meta.view !== "ITEMS") ||
-    (kind === "sellers" && result.meta.view !== "SUMMARY")) {
-    throw new Error(`Resposta ${kind.toUpperCase()} inválida na filial ${branch}, página ${page}.`);
+    (kind === "sales" && result.meta.view && result.meta.view !== "ITEMS") ||
+    (kind === "sellers" && result.meta.view && result.meta.view !== "SUMMARY")) {
+    throw new Error(`Resposta ${kind.toUpperCase()} inválida na filial ${branch}, página ${page} (versão ${result?.meta?.apiVersion ?? "não informada"}, visão ${result?.meta?.view ?? "não informada"}).`);
   }
   return result;
 }
