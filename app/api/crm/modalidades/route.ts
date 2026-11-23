@@ -35,7 +35,11 @@ export async function GET(request: Request): Promise<Response> {
   try {
     const result = await env.DB.prepare("SELECT month, branch, payload, updated_at AS updatedAt FROM crm_modality_months WHERE month BETWEEN ? AND ? ORDER BY month, branch")
       .bind(from, to).all<{ month: string; branch: string; payload: string; updatedAt: string }>();
-    const source = result.results.filter((item) => selectedBranches.includes(item.branch));
+    const source = result.results.filter((item) => {
+      if (!selectedBranches.includes(item.branch)) return false;
+      const parsed = JSON.parse(item.payload) as BranchMonthlyModalities;
+      return parsed.version === 2;
+    });
     const sellers = new Set<string>();
     for (const row of source) {
       const parsed = JSON.parse(row.payload) as BranchMonthlyModalities;
@@ -46,7 +50,7 @@ export async function GET(request: Request): Promise<Response> {
     const byMonth = new Map<string, Counter & { month: string; loadedBranches: number }>();
     const byBranch = new Map<string, Counter & { branch: string; name: string }>();
     const bySeller = new Map<string, Counter & { seller: string }>();
-    const byRate = new Map<string, number>();
+    const byRate = new Map<string, { invoices: number; value: number }>();
     let withoutRate = 0;
     for (const row of source) {
       const parsed = JSON.parse(row.payload) as BranchMonthlyModalities;
@@ -61,7 +65,12 @@ export async function GET(request: Request): Promise<Response> {
         const vendedor = bySeller.get(item.name) ?? { seller: item.name, ...empty() };
         add(vendedor, item); bySeller.set(item.name, vendedor);
         withoutRate += item.withoutRate;
-        for (const rate of item.rates) byRate.set(rate.rate, (byRate.get(rate.rate) ?? 0) + rate.invoices);
+        for (const rate of item.rates) {
+          const current = byRate.get(rate.rate) ?? { invoices: 0, value: 0 };
+          current.invoices += rate.invoices;
+          current.value += rate.value;
+          byRate.set(rate.rate, current);
+        }
       }
     }
     const months: string[] = [];
@@ -74,7 +83,7 @@ export async function GET(request: Request): Promise<Response> {
       byMonth: months.map((month) => byMonth.get(month) ?? { month, loadedBranches: 0, ...empty() }),
       byBranch: [...byBranch.values()].sort((a, b) => b.modality1 + b.modality2 - a.modality1 - a.modality2),
       bySeller: [...bySeller.values()].sort((a, b) => b.modality1 + b.modality2 - a.modality1 - a.modality2),
-      rates: [...byRate.entries()].map(([rate, invoices]) => ({ rate, invoices, share: totals.modality1 ? invoices / totals.modality1 : 0 }))
+      rates: [...byRate.entries()].map(([rate, { invoices, value }]) => ({ rate, invoices, value, share: totals.modality1 ? invoices / totals.modality1 : 0 }))
         .sort((a, b) => Number.parseFloat(a.rate) - Number.parseFloat(b.rate)),
       withoutRate, coverage: { loaded: source.length, expected: months.length * selectedBranches.length,
         lastUpdatedAt: source.map((row) => row.updatedAt).sort().at(-1) ?? null },

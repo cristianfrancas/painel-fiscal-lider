@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildBranchMonthlyModalities, modalityBranchesForCrmScope } from "../lib/crm-modalities.ts";
+import { buildBranchMonthlyModalities, isSaleCfop, modalityBranchesForCrmScope } from "../lib/crm-modalities.ts";
 
 const header = (invoice, series, overrides = {}) => ({ branch: "0108", invoice, series, issueDate: "2026-11-10",
   customerCode: "001", customerStore: "01", seller: "007", totalValue: 100, deleted: false, cancelDate: "", invoiceType: "N", ...overrides });
 const line = (invoice, rate, overrides = {}) => ({ branch: "0108", invoice, series: "2", issueDate: "2026-11-10",
-  partnerCode: "001", partnerStore: "01", movementType: "S", invoiceType: "N", icmsRate: rate, cancelDate: "", deleted: false, ...overrides });
+  partnerCode: "001", partnerStore: "01", movementType: "S", invoiceType: "N", cfop: "5102", icmsRate: rate,
+  accountingValue: 25, cancelDate: "", deleted: false, ...overrides });
+const sale = (invoice, series = "2", overrides = {}) => ({ invoice, series, issueDate: "2026-11-10",
+  customerCode: "001", customerStore: "01", cfop: "5102", sellerCode: "007", sellerName: "VITOR CRUZ",
+  invoiceTotal: 100, ...overrides });
 
 test("conta notas ativas uma vez por modalidade e cada alíquota presente", () => {
   const result = buildBranchMonthlyModalities("202611", "0108", [
@@ -13,12 +17,32 @@ test("conta notas ativas uma vez por modalidade e cada alíquota presente", () =
     header("126", "R", { deleted: true }), header("127", "2", { issueDate: "2026-10-31" }),
     header("128", "2"),
   ], [line("123", 4), line("000123", 4), line("123", 12), line("125", 18),
-    line("123", 18, { cancelDate: "2026-11-12" }), line("128", 12, { cfop: "5152" })], new Map([["007", "VITOR CRUZ"]]));
+    line("123", 18, { cancelDate: "2026-11-12" }), line("128", 12, { cfop: "5152" })],
+  [sale("123"), sale("124", "R"), sale("128", "2", { cfop: "5152" })]);
   assert.equal(result.invoiceCount, 2);
   assert.equal(result.sellers[0].name, "VITOR GABRIEL DE A DA CRUZ");
   assert.equal(result.sellers[0].modality1, 1);
   assert.equal(result.sellers[0].modality2, 1);
-  assert.deepEqual(result.sellers[0].rates, [{ rate: "4%", invoices: 1 }, { rate: "12%", invoices: 1 }]);
+  assert.deepEqual(result.sellers[0].rates, [{ rate: "4%", invoices: 1, value: 50 }, { rate: "12%", invoices: 1, value: 25 }]);
+});
+
+test("somente itens com CFOP de venda entram no total e no vendedor", () => {
+  assert.equal(isSaleCfop("5152"), false);
+  assert.equal(isSaleCfop("6102"), true);
+  const result = buildBranchMonthlyModalities("202611", "0108", [header("200", "2", { totalValue: 150 }), header("201", "R")],
+    [line("200", 12, { cfop: "5102", accountingValue: 80 }), line("200", 12, { cfop: "5152", accountingValue: 70 })],
+    [sale("200", "2", { invoiceTotal: 80, sellerName: "MARIA SILVA" }),
+      sale("200", "2", { cfop: "5152", invoiceTotal: 70 }), sale("201", "R", { cfop: "5152" })]);
+  assert.equal(result.invoiceCount, 1);
+  assert.equal(result.sellers[0].name, "MARIA SILVA");
+  assert.equal(result.sellers[0].value1, 80);
+  assert.deepEqual(result.sellers[0].rates, [{ rate: "12%", invoices: 1, value: 80 }]);
+});
+
+test("recupera nome do vendedor pelo resumo quando o item não o informa", () => {
+  const result = buildBranchMonthlyModalities("202611", "0108", [header("300", "2")], [line("300", 4)],
+    [sale("300", "2", { sellerName: "" })], new Map([["007", "MARIA SILVA"]]));
+  assert.equal(result.sellers[0].name, "MARIA SILVA");
 });
 
 test("gerente de Curitiba fica restrito à filial 0108, distinta da Matriz 0101", () => {

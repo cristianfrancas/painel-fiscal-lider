@@ -20,13 +20,17 @@ export type ModalityHeader = {
   customerCode?: string; customerStore?: string; seller?: string; totalValue: number;
   deleted: boolean; cancelDate?: string;
 };
+export type ModalitySaleItem = {
+  invoice: string; series: string; issueDate: string; customerCode: string; customerStore: string;
+  cfop: string; sellerCode?: string; sellerName?: string; invoiceTotal: number;
+};
 export type SellerMonthlyModality = {
   code: string; name: string; modality1: number; modality2: number;
-  value1: number; value2: number; rates: { rate: string; invoices: number }[];
+  value1: number; value2: number; rates: { rate: string; invoices: number; value: number }[];
   withoutRate: number;
 };
 export type BranchMonthlyModalities = {
-  month: string; branch: string; invoiceCount: number; sftRows: number;
+  version: 2; month: string; branch: string; invoiceCount: number; sftRows: number;
   sellers: SellerMonthlyModality[];
 };
 
@@ -38,13 +42,21 @@ const seriesOf = (value: string): Modality | null => {
   const normalized = String(value ?? "").trim().toUpperCase();
   return normalized === "R" ? "R" : normalized.replace(/^0+(?=\d)/, "") === "2" ? "2" : null;
 };
-const transferCfops = new Set(["5151", "5152", "6151", "6152"]);
+export function isSaleCfop(value: string): boolean {
+  const cfop = String(value ?? "").replace(/\D/g, "");
+  const number = Number(cfop);
+  return /^\d{4}$/.test(cfop) && (
+    (number >= 5101 && number <= 5110) || (number >= 5401 && number <= 5405) ||
+    (number >= 6101 && number <= 6110) || (number >= 6401 && number <= 6404) ||
+    number === 7101 || number === 7102
+  );
+}
 const documentKey = (series: Modality, invoice: string, issueDate: string, customer: string, store: string) =>
   [series, numberOf(invoice), dayOf(issueDate), customer.trim(), store.trim()].join("|");
 
 export function buildBranchMonthlyModalities(
   month: string, branch: string, headers: ModalityHeader[], sftRows: FiscalBookRow[],
-  sellerNames: Map<string, string> = new Map(),
+  salesItems: ModalitySaleItem[], sellerNames: Map<string, string> = new Map(),
 ): BranchMonthlyModalities {
   if (!/^20\d{4}$/.test(month) || month < MODALITIES_START || !/^\d{4}$/.test(branch)) throw new Error("Período ou filial inválidos.");
   const invoices = new Map<string, ModalityHeader & { series: Modality }>();
@@ -57,8 +69,29 @@ export function buildBranchMonthlyModalities(
     invoices.set(documentKey(series, header.invoice, header.issueDate, header.customerCode ?? "", header.customerStore ?? ""), { ...header, series });
   }
 
-  const ratesByDocument = new Map<string, Set<string>>();
-  const cfopsByDocument = new Map<string, Set<string>>();
+  const saleItemsByDocument = new Map<string, { items: number; saleItems: number; saleValue: number; sellers: Map<string, { code: string; name: string; value: number }> }>();
+  for (const item of salesItems) {
+    const series = seriesOf(item.series);
+    if (!series || monthOf(item.issueDate) !== month || !Number.isFinite(item.invoiceTotal)) continue;
+    const key = documentKey(series, item.invoice, item.issueDate, item.customerCode, item.customerStore);
+    if (!invoices.has(key)) continue;
+    const current = saleItemsByDocument.get(key) ?? { items: 0, saleItems: 0, saleValue: 0, sellers: new Map() };
+    current.items += 1;
+    if (isSaleCfop(item.cfop)) {
+      current.saleItems += 1;
+      current.saleValue += item.invoiceTotal;
+      const code = String(item.sellerCode ?? "").trim();
+      const name = String(item.sellerName ?? "").trim();
+      const sellerKey = code || name || "__SEM_VENDEDOR__";
+      const found = current.sellers.get(sellerKey) ?? { code, name, value: 0 };
+      found.value += item.invoiceTotal;
+      if (!found.name && name) found.name = name;
+      current.sellers.set(sellerKey, found);
+    }
+    saleItemsByDocument.set(key, current);
+  }
+
+  const ratesByDocument = new Map<string, Map<string, number>>();
   for (const row of sftRows) {
     const series = seriesOf(row.series);
     if (row.branch !== branch || !series || monthOf(row.issueDate) !== month ||
@@ -67,45 +100,44 @@ export function buildBranchMonthlyModalities(
       row.deleted || Boolean(row.cancelDate?.trim())) continue;
     const key = documentKey(series, row.invoice, row.issueDate, row.partnerCode ?? "", row.partnerStore ?? "");
     if (!invoices.has(key)) continue;
-    const cfop = String(row.cfop ?? "").replace(/\D/g, "");
-    if (cfop) {
-      const found = cfopsByDocument.get(key) ?? new Set<string>();
-      found.add(cfop); cfopsByDocument.set(key, found);
-    }
-    if (series !== "2") continue;
+    if (series !== "2" || !isSaleCfop(row.cfop)) continue;
     const rate = row.icmsRate;
     if (typeof rate !== "number" || !Number.isFinite(rate) || rate < 0 || rate > 100) continue;
     const label = `${Number(rate.toFixed(4))}%`;
-    const found = ratesByDocument.get(key) ?? new Set<string>();
-    found.add(label);
+    const found = ratesByDocument.get(key) ?? new Map<string, number>();
+    found.set(label, (found.get(label) ?? 0) + (Number.isFinite(row.accountingValue) ? row.accountingValue : 0));
     ratesByDocument.set(key, found);
   }
 
   const bySeller = new Map<string, SellerMonthlyModality>();
   for (const [key, invoice] of invoices) {
-    const cfops = cfopsByDocument.get(key);
-    if (cfops?.size && [...cfops].every((cfop) => transferCfops.has(cfop))) continue;
-    const code = String(invoice.seller ?? "").trim();
-    const rawName = (sellerNames.get(code) ?? sellerNames.get(code.replace(/^0+(?=\d)/, "")))?.trim();
-    const name = rawName ? canonicalCrmSeller(rawName.toLocaleUpperCase("pt-BR")) : code ? `Vendedor ${code}` : "Sem vendedor";
+    const sale = saleItemsByDocument.get(key);
+    if (!sale?.saleItems) continue;
+    const primary = [...sale.sellers.values()].sort((a, b) => b.value - a.value)[0];
+    const code = primary?.code ?? String(invoice.seller ?? "").trim();
+    const rawName = primary?.name?.trim() || sellerNames.get(code)?.trim() ||
+      sellerNames.get(code.replace(/^0+(?=\d)/, ""))?.trim();
+    const name = rawName ? canonicalCrmSeller(rawName.toLocaleUpperCase("pt-BR")) : code ? `Nome não localizado (${code})` : "Sem vendedor identificado";
     const groupKey = code || "__SEM_VENDEDOR__";
     const current = bySeller.get(groupKey) ?? { code, name, modality1: 0, modality2: 0, value1: 0, value2: 0, rates: [], withoutRate: 0 };
+    if (current.name.startsWith("Nome não localizado") && rawName) current.name = name;
+    const saleValue = sale.saleItems === sale.items ? invoice.totalValue : sale.saleValue;
     if (invoice.series === "2") {
       current.modality1 += 1;
-      current.value1 += invoice.totalValue;
+      current.value1 += saleValue;
       const rates = ratesByDocument.get(key);
       if (!rates?.size) current.withoutRate += 1;
-      else for (const rate of rates) {
+      else for (const [rate, value] of rates) {
         const currentRate = current.rates.find((item) => item.rate === rate);
-        if (currentRate) currentRate.invoices += 1;
-        else current.rates.push({ rate, invoices: 1 });
+        if (currentRate) { currentRate.invoices += 1; currentRate.value += value; }
+        else current.rates.push({ rate, invoices: 1, value });
       }
     } else {
       current.modality2 += 1;
-      current.value2 += invoice.totalValue;
+      current.value2 += saleValue;
     }
     bySeller.set(groupKey, current);
   }
-  return { month, branch, invoiceCount: [...bySeller.values()].reduce((sum, item) => sum + item.modality1 + item.modality2, 0), sftRows: sftRows.length,
+  return { version: 2, month, branch, invoiceCount: [...bySeller.values()].reduce((sum, item) => sum + item.modality1 + item.modality2, 0), sftRows: sftRows.length,
     sellers: [...bySeller.values()].map((item) => ({ ...item, rates: item.rates.sort((a, b) => parseFloat(a.rate) - parseFloat(b.rate)) })) };
 }
