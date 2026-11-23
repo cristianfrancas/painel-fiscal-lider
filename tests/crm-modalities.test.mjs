@@ -50,7 +50,7 @@ test("somente itens com CFOP de venda entram no total e no vendedor", () => {
   assert.deepEqual(result.sellers[0].rates, [{ rate: "12%", invoices: 1, value: 80 }]);
 });
 
-test("conta remessa de entrega futura com ICMS, exclui faturamento prévio e remessa sem ICMS", () => {
+test("conta faturamento futuro sem somar remessa de novo e lê alíquotas na remessa", () => {
   const result = buildBranchMonthlyModalities("202611", "0108", [
     header("400", "2", { totalValue: 1000 }), header("401", "2", { totalValue: 1000 }),
     header("402", "R", { totalValue: 200 }), header("403", "R", { totalValue: 300, cancelDate: "2026-11-11" }),
@@ -63,12 +63,28 @@ test("conta remessa de entrega futura com ICMS, exclui faturamento prévio e rem
     sale("403", "R", { cfop: "599", invoiceTotal: 300 }),
     sale("404", "2", { cfop: "5117", invoiceTotal: 150, icms: 0 }),
     sale("405", "2", { cfop: "6117", invoiceTotal: 100, icms: 0 })]);
-  assert.equal(result.invoiceCount, 3);
-  assert.equal(result.sellers[0].value1, 1100);
+  assert.equal(result.invoiceCount, 2);
+  assert.equal(result.sellers[0].value1, 1000);
   assert.equal(result.sellers[0].value2, 200);
-  assert.deepEqual(result.documents.find((item) => item.invoice === "401")?.rates, [{ rate: "18%", value: 1000 }]);
-  assert.deepEqual(result.documents.find((item) => item.invoice === "405")?.rates, [{ rate: "12%", value: 100 }]);
-  assert.equal(result.documents.some((item) => item.invoice === "400" || item.invoice === "404"), false);
+  assert.equal(result.documents.find((item) => item.invoice === "400")?.value, 1000);
+  assert.deepEqual(result.rateDocuments.find((item) => item.invoice === "401")?.rates, [{ rate: "18%", value: 1000 }]);
+  assert.deepEqual(result.rateDocuments.find((item) => item.invoice === "405")?.rates, [{ rate: "12%", value: 100 }]);
+  assert.equal(result.documents.some((item) => ["401", "404", "405"].includes(item.invoice)), false);
+});
+
+test("inclui alíquota zero da remessa e conserva o pedido para ligar faturamento e remessa", () => {
+  const result = buildBranchMonthlyModalities("202611", "0108", [
+    header("600", "2", { totalValue: 500 }), header("601", "2", { totalValue: 500 }),
+  ], [line("600", 0, { cfop: "5922", accountingValue: 500 }),
+    line("601", 0, { cfop: "5117", accountingValue: 500 })], [
+    sale("600", "2", { cfop: "5922", orderNumber: "000123", invoiceTotal: 500 }),
+    sale("601", "2", { cfop: "5117", orderNumber: "123", invoiceTotal: 500, icms: 0 }),
+  ]);
+  assert.equal(result.invoiceCount, 1);
+  assert.equal(result.documents[0].value, 500);
+  assert.deepEqual(result.documents[0].orderNumbers, ["123"]);
+  assert.deepEqual(result.rateDocuments.find((item) => item.invoice === "601")?.rates, [{ rate: "0%", value: 500 }]);
+  assert.deepEqual(result.rateDocuments.find((item) => item.invoice === "601")?.orderNumbers, ["123"]);
 });
 
 test("recupera nome do vendedor pelo resumo quando o item não o informa", () => {
