@@ -24,6 +24,9 @@ test("conta notas ativas uma vez por modalidade e cada alíquota presente", () =
   assert.equal(result.sellers[0].modality1, 1);
   assert.equal(result.sellers[0].modality2, 1);
   assert.deepEqual(result.sellers[0].rates, [{ rate: "4%", invoices: 1, value: 50 }, { rate: "12%", invoices: 1, value: 25 }]);
+  assert.equal(result.documents.length, 2);
+  assert.deepEqual(result.documents.find((item) => item.series === "2")?.rates, [{ rate: "4%", value: 50 }, { rate: "12%", value: 25 }]);
+  assert.equal(result.documents.some((item) => item.invoice === "125" || item.invoice === "126"), false);
 });
 
 test("somente itens com CFOP de venda entram no total e no vendedor", () => {
@@ -61,6 +64,21 @@ test("recupera nome do vendedor pelo resumo quando o item não o informa", () =>
   const result = buildBranchMonthlyModalities("202611", "0108", [header("300", "2")], [line("300", 4)],
     [sale("300", "2", { sellerName: "" })], new Map([["007", "MARIA SILVA"]]));
   assert.equal(result.sellers[0].name, "MARIA SILVA");
+});
+
+test("mostra a chave da SF2 e recupera chave única da SFT quando faltar", () => {
+  const key1 = "1".repeat(44);
+  const key2 = "2".repeat(44);
+  const result = buildBranchMonthlyModalities("202611", "0108", [
+    header("500", "2", { accessKey: key1, customerName: "CLIENTE A" }),
+    header("501", "2", { accessKey: "" }),
+    header("502", "R", { accessKey: key1 }),
+  ], [line("500", 12), line("501", 4, { accessKey: key2 })],
+  [sale("500"), sale("501"), sale("502", "R", { cfop: "599" })]);
+  assert.equal(result.documents.find((item) => item.invoice === "500")?.accessKey, key1);
+  assert.equal(result.documents.find((item) => item.invoice === "501")?.accessKey, key2);
+  assert.equal(result.documents.find((item) => item.invoice === "502")?.accessKey, "");
+  assert.equal(result.documents.find((item) => item.invoice === "500")?.customerName, "CLIENTE A");
 });
 
 test("gerente de Curitiba fica restrito à filial 0108, distinta da Matriz 0101", () => {

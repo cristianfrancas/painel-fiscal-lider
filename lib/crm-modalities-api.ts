@@ -3,7 +3,7 @@ import { fiscalBookBranches, fiscalBookUrl, type FiscalBookCredentials } from "@
 import { todayInBrazil } from "@/lib/fiscal-agenda";
 import { getStoredSftCredentials } from "@/lib/sft-api-credentials";
 import type { FiscalBookRow } from "@/lib/sft-api-format";
-import { buildBranchMonthlyModalities, documentKey, isSaleCfop, MODALITIES_START, seriesOf, type ModalityHeader, type ModalitySaleItem } from "@/lib/crm-modalities";
+import { buildBranchMonthlyModalities, MODALITIES_START, type ModalityHeader, type ModalitySaleItem } from "@/lib/crm-modalities";
 
 type ApiPage<T> = { data: T[]; meta: { apiVersion: string; branch?: string; page: number; pageSize: number; totalItems: number; totalPages: number; view?: string } };
 type SellerRow = { sellerCode?: string; sellerName?: string };
@@ -28,7 +28,7 @@ function authorization({ username, password }: FiscalBookCredentials): string {
   return `Basic ${btoa(binary)}`;
 }
 
-function apiUrl(base: string, branch: string, from: string, to: string, kind: "sft" | "sf2" | "sales" | "sellers", page: number, allTypes = false): URL {
+function apiUrl(base: string, branch: string, from: string, to: string, kind: "sft" | "sf2" | "sales" | "sellers", page: number): URL {
   const url = fiscalBookUrl(base, branch, { dateFrom: from, dateTo: to }, page);
   if (kind === "sft") {
     url.searchParams.set("DATEFIELD", "ISSUE");
@@ -42,7 +42,7 @@ function apiUrl(base: string, branch: string, from: string, to: string, kind: "s
     url.searchParams.delete("DELETED");
     if (kind === "sf2") {
       url.searchParams.set("VIEW", "HEADERS");
-      if (!allTypes) url.searchParams.set("TYPE", "N");
+      url.searchParams.set("TYPE", "N");
     } else {
       url.searchParams.set("VIEW", kind === "sales" ? "ITEMS" : "SUMMARY");
       if (kind === "sellers") url.searchParams.set("GROUPBY", "SELLER");
@@ -52,8 +52,8 @@ function apiUrl(base: string, branch: string, from: string, to: string, kind: "s
 }
 
 async function fetchPage<T>(base: string, branch: string, period: { from: string; to: string },
-  kind: "sft" | "sf2" | "sales" | "sellers", page: number, credentials: FiscalBookCredentials, allTypes = false): Promise<ApiPage<T>> {
-  const response = await fetch(apiUrl(base, branch, period.from, period.to, kind, page, allTypes), {
+  kind: "sft" | "sf2" | "sales" | "sellers", page: number, credentials: FiscalBookCredentials): Promise<ApiPage<T>> {
+  const response = await fetch(apiUrl(base, branch, period.from, period.to, kind, page), {
     method: "GET", headers: { Accept: "application/json", Authorization: authorization(credentials) },
     cache: "no-store", redirect: "manual", signal: AbortSignal.timeout(30_000),
   });
@@ -74,13 +74,13 @@ async function fetchPage<T>(base: string, branch: string, period: { from: string
 }
 
 async function fetchAll<T>(base: string, branch: string, period: { from: string; to: string },
-  kind: "sft" | "sf2" | "sales" | "sellers", credentials: FiscalBookCredentials, allTypes = false): Promise<T[]> {
-  const first = await fetchPage<T>(base, branch, period, kind, 1, credentials, allTypes);
+  kind: "sft" | "sf2" | "sales" | "sellers", credentials: FiscalBookCredentials): Promise<T[]> {
+  const first = await fetchPage<T>(base, branch, period, kind, 1, credentials);
   const rows = [...first.data];
   const count = first.meta.totalItems;
   for (let start = 2; start <= first.meta.totalPages; start += 2) {
     const pages = await Promise.all(Array.from({ length: Math.min(2, first.meta.totalPages - start + 1) }, (_, index) =>
-      fetchPage<T>(base, branch, period, kind, start + index, credentials, allTypes)));
+      fetchPage<T>(base, branch, period, kind, start + index, credentials)));
     for (const result of pages) {
       if (result.meta.totalItems !== count || result.meta.totalPages !== first.meta.totalPages) {
         throw new Error(`A base ${kind.toUpperCase()} da filial ${branch} mudou durante a consulta; tente novamente.`);
@@ -90,69 +90,6 @@ async function fetchAll<T>(base: string, branch: string, period: { from: string;
   }
   if (rows.length !== count) throw new Error(`Contagem da API ${kind.toUpperCase()} da filial ${branch} não confere.`);
   return rows;
-}
-
-// Diagnóstico agregado: não devolve clientes, chaves ou credenciais ao navegador.
-export async function diagnoseCrmModalityBranch(month: string, branch: string) {
-  if (!fiscalBookBranches.some((code) => code === branch)) throw new Error("Filial inválida.");
-  const base = env.SFT_API_BASE_URL?.trim();
-  const credentials = await getStoredSftCredentials();
-  if (!base || !credentials) throw new Error("Configure a API e guarde o acesso do Protheus na Administração.");
-  const period = monthPeriod(month);
-  const [headers, items] = await Promise.all([
-    fetchAll<ModalityHeader>(base, branch, period, "sf2", credentials, true),
-    fetchAll<ModalitySaleItem>(base, branch, period, "sales", credentials),
-  ]);
-  type Sum = { count: number; value: number };
-  const zero = (): Sum => ({ count: 0, value: 0 });
-  const add = (target: Sum, value: number) => { target.count++; target.value += value; };
-  const result = Object.fromEntries(["2", "R"].map((series) => [series, {
-    allHeaders: zero(), activeHeaders: zero(), cancelled: zero(), deleted: zero(), otherType: zero(),
-    matchedSale: zero(), noSalesItem: zero(), noSaleCfop: zero(), salesItemValue: zero(),
-    acceptedEarlier: zero(), acceptedLastDay: zero(),
-    cfops: {} as Record<string, Sum>, types: {} as Record<string, Sum>,
-  }])) as Record<"2" | "R", {
-    allHeaders: Sum; activeHeaders: Sum; cancelled: Sum; deleted: Sum; otherType: Sum;
-    matchedSale: Sum; noSalesItem: Sum; noSaleCfop: Sum; salesItemValue: Sum;
-    acceptedEarlier: Sum; acceptedLastDay: Sum;
-    cfops: Record<string, Sum>; types: Record<string, Sum>;
-  }>;
-  const itemMap = new Map<string, ModalitySaleItem[]>();
-  for (const item of items) {
-    const series = seriesOf(item.series);
-    if (!series) continue;
-    const key = documentKey(series, item.invoice, item.issueDate, item.customerCode, item.customerStore);
-    const group = itemMap.get(key) ?? [];
-    group.push(item);
-    itemMap.set(key, group);
-    if (Number.isFinite(item.invoiceTotal)) {
-      add(result[series].salesItemValue, item.invoiceTotal);
-      const cfop = item.cfop || "vazio";
-      add(result[series].cfops[cfop] ??= zero(), item.invoiceTotal);
-    }
-  }
-  for (const header of headers) {
-    const series = seriesOf(header.series);
-    if (!series || !Number.isFinite(header.totalValue)) continue;
-    const group = result[series];
-    add(group.allHeaders, header.totalValue);
-    add(group.types[header.invoiceType || "vazio"] ??= zero(), header.totalValue);
-    if (header.deleted) { add(group.deleted, header.totalValue); continue; }
-    if (header.cancelDate?.trim()) { add(group.cancelled, header.totalValue); continue; }
-    if (header.invoiceType?.trim().toUpperCase() !== "N") { add(group.otherType, header.totalValue); continue; }
-    add(group.activeHeaders, header.totalValue);
-    const key = documentKey(series, header.invoice, header.issueDate, header.customerCode ?? "", header.customerStore ?? "");
-    const matched = itemMap.get(key);
-    if (!matched?.length) { add(group.noSalesItem, header.totalValue); continue; }
-    const saleItems = matched.filter((item) => isSaleCfop(item.cfop, series));
-    if (!saleItems.length) { add(group.noSaleCfop, header.totalValue); continue; }
-    add(group.matchedSale, header.totalValue);
-    const value = saleItems.length === matched.length ? header.totalValue :
-      saleItems.reduce((sum, item) => sum + item.invoiceTotal, 0);
-    const date = String(header.issueDate).replace(/\D/g, "").slice(0, 8);
-    add(date === period.to ? group.acceptedLastDay : group.acceptedEarlier, value);
-  }
-  return { month, branch, period, headers: headers.length, salesItems: items.length, bySeries: result };
 }
 
 export async function syncCrmModalityBranch(month: string, branch: string): Promise<{ branch: string; month: string; invoices: number; updatedAt: string }> {

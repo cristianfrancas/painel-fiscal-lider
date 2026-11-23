@@ -4,19 +4,24 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Bar, BarChart, CartesianGrid, Cell, Legend, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
 type Counter = { modality1: number; modality2: number; value1: number; value2: number };
+type DocumentRow = { branch: string; invoice: string; series: "2" | "R"; issueDate: string;
+  customerCode: string; customerStore: string; customerName: string; sellerName: string;
+  value: number; cfops: string[]; rates: { rate: string; value: number }[]; accessKey: string };
 type Report = {
-  branches: { code: string; name: string }[]; sellers: string[]; months: string[]; totals: Counter;
+  branches: { code: string; name: string }[]; sellers: string[]; availableRates: string[]; months: string[]; totals: Counter;
   byMonth: (Counter & { month: string; loadedBranches: number })[];
   byBranch: (Counter & { branch: string; name: string })[];
   bySeller: (Counter & { seller: string })[];
   rates: { rate: string; invoices: number; value: number; share: number }[]; withoutRate: number;
   coverage: { loaded: number; expected: number; lastUpdatedAt: string | null };
+  documents: { page: number; pageSize: number; total: number; rows: DocumentRow[] };
 };
 
 const money = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
 const integer = new Intl.NumberFormat("pt-BR");
 const percentage = new Intl.NumberFormat("pt-BR", { style: "percent", maximumFractionDigits: 1 });
 const monthLabel = (month: string) => `${month.slice(4, 6)}/${month.slice(0, 4)}`;
+const dateLabel = (value: string) => { const digits = value.replace(/\D/g, ""); return digits.length >= 8 ? `${digits.slice(6, 8)}/${digits.slice(4, 6)}/${digits.slice(0, 4)}` : value; };
 const color1 = "#208764";
 const color2 = "#d39a2e";
 
@@ -27,6 +32,11 @@ export function CrmModalities({ isOwner, crmBranches }: { isOwner: boolean; crmB
   const [to, setTo] = useState(currentMonth < "202611" ? "202611" : currentMonth);
   const [branch, setBranch] = useState("");
   const [seller, setSeller] = useState("");
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
+  const [modality, setModality] = useState("");
+  const [rate, setRate] = useState("");
+  const [page, setPage] = useState(1);
   const [chartMetric, setChartMetric] = useState<"quantity" | "value">("quantity");
   const [syncMonth, setSyncMonth] = useState(to);
   const [report, setReport] = useState<Report | null>(null);
@@ -50,6 +60,11 @@ export function CrmModalities({ isOwner, crmBranches }: { isOwner: boolean; crmB
       const params = new URLSearchParams({ de: from, ate: to });
       if (branch) params.set("filial", branch);
       if (seller) params.set("vendedor", seller);
+      if (dateFrom) params.set("dataDe", dateFrom);
+      if (dateTo) params.set("dataAte", dateTo);
+      if (modality) params.set("modalidade", modality);
+      if (rate) params.set("aliquota", rate);
+      params.set("pagina", String(page));
       const response = await fetch(`/api/crm/modalidades?${params}`, { cache: "no-store", signal });
       const data = await response.json() as Report & { error?: string };
       if (!response.ok) throw new Error(data.error || "Não foi possível carregar Modalidades.");
@@ -57,7 +72,7 @@ export function CrmModalities({ isOwner, crmBranches }: { isOwner: boolean; crmB
     } catch (issue) {
       if ((issue as Error).name !== "AbortError") setError((issue as Error).message);
     } finally { if (!signal?.aborted) setLoading(false); }
-  }, [from, to, branch, seller]);
+  }, [from, to, branch, seller, dateFrom, dateTo, modality, rate, page]);
   useEffect(() => { const controller = new AbortController(); void refresh(controller.signal); return () => controller.abort(); }, [refresh]);
 
   async function updateFromApis() {
@@ -86,15 +101,21 @@ export function CrmModalities({ isOwner, crmBranches }: { isOwner: boolean; crmB
     { name: "Modalidade 2 · série R", value: chartMetric === "value" ? report.totals.value2 : report.totals.modality2, fill: color2 }] : [];
   const rateRows = report?.rates.map((item) => ({ ...item, label: item.rate })) ?? [];
   const chartFormat = (value: number) => chartMetric === "value" ? money.format(value) : integer.format(value);
+  const pageCount = report ? Math.max(1, Math.ceil(report.documents.total / report.documents.pageSize)) : 1;
+  const maxFilterDate = `${to.slice(0, 4)}-${to.slice(4, 6)}-${String(new Date(Date.UTC(Number(to.slice(0, 4)), Number(to.slice(4, 6)), 0)).getUTCDate()).padStart(2, "0")}`;
 
   return <div className="crm-modalities">
-    <section className="surface-card crm-modalities-intro"><div><p className="section-eyebrow">DESDE 01/11/2026 · SF2 + SFT + VENDAS</p><h3>Modalidades de vendas</h3><p className="toolbox-muted mt-2">Modalidade 1: notas de venda ativas da série 2. Modalidade 2: notas de venda ativas da série R. Outras operações, notas canceladas e registros excluídos não entram.</p></div>
+    <section className="surface-card crm-modalities-intro"><div><p className="section-eyebrow">DESDE 01/11/2026 · SF2 + SFT + VENDAS</p><h3>Modalidades de vendas</h3><p className="toolbox-muted mt-2">Modalidade 1: notas de venda ativas da série 2. Modalidade 2: notas de venda ativas da série R. Outras operações, notas canceladas e registros excluídos não entram.</p><p className="surface-note mt-2">Modalidades usa a data de emissão e a consulta atual do Protheus. O Dashboard Executivo usa o mês de referência do último REP001 importado. Os totais podem variar por data de extração e critérios do relatório.</p></div>
       {report?.coverage.lastUpdatedAt && <span className="surface-note">Última consulta: {new Date(report.coverage.lastUpdatedAt).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}</span>}</section>
     <section className="surface-card"><div className="surface-heading"><h3>Filtros</h3><span className="surface-note">Emissão das notas</span></div><div className="crm-filters">
-      <label className="filter-label">De<select value={from} onChange={(event) => { setFrom(event.target.value); if (event.target.value > to) setTo(event.target.value); }}>{months.map((month) => <option value={month} key={month}>{monthLabel(month)}</option>)}</select></label>
-      <label className="filter-label">Até<select value={to} onChange={(event) => { setTo(event.target.value); if (event.target.value < from) setFrom(event.target.value); }}>{months.map((month) => <option value={month} key={month}>{monthLabel(month)}</option>)}</select></label>
-      <label className="filter-label">Filial<select value={branch} onChange={(event) => { setBranch(event.target.value); setSeller(""); }}><option value="">{crmBranches.length ? "Minhas filiais" : "Todas as filiais"}</option>{report?.branches.map((item) => <option value={item.code} key={item.code}>{item.code} · {item.name}</option>)}</select></label>
-      <label className="filter-label">Vendedor<select value={seller} onChange={(event) => setSeller(event.target.value)}><option value="">Todos os vendedores</option>{report?.sellers.map((name) => <option value={name} key={name}>{name}</option>)}</select></label>
+      <label className="filter-label">Mês inicial<select value={from} onChange={(event) => { setFrom(event.target.value); if (event.target.value > to) setTo(event.target.value); setDateFrom(""); setDateTo(""); setPage(1); }}>{months.map((month) => <option value={month} key={month}>{monthLabel(month)}</option>)}</select></label>
+      <label className="filter-label">Mês final<select value={to} onChange={(event) => { setTo(event.target.value); if (event.target.value < from) setFrom(event.target.value); setDateFrom(""); setDateTo(""); setPage(1); }}>{months.map((month) => <option value={month} key={month}>{monthLabel(month)}</option>)}</select></label>
+      <label className="filter-label">Data inicial<input type="date" min={`${from.slice(0, 4)}-${from.slice(4, 6)}-01`} max={maxFilterDate} value={dateFrom} onChange={(event) => { setDateFrom(event.target.value); setPage(1); }} /></label>
+      <label className="filter-label">Data final<input type="date" min={`${from.slice(0, 4)}-${from.slice(4, 6)}-01`} max={maxFilterDate} value={dateTo} onChange={(event) => { setDateTo(event.target.value); setPage(1); }} /></label>
+      <label className="filter-label">Filial<select value={branch} onChange={(event) => { setBranch(event.target.value); setSeller(""); setPage(1); }}><option value="">{crmBranches.length ? "Minhas filiais" : "Todas as filiais"}</option>{report?.branches.map((item) => <option value={item.code} key={item.code}>{item.code} · {item.name}</option>)}</select></label>
+      <label className="filter-label">Vendedor<select value={seller} onChange={(event) => { setSeller(event.target.value); setPage(1); }}><option value="">Todos os vendedores</option>{report?.sellers.map((name) => <option value={name} key={name}>{name}</option>)}</select></label>
+      <label className="filter-label">Modalidade<select value={modality} onChange={(event) => { setModality(event.target.value); if (event.target.value === "2") setRate(""); setPage(1); }}><option value="">Todas</option><option value="1">Modalidade 1 · série 2</option><option value="2">Modalidade 2 · série R</option></select></label>
+      <label className="filter-label">Alíquota ICMS<select value={rate} disabled={modality === "2"} onChange={(event) => { setRate(event.target.value); if (event.target.value) setModality("1"); setPage(1); }}><option value="">Todas as alíquotas</option>{report?.availableRates.map((value) => <option value={value} key={value}>{value === "sem" ? "Sem alíquota identificada" : value}</option>)}</select></label>
     </div></section>
     {isOwner && <section className="surface-card crm-modalities-update"><div><p className="section-eyebrow">ATUALIZAR PELAS APIS</p><h3>Consultar notas e alíquotas</h3><p className="toolbox-muted mt-2">Faça a primeira atualização para ver os dados agora. Depois, o mês atual é renovado diariamente no servidor; o botão continua disponível para uma consulta imediata. O CRM importado por planilha permanece independente.</p></div><div className="crm-modalities-update-controls"><label className="filter-label">Mês<select value={syncMonth} onChange={(event) => setSyncMonth(event.target.value)} disabled={updating}>{months.map((month) => <option value={month} key={month}>{monthLabel(month)}</option>)}</select></label><button className="primary-button" type="button" disabled={updating || !report} onClick={() => void updateFromApis()}>{updating ? "Consultando…" : "Atualizar Modalidades"}</button></div>{progress && <p className="surface-note" role="status">{progress}</p>}</section>}
     {error && <p className="upload-error" role="alert">{error}</p>}
@@ -107,6 +128,10 @@ export function CrmModalities({ isOwner, crmBranches }: { isOwner: boolean; crmB
         <div className="metric-card"><p className="metric-label">Modalidade 1 · série 2</p><p className="metric-value">{integer.format(report.totals.modality1)}</p><p className="surface-note">{percentage.format(modeShare)} das notas · {money.format(report.totals.value1)}</p></div>
         <div className="metric-card"><p className="metric-label">Modalidade 2 · série R</p><p className="metric-value">{integer.format(report.totals.modality2)}</p><p className="surface-note">{percentage.format(totalNotes ? 1 - modeShare : 0)} das notas · {money.format(report.totals.value2)}</p></div>
       </div>
+      <section className="surface-card"><div className="surface-heading"><div><h3>Notas de venda</h3><p className="surface-note mt-2">{integer.format(report.documents.total)} nota(s) nos filtros · valores conferidos com os totais acima</p></div><span className="surface-note">Página {Math.min(page, pageCount)} de {pageCount}</span></div>
+        <div className="crm-table-scroll"><table className="toolbox-table crm-table crm-modalities-documents"><thead><tr><th>Modalidade</th><th>NF</th><th>Emissão</th><th>Filial</th><th>Cliente</th><th>Vendedor</th><th>CFOP</th><th>Alíquota ICMS</th><th>Valor</th><th>Chave NF-e</th></tr></thead><tbody>{report.documents.rows.map((item) => <tr key={`${item.branch}-${item.series}-${item.invoice}-${item.issueDate}-${item.customerCode}-${item.customerStore}`}><td>{item.series === "2" ? "1 · série 2" : "2 · série R"}</td><td><strong>{item.invoice}</strong></td><td>{dateLabel(item.issueDate)}</td><td>{item.branch} · {report.branches.find((branchItem) => branchItem.code === item.branch)?.name ?? item.branch}</td><td>{item.customerName || `${item.customerCode}/${item.customerStore}`}</td><td>{item.sellerName}</td><td>{item.cfops.join(", ") || "—"}</td><td>{item.series === "2" ? item.rates.length ? item.rates.map((entry) => entry.rate).join(", ") : "Não identificada" : "—"}</td><td className="crm-numeric">{money.format(item.value)}</td><td className="crm-modalities-key">{item.series === "2" ? item.accessKey || "Não informada" : "—"}</td></tr>)}{!report.documents.rows.length && <tr><td colSpan={10}>Nenhuma nota encontrada para os filtros. {report.coverage.loaded < report.coverage.expected ? "Atualize as filiais pendentes para completar a base." : ""}</td></tr>}</tbody></table></div>
+        <div className="crm-modalities-pagination"><span className="surface-note">{report.documents.total ? `${integer.format((page - 1) * report.documents.pageSize + 1)}–${integer.format(Math.min(page * report.documents.pageSize, report.documents.total))} de ${integer.format(report.documents.total)}` : "0 notas"}</span><div className="flex gap-2"><button type="button" className="toolbox-action" disabled={page <= 1 || loading} onClick={() => setPage(page - 1)}>Anterior</button><button type="button" className="toolbox-action" disabled={page >= pageCount || loading} onClick={() => setPage(page + 1)}>Próxima</button></div></div>
+      </section>
       <section className="surface-card"><div className="surface-heading"><h3>Gráficos</h3><label className="filter-label">Mostrar<select value={chartMetric} onChange={(event) => setChartMetric(event.target.value as "quantity" | "value")}><option value="quantity">Quantidade de notas</option><option value="value">Valor das vendas (R$)</option></select></label></div></section>
       <div className="crm-chart-grid"><section className="surface-card"><div className="surface-heading"><h3>Evolução por modalidade</h3><span className="surface-note">{chartMetric === "value" ? "Valor das vendas" : "Quantidade de notas"}</span></div><div className="crm-chart"><ResponsiveContainer width="100%" height="100%"><BarChart data={report.byMonth} margin={{ top: 12, right: 8, left: 0, bottom: 4 }}><CartesianGrid stroke="var(--border)" strokeDasharray="3 4" vertical={false} /><XAxis dataKey="month" tickFormatter={monthLabel} fontSize={12} /><YAxis allowDecimals={false} fontSize={12} tickFormatter={(value) => chartMetric === "value" ? `${integer.format(Number(value) / 1000)} mil` : integer.format(Number(value))} /><Tooltip formatter={(value, name) => [chartFormat(Number(value ?? 0)), String(name).endsWith("1") ? "Modalidade 1" : "Modalidade 2"]} labelFormatter={(label) => monthLabel(String(label))} /><Legend formatter={(name) => String(name).endsWith("1") ? "Modalidade 1 · série 2" : "Modalidade 2 · série R"} /><Bar dataKey={chartMetric === "value" ? "value1" : "modality1"} stackId="total" fill={color1} /><Bar dataKey={chartMetric === "value" ? "value2" : "modality2"} stackId="total" fill={color2} /></BarChart></ResponsiveContainer></div></section>
         <section className="surface-card"><div className="surface-heading"><h3>Participação</h3><span className="surface-note">{chartMetric === "value" ? "Valor por série" : "Notas por série"}</span></div><div className="crm-chart"><ResponsiveContainer width="100%" height="100%"><PieChart><Pie data={pie} dataKey="value" nameKey="name" innerRadius={65} outerRadius={100} paddingAngle={totalNotes ? 3 : 0}>{pie.map((item) => <Cell key={item.name} fill={item.fill} />)}</Pie><Tooltip formatter={(value) => chartFormat(Number(value ?? 0))} /><Legend /></PieChart></ResponsiveContainer></div></section></div>

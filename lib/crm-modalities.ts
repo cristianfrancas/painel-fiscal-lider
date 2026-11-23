@@ -17,7 +17,7 @@ export function modalityBranchesForCrmScope(crmBranches: string[]): string[] {
 export type Modality = "2" | "R";
 export type ModalityHeader = {
   branch: string; invoice: string; series: string; issueDate: string; invoiceType?: string;
-  customerCode?: string; customerStore?: string; seller?: string; totalValue: number;
+  customerCode?: string; customerStore?: string; customerName?: string; seller?: string; accessKey?: string; totalValue: number;
   deleted: boolean; cancelDate?: string;
 };
 export type ModalitySaleItem = {
@@ -30,15 +30,21 @@ export type SellerMonthlyModality = {
   withoutRate: number;
 };
 export type BranchMonthlyModalities = {
-  version: 2; month: string; branch: string; invoiceCount: number; sftRows: number;
-  sellers: SellerMonthlyModality[];
+  version: 3; month: string; branch: string; invoiceCount: number; sftRows: number;
+  sellers: SellerMonthlyModality[]; documents: ModalityDocument[];
+};
+export type ModalityDocument = {
+  branch: string; invoice: string; series: Modality; issueDate: string;
+  customerCode: string; customerStore: string; customerName: string;
+  sellerCode: string; sellerName: string; value: number; cfops: string[];
+  rates: { rate: string; value: number }[]; accessKey: string;
 };
 
 const digits = (value: string) => String(value ?? "").replace(/\D/g, "");
 const monthOf = (value: string) => digits(value).slice(0, 6);
 const dayOf = (value: string) => digits(value).slice(0, 8);
 const numberOf = (value: string) => digits(value).replace(/^0+(?=\d)/, "");
-export const seriesOf = (value: string): Modality | null => {
+const seriesOf = (value: string): Modality | null => {
   const normalized = String(value ?? "").trim().toUpperCase();
   return normalized === "R" ? "R" : normalized.replace(/^0+(?=\d)/, "") === "2" ? "2" : null;
 };
@@ -53,7 +59,7 @@ export function isSaleCfop(value: string, series?: Modality): boolean {
     number === 5922 || number === 6922 || number === 7101 || number === 7102
   );
 }
-export const documentKey = (series: Modality, invoice: string, issueDate: string, customer: string, store: string) =>
+const documentKey = (series: Modality, invoice: string, issueDate: string, customer: string, store: string) =>
   [series, numberOf(invoice), dayOf(issueDate), customer.trim(), store.trim()].join("|");
 
 export function buildBranchMonthlyModalities(
@@ -71,15 +77,16 @@ export function buildBranchMonthlyModalities(
     invoices.set(documentKey(series, header.invoice, header.issueDate, header.customerCode ?? "", header.customerStore ?? ""), { ...header, series });
   }
 
-  const saleItemsByDocument = new Map<string, { items: number; saleItems: number; saleValue: number; sellers: Map<string, { code: string; name: string; value: number }> }>();
+  const saleItemsByDocument = new Map<string, { items: number; saleItems: number; saleValue: number; cfops: Set<string>; sellers: Map<string, { code: string; name: string; value: number }> }>();
   for (const item of salesItems) {
     const series = seriesOf(item.series);
     if (!series || monthOf(item.issueDate) !== month || !Number.isFinite(item.invoiceTotal)) continue;
     const key = documentKey(series, item.invoice, item.issueDate, item.customerCode, item.customerStore);
     if (!invoices.has(key)) continue;
-    const current = saleItemsByDocument.get(key) ?? { items: 0, saleItems: 0, saleValue: 0, sellers: new Map() };
+    const current = saleItemsByDocument.get(key) ?? { items: 0, saleItems: 0, saleValue: 0, cfops: new Set<string>(), sellers: new Map() };
     current.items += 1;
     if (isSaleCfop(item.cfop, series)) {
+      current.cfops.add(item.cfop);
       current.saleItems += 1;
       current.saleValue += item.invoiceTotal;
       const code = String(item.sellerCode ?? "").trim();
@@ -94,6 +101,7 @@ export function buildBranchMonthlyModalities(
   }
 
   const ratesByDocument = new Map<string, Map<string, number>>();
+  const keysByDocument = new Map<string, Set<string>>();
   for (const row of sftRows) {
     const series = seriesOf(row.series);
     if (row.branch !== branch || !series || monthOf(row.issueDate) !== month ||
@@ -102,6 +110,10 @@ export function buildBranchMonthlyModalities(
       row.deleted || Boolean(row.cancelDate?.trim())) continue;
     const key = documentKey(series, row.invoice, row.issueDate, row.partnerCode ?? "", row.partnerStore ?? "");
     if (!invoices.has(key)) continue;
+    if (series === "2" && /^\d{44}$/.test(row.accessKey?.trim() ?? "")) {
+      const keys = keysByDocument.get(key) ?? new Set<string>();
+      keys.add(row.accessKey.trim()); keysByDocument.set(key, keys);
+    }
     if (series !== "2" || !isSaleCfop(row.cfop, series)) continue;
     const rate = row.icmsRate;
     if (typeof rate !== "number" || !Number.isFinite(rate) || rate < 0 || rate > 100) continue;
@@ -112,6 +124,7 @@ export function buildBranchMonthlyModalities(
   }
 
   const bySeller = new Map<string, SellerMonthlyModality>();
+  const documents: ModalityDocument[] = [];
   for (const [key, invoice] of invoices) {
     const sale = saleItemsByDocument.get(key);
     if (!sale?.saleItems) continue;
@@ -124,6 +137,15 @@ export function buildBranchMonthlyModalities(
     const current = bySeller.get(groupKey) ?? { code, name, modality1: 0, modality2: 0, value1: 0, value2: 0, rates: [], withoutRate: 0 };
     if (current.name.startsWith("Nome não localizado") && rawName) current.name = name;
     const saleValue = sale.saleItems === sale.items ? invoice.totalValue : sale.saleValue;
+    const sftKeys = [...(keysByDocument.get(key) ?? [])];
+    const headerKey = invoice.accessKey?.trim() ?? "";
+    documents.push({ branch, invoice: invoice.invoice, series: invoice.series, issueDate: invoice.issueDate,
+      customerCode: invoice.customerCode ?? "", customerStore: invoice.customerStore ?? "",
+      customerName: invoice.customerName ?? "", sellerCode: code, sellerName: name,
+      value: saleValue, cfops: [...sale.cfops].sort(),
+      rates: [...(ratesByDocument.get(key) ?? new Map<string, number>())].map(([rate, value]) => ({ rate, value })),
+      accessKey: invoice.series === "2" ? /^\d{44}$/.test(headerKey) ? headerKey : sftKeys.length === 1 ? sftKeys[0] : "" : "",
+    });
     if (invoice.series === "2") {
       current.modality1 += 1;
       current.value1 += saleValue;
@@ -140,6 +162,6 @@ export function buildBranchMonthlyModalities(
     }
     bySeller.set(groupKey, current);
   }
-  return { version: 2, month, branch, invoiceCount: [...bySeller.values()].reduce((sum, item) => sum + item.modality1 + item.modality2, 0), sftRows: sftRows.length,
-    sellers: [...bySeller.values()].map((item) => ({ ...item, rates: item.rates.sort((a, b) => parseFloat(a.rate) - parseFloat(b.rate)) })) };
+  return { version: 3, month, branch, invoiceCount: documents.length, sftRows: sftRows.length,
+    sellers: [...bySeller.values()].map((item) => ({ ...item, rates: item.rates.sort((a, b) => parseFloat(a.rate) - parseFloat(b.rate)) })), documents };
 }

@@ -1,15 +1,17 @@
 import { env } from "cloudflare:workers";
 import { getCrmActor } from "@/lib/fiscal-access";
 import { todayInBrazil } from "@/lib/fiscal-agenda";
-import { MODALITIES_START, MODALITY_BRANCH_NAMES, modalityBranchesForCrmScope, type BranchMonthlyModalities } from "@/lib/crm-modalities";
+import { MODALITIES_START, MODALITY_BRANCH_NAMES, modalityBranchesForCrmScope, type BranchMonthlyModalities, type ModalityDocument } from "@/lib/crm-modalities";
 
 export const dynamic = "force-dynamic";
 
 type Counter = { modality1: number; modality2: number; value1: number; value2: number };
 const empty = (): Counter => ({ modality1: 0, modality2: 0, value1: 0, value2: 0 });
-const add = (target: Counter, value: Counter) => {
-  target.modality1 += value.modality1; target.modality2 += value.modality2;
-  target.value1 += value.value1; target.value2 += value.value2;
+const dateDigits = (value: string) => value.replace(/\D/g, "").slice(0, 8);
+const validDate = (value: string) => {
+  const parsed = Date.parse(`${value}T00:00:00.000Z`);
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(parsed) &&
+    new Date(parsed).toISOString().slice(0, 10) === value;
 };
 
 export async function GET(request: Request): Promise<Response> {
@@ -19,14 +21,27 @@ export async function GET(request: Request): Promise<Response> {
   }
   if (!env.DB) return Response.json({ error: "Banco de dados indisponível." }, { status: 503 });
   const url = new URL(request.url);
-  const current = todayInBrazil().replace(/\D/g, "").slice(0, 6);
+  const current = dateDigits(todayInBrazil()).slice(0, 6);
   const from = url.searchParams.get("de") || MODALITIES_START;
   const to = url.searchParams.get("ate") || current;
   const branch = url.searchParams.get("filial") || "";
   const seller = url.searchParams.get("vendedor") || "";
+  const modality = url.searchParams.get("modalidade") || "";
+  const rate = url.searchParams.get("aliquota") || "";
+  const lastDay = new Date(Date.UTC(Number(to.slice(0, 4)), Number(to.slice(4, 6)), 0)).getUTCDate();
+  const dateFrom = url.searchParams.get("dataDe") || `${from.slice(0, 4)}-${from.slice(4, 6)}-01`;
+  const dateTo = url.searchParams.get("dataAte") || `${to.slice(0, 4)}-${to.slice(4, 6)}-${String(lastDay).padStart(2, "0")}`;
+  const page = Number(url.searchParams.get("pagina") || "1");
+  const pageSize = 50;
   if (!/^20\d{4}$/.test(from) || !/^20\d{4}$/.test(to) || Number(from.slice(4)) < 1 || Number(from.slice(4)) > 12 ||
     Number(to.slice(4)) < 1 || Number(to.slice(4)) > 12 || from < MODALITIES_START || to > current || from > to ||
-    seller.length > 120) return Response.json({ error: "Filtros inválidos." }, { status: 400 });
+    seller.length > 120 || !["", "1", "2"].includes(modality) ||
+    (rate && rate !== "sem" && !/^\d{1,3}(?:\.\d{1,4})?%$/.test(rate)) ||
+    !validDate(dateFrom) || !validDate(dateTo) || dateFrom > dateTo ||
+    dateDigits(dateFrom) < `${from}01` || dateDigits(dateTo) > `${to}${String(lastDay).padStart(2, "0")}` ||
+    !Number.isSafeInteger(page) || page < 1 || page > 100000) {
+    return Response.json({ error: "Filtros inválidos." }, { status: 400 });
+  }
   const allowedBranches = modalityBranchesForCrmScope(actor.crmBranches);
   if (!allowedBranches.length || (branch && !allowedBranches.includes(branch))) {
     return Response.json({ error: "Filial fora do seu acesso." }, { status: 403 });
@@ -35,16 +50,32 @@ export async function GET(request: Request): Promise<Response> {
   try {
     const result = await env.DB.prepare("SELECT month, branch, payload, updated_at AS updatedAt FROM crm_modality_months WHERE month BETWEEN ? AND ? ORDER BY month, branch")
       .bind(from, to).all<{ month: string; branch: string; payload: string; updatedAt: string }>();
-    const source = result.results.filter((item) => {
-      if (!selectedBranches.includes(item.branch)) return false;
-      const parsed = JSON.parse(item.payload) as BranchMonthlyModalities;
-      return parsed.version === 2;
-    });
+    const source = result.results.filter((item) => selectedBranches.includes(item.branch)).map((item) => ({
+      ...item, parsed: JSON.parse(item.payload) as BranchMonthlyModalities,
+    })).filter((item) => item.parsed.version === 3);
     const sellers = new Set<string>();
+    const availableRates = new Set<string>();
+    const documents: ModalityDocument[] = [];
+    const loadedByMonth = new Map<string, number>();
     for (const row of source) {
-      const parsed = JSON.parse(row.payload) as BranchMonthlyModalities;
-      if (parsed.month !== row.month || parsed.branch !== row.branch) throw new Error("Base de modalidades inconsistente.");
-      for (const item of parsed.sellers) sellers.add(item.name);
+      if (row.parsed.month !== row.month || row.parsed.branch !== row.branch || !Array.isArray(row.parsed.documents)) {
+        throw new Error("Base de modalidades inconsistente.");
+      }
+      loadedByMonth.set(row.month, (loadedByMonth.get(row.month) ?? 0) + 1);
+      for (const item of row.parsed.documents) {
+        sellers.add(item.sellerName);
+        if (item.series === "2") {
+          if (!item.rates.length) availableRates.add("sem");
+          for (const entry of item.rates) availableRates.add(entry.rate);
+        }
+        if (seller && item.sellerName !== seller) continue;
+        if (modality && item.series !== (modality === "1" ? "2" : "R")) continue;
+        if (rate && (item.series !== "2" ||
+          (rate === "sem" ? item.rates.length > 0 : !item.rates.some((entry) => entry.rate === rate)))) continue;
+        const issued = dateDigits(item.issueDate);
+        if (issued < dateDigits(dateFrom) || issued > dateDigits(dateTo)) continue;
+        documents.push(item);
+      }
     }
     const totals = empty();
     const byMonth = new Map<string, Counter & { month: string; loadedBranches: number }>();
@@ -52,24 +83,23 @@ export async function GET(request: Request): Promise<Response> {
     const bySeller = new Map<string, Counter & { seller: string }>();
     const byRate = new Map<string, { invoices: number; value: number }>();
     let withoutRate = 0;
-    for (const row of source) {
-      const parsed = JSON.parse(row.payload) as BranchMonthlyModalities;
-      const month = byMonth.get(row.month) ?? { month: row.month, loadedBranches: 0, ...empty() };
-      month.loadedBranches += 1;
-      byMonth.set(row.month, month);
-      const filial = byBranch.get(row.branch) ?? { branch: row.branch, name: MODALITY_BRANCH_NAMES[row.branch], ...empty() };
-      byBranch.set(row.branch, filial);
-      for (const item of parsed.sellers) {
-        if (seller && item.name !== seller) continue;
-        add(totals, item); add(month, item); add(filial, item);
-        const vendedor = bySeller.get(item.name) ?? { seller: item.name, ...empty() };
-        add(vendedor, item); bySeller.set(item.name, vendedor);
-        withoutRate += item.withoutRate;
-        for (const rate of item.rates) {
-          const current = byRate.get(rate.rate) ?? { invoices: 0, value: 0 };
-          current.invoices += rate.invoices;
-          current.value += rate.value;
-          byRate.set(rate.rate, current);
+    for (const item of documents) {
+      const monthKey = dateDigits(item.issueDate).slice(0, 6);
+      const month = byMonth.get(monthKey) ?? { month: monthKey, loadedBranches: loadedByMonth.get(monthKey) ?? 0, ...empty() };
+      const filial = byBranch.get(item.branch) ?? { branch: item.branch, name: MODALITY_BRANCH_NAMES[item.branch], ...empty() };
+      const vendedor = bySeller.get(item.sellerName) ?? { seller: item.sellerName, ...empty() };
+      for (const target of [totals, month, filial, vendedor]) {
+        if (item.series === "2") { target.modality1++; target.value1 += item.value; }
+        else { target.modality2++; target.value2 += item.value; }
+      }
+      byMonth.set(monthKey, month); byBranch.set(item.branch, filial); bySeller.set(item.sellerName, vendedor);
+      if (item.series === "2") {
+        if (!item.rates.length) withoutRate++;
+        for (const entry of item.rates) {
+          if (rate && rate !== entry.rate) continue;
+          const currentRate = byRate.get(entry.rate) ?? { invoices: 0, value: 0 };
+          currentRate.invoices++; currentRate.value += entry.value;
+          byRate.set(entry.rate, currentRate);
         }
       }
     }
@@ -78,14 +108,20 @@ export async function GET(request: Request): Promise<Response> {
       months.push(`${year}${String(month).padStart(2, "0")}`);
       month += 1; if (month > 12) { month = 1; year += 1; }
     }
-    return Response.json({ from, to, branch, seller, branches: allowedBranches.map((code) => ({ code, name: MODALITY_BRANCH_NAMES[code] })),
-      sellers: [...sellers].sort((a, b) => a.localeCompare(b, "pt-BR")), months, totals,
-      byMonth: months.map((month) => byMonth.get(month) ?? { month, loadedBranches: 0, ...empty() }),
+    documents.sort((a, b) => dateDigits(b.issueDate).localeCompare(dateDigits(a.issueDate)) ||
+      b.branch.localeCompare(a.branch) || b.invoice.localeCompare(a.invoice));
+    return Response.json({ from, to, branch, seller, modality, rate, dateFrom, dateTo,
+      branches: allowedBranches.map((code) => ({ code, name: MODALITY_BRANCH_NAMES[code] })),
+      sellers: [...sellers].sort((a, b) => a.localeCompare(b, "pt-BR")),
+      availableRates: [...availableRates].sort((a, b) => parseFloat(a) - parseFloat(b)), months, totals,
+      byMonth: months.map((month) => byMonth.get(month) ?? { month, loadedBranches: loadedByMonth.get(month) ?? 0, ...empty() }),
       byBranch: [...byBranch.values()].sort((a, b) => b.modality1 + b.modality2 - a.modality1 - a.modality2),
       bySeller: [...bySeller.values()].sort((a, b) => b.modality1 + b.modality2 - a.modality1 - a.modality2),
-      rates: [...byRate.entries()].map(([rate, { invoices, value }]) => ({ rate, invoices, value, share: totals.modality1 ? invoices / totals.modality1 : 0 }))
+      rates: [...byRate.entries()].map(([label, { invoices, value }]) => ({ rate: label, invoices, value, share: totals.modality1 ? invoices / totals.modality1 : 0 }))
         .sort((a, b) => Number.parseFloat(a.rate) - Number.parseFloat(b.rate)),
-      withoutRate, coverage: { loaded: source.length, expected: months.length * selectedBranches.length,
+      withoutRate, documents: { page, pageSize, total: documents.length,
+        rows: documents.slice((page - 1) * pageSize, page * pageSize) },
+      coverage: { loaded: source.length, expected: months.length * selectedBranches.length,
         lastUpdatedAt: source.map((row) => row.updatedAt).sort().at(-1) ?? null },
     }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {

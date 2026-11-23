@@ -387,7 +387,7 @@ body {
 .crm-import-controls .primary-button, .crm-table-actions .primary-button { display: inline-flex; align-items: center; gap: 7px; }
 .crm-filters { display: grid; grid-template-columns: 150px 150px minmax(160px, 1fr) minmax(160px, 1fr); gap: 14px; }
 .crm-filters label { margin: 0; }
-.crm-filters select, .crm-table-actions input { width: 100%; min-height: 39px; margin-top: 7px; padding: 7px 10px; border: 1px solid var(--input); border-radius: 8px; background: var(--background); color: var(--foreground); font-size: 13px; }
+.crm-filters select, .crm-filters input, .crm-table-actions input { width: 100%; min-height: 39px; margin-top: 7px; padding: 7px 10px; border: 1px solid var(--input); border-radius: 8px; background: var(--background); color: var(--foreground); font-size: 14px; }
 .crm-tabs { display: flex; flex-wrap: wrap; gap: 8px; }
 .crm-tab { padding: 9px 12px; border: 1px solid var(--border); border-radius: 8px; color: var(--foreground); background: var(--card); font-size: 13px; font-weight: 650; }
 .crm-tab:hover { border-color: #4884bf; }
@@ -474,6 +474,10 @@ body {
 .crm-modalities-rate-list span, .crm-modalities-list span { color: var(--muted-foreground); font-size: 14px; font-variant-numeric: tabular-nums; }
 .crm-modalities-list span { display: inline-flex; flex-wrap: wrap; gap: 10px; }
 .crm-modalities-list b { font-weight: 750; }
+.crm-modalities-documents { min-width: 1450px; }
+.crm-modalities-documents td { vertical-align: top; }
+.crm-modalities-key { max-width: 230px; overflow-wrap: anywhere; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; }
+.crm-modalities-pagination { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 15px; }
 @media (max-width: 690px) { .crm-modalities-intro { flex-direction: column; } .crm-modalities-rates { grid-template-columns: 1fr; } }
 .crm-comment-list strong { display: block; font-size: 14px; }
 .crm-comment-list span { color: var(--muted-foreground); font-size: 12px; }
