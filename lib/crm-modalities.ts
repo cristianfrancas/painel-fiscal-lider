@@ -42,13 +42,15 @@ export const seriesOf = (value: string): Modality | null => {
   const normalized = String(value ?? "").trim().toUpperCase();
   return normalized === "R" ? "R" : normalized.replace(/^0+(?=\d)/, "") === "2" ? "2" : null;
 };
-export function isSaleCfop(value: string): boolean {
+export function isSaleCfop(value: string, series?: Modality): boolean {
   const cfop = String(value ?? "").replace(/\D/g, "");
+  // O Protheus identifica a venda da série R pelo código interno 599.
+  if (series === "R" && cfop === "599") return true;
   const number = Number(cfop);
   return /^\d{4}$/.test(cfop) && (
     (number >= 5101 && number <= 5110) || (number >= 5401 && number <= 5405) ||
     (number >= 6101 && number <= 6110) || (number >= 6401 && number <= 6404) ||
-    number === 7101 || number === 7102
+    number === 5922 || number === 6922 || number === 7101 || number === 7102
   );
 }
 export const documentKey = (series: Modality, invoice: string, issueDate: string, customer: string, store: string) =>
@@ -77,7 +79,7 @@ export function buildBranchMonthlyModalities(
     if (!invoices.has(key)) continue;
     const current = saleItemsByDocument.get(key) ?? { items: 0, saleItems: 0, saleValue: 0, sellers: new Map() };
     current.items += 1;
-    if (isSaleCfop(item.cfop)) {
+    if (isSaleCfop(item.cfop, series)) {
       current.saleItems += 1;
       current.saleValue += item.invoiceTotal;
       const code = String(item.sellerCode ?? "").trim();
@@ -100,7 +102,7 @@ export function buildBranchMonthlyModalities(
       row.deleted || Boolean(row.cancelDate?.trim())) continue;
     const key = documentKey(series, row.invoice, row.issueDate, row.partnerCode ?? "", row.partnerStore ?? "");
     if (!invoices.has(key)) continue;
-    if (series !== "2" || !isSaleCfop(row.cfop)) continue;
+    if (series !== "2" || !isSaleCfop(row.cfop, series)) continue;
     const rate = row.icmsRate;
     if (typeof rate !== "number" || !Number.isFinite(rate) || rate < 0 || rate > 100) continue;
     const label = `${Number(rate.toFixed(4))}%`;

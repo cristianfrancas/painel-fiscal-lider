@@ -28,6 +28,11 @@ test("conta notas ativas uma vez por modalidade e cada alíquota presente", () =
 
 test("somente itens com CFOP de venda entram no total e no vendedor", () => {
   assert.equal(isSaleCfop("5152"), false);
+  assert.equal(isSaleCfop("5117"), false);
+  assert.equal(isSaleCfop("5922"), true);
+  assert.equal(isSaleCfop("6922"), true);
+  assert.equal(isSaleCfop("599", "2"), false);
+  assert.equal(isSaleCfop("599", "R"), true);
   assert.equal(isSaleCfop("6102"), true);
   const result = buildBranchMonthlyModalities("202611", "0108", [header("200", "2", { totalValue: 150 }), header("201", "R")],
     [line("200", 12, { cfop: "5102", accountingValue: 80 }), line("200", 12, { cfop: "5152", accountingValue: 70 })],
@@ -37,6 +42,19 @@ test("somente itens com CFOP de venda entram no total e no vendedor", () => {
   assert.equal(result.sellers[0].name, "MARIA SILVA");
   assert.equal(result.sellers[0].value1, 80);
   assert.deepEqual(result.sellers[0].rates, [{ rate: "12%", invoices: 1, value: 80 }]);
+});
+
+test("conta faturamento de entrega futura e série R sem duplicar a remessa", () => {
+  const result = buildBranchMonthlyModalities("202611", "0108", [
+    header("400", "2", { totalValue: 1000 }), header("401", "2", { totalValue: 1000 }),
+    header("402", "R", { totalValue: 200 }), header("403", "R", { totalValue: 300, cancelDate: "2026-11-11" }),
+  ], [], [sale("400", "2", { cfop: "5922", invoiceTotal: 1000 }),
+    sale("401", "2", { cfop: "5117", invoiceTotal: 1000 }),
+    sale("402", "R", { cfop: "599", invoiceTotal: 200 }),
+    sale("403", "R", { cfop: "599", invoiceTotal: 300 })]);
+  assert.equal(result.invoiceCount, 2);
+  assert.equal(result.sellers[0].value1, 1000);
+  assert.equal(result.sellers[0].value2, 200);
 });
 
 test("recupera nome do vendedor pelo resumo quando o item não o informa", () => {
