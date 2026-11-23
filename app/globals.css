@@ -478,6 +478,18 @@ body {
 .crm-modalities-documents td { vertical-align: top; }
 .crm-modalities-key { max-width: 230px; overflow-wrap: anywhere; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; }
 .crm-modalities-pagination { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 15px; }
+.crm-modalities-chart-breakdown { display: grid; gap: 8px; margin-top: 12px; }
+.crm-modalities-chart-period { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 9px 0; border-top: 1px solid var(--border); font-size: 14px; font-variant-numeric: tabular-nums; }
+.crm-modalities-chart-period > strong { min-width: 70px; }
+.crm-modalities-chart-period > span { display: inline-flex; align-items: center; gap: 5px; }
+.crm-modalities-chart-period i, .crm-modalities-share-breakdown i { display: inline-block; width: 10px; height: 10px; flex: 0 0 10px; border-radius: 50%; }
+.crm-modalities-share-breakdown { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+.crm-modalities-share-breakdown > div { display: grid; gap: 5px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; font-variant-numeric: tabular-nums; }
+.crm-modalities-share-breakdown span { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; }
+.crm-modalities-share-breakdown strong { font-size: 19px; }
+.crm-modalities-share-breakdown small { color: var(--muted-foreground); font-size: 14px; }
+.crm-modalities .recharts-pie-label-text { fill: var(--foreground); font-weight: 750; }
+@media (max-width: 690px) { .crm-modalities-share-breakdown { grid-template-columns: 1fr; } }
 @media (max-width: 690px) { .crm-modalities-intro { flex-direction: column; } .crm-modalities-rates { grid-template-columns: 1fr; } }
 .crm-comment-list strong { display: block; font-size: 14px; }
 .crm-comment-list span { color: var(--muted-foreground); font-size: 12px; }
