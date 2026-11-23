@@ -83,6 +83,8 @@ test("inclui alíquota zero da remessa e conserva o pedido para ligar faturament
   assert.equal(result.invoiceCount, 1);
   assert.equal(result.documents[0].value, 500);
   assert.deepEqual(result.documents[0].orderNumbers, ["123"]);
+  assert.deepEqual(result.documents[0].rates, [{ rate: "0%", value: 500 }]);
+  assert.deepEqual(result.rateDocuments.find((item) => item.invoice === "600")?.rates, [{ rate: "0%", value: 500 }]);
   assert.deepEqual(result.rateDocuments.find((item) => item.invoice === "601")?.rates, [{ rate: "0%", value: 500 }]);
   assert.deepEqual(result.rateDocuments.find((item) => item.invoice === "601")?.orderNumbers, ["123"]);
 });

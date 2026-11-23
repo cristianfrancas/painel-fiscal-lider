@@ -96,7 +96,7 @@ export function buildBranchMonthlyModalities(
     if (!invoices.has(key)) continue;
     const current = saleItemsByDocument.get(key) ?? { items: 0, saleItems: 0, saleValue: 0, cfops: new Set<string>(), orderNumbers: new Set<string>(), sellers: new Map() };
     current.items += 1;
-    if (series === "2" && isSaleCfop(item.cfop, series)) {
+    if (series === "2" && (isSaleCfop(item.cfop, series) || isAdvanceBilling(item.cfop))) {
       const candidate = rateCandidates.get(key);
       const next = candidate ?? { code: String(item.sellerCode ?? "").trim(),
         name: String(item.sellerName ?? "").trim(), orderNumbers: new Set<string>() };
@@ -134,7 +134,8 @@ export function buildBranchMonthlyModalities(
       const keys = keysByDocument.get(key) ?? new Set<string>();
       keys.add(row.accessKey.trim()); keysByDocument.set(key, keys);
     }
-    if (series !== "2" || !isSaleCfop(row.cfop, series) || !rateCandidates.has(key)) continue;
+    if (series !== "2" || !(isSaleCfop(row.cfop, series) ||
+      (isAdvanceBilling(row.cfop) && row.icmsRate === 0)) || !rateCandidates.has(key)) continue;
     const rate = row.icmsRate;
     if (typeof rate !== "number" || !Number.isFinite(rate) || rate < 0 || rate > 100) continue;
     const label = `${Number(rate.toFixed(4))}%`;
