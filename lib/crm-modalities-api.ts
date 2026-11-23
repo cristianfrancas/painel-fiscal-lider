@@ -109,10 +109,12 @@ export async function diagnoseCrmModalityBranch(month: string, branch: string) {
   const result = Object.fromEntries(["2", "R"].map((series) => [series, {
     allHeaders: zero(), activeHeaders: zero(), cancelled: zero(), deleted: zero(), otherType: zero(),
     matchedSale: zero(), noSalesItem: zero(), noSaleCfop: zero(), salesItemValue: zero(),
+    acceptedEarlier: zero(), acceptedLastDay: zero(),
     cfops: {} as Record<string, Sum>, types: {} as Record<string, Sum>,
   }])) as Record<"2" | "R", {
     allHeaders: Sum; activeHeaders: Sum; cancelled: Sum; deleted: Sum; otherType: Sum;
     matchedSale: Sum; noSalesItem: Sum; noSaleCfop: Sum; salesItemValue: Sum;
+    acceptedEarlier: Sum; acceptedLastDay: Sum;
     cfops: Record<string, Sum>; types: Record<string, Sum>;
   }>;
   const itemMap = new Map<string, ModalitySaleItem[]>();
@@ -142,9 +144,13 @@ export async function diagnoseCrmModalityBranch(month: string, branch: string) {
     const key = documentKey(series, header.invoice, header.issueDate, header.customerCode ?? "", header.customerStore ?? "");
     const matched = itemMap.get(key);
     if (!matched?.length) { add(group.noSalesItem, header.totalValue); continue; }
-    const saleItems = matched.filter((item) => isSaleCfop(item.cfop));
+    const saleItems = matched.filter((item) => isSaleCfop(item.cfop, series));
     if (!saleItems.length) { add(group.noSaleCfop, header.totalValue); continue; }
     add(group.matchedSale, header.totalValue);
+    const value = saleItems.length === matched.length ? header.totalValue :
+      saleItems.reduce((sum, item) => sum + item.invoiceTotal, 0);
+    const date = String(header.issueDate).replace(/\D/g, "").slice(0, 8);
+    add(date === period.to ? group.acceptedLastDay : group.acceptedEarlier, value);
   }
   return { month, branch, period, headers: headers.length, salesItems: items.length, bySeries: result };
 }
