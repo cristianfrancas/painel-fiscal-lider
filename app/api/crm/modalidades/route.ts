@@ -52,7 +52,7 @@ export async function GET(request: Request): Promise<Response> {
       .bind(from, to).all<{ month: string; branch: string; payload: string; updatedAt: string }>();
     const source = result.results.filter((item) => selectedBranches.includes(item.branch)).map((item) => ({
       ...item, parsed: JSON.parse(item.payload) as BranchMonthlyModalities,
-    })).filter((item) => item.parsed.version === 3);
+    })).filter((item) => item.parsed.version === 4);
     const sellers = new Set<string>();
     const availableRates = new Set<string>();
     const documents: ModalityDocument[] = [];

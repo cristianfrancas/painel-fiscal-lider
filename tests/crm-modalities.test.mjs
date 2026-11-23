@@ -6,7 +6,7 @@ const header = (invoice, series, overrides = {}) => ({ branch: "0108", invoice, 
   customerCode: "001", customerStore: "01", seller: "007", totalValue: 100, deleted: false, cancelDate: "", invoiceType: "N", ...overrides });
 const line = (invoice, rate, overrides = {}) => ({ branch: "0108", invoice, series: "2", issueDate: "2026-11-10",
   partnerCode: "001", partnerStore: "01", movementType: "S", invoiceType: "N", cfop: "5102", icmsRate: rate,
-  accountingValue: 25, cancelDate: "", deleted: false, ...overrides });
+  accountingValue: 25, icms: 0, cancelDate: "", deleted: false, ...overrides });
 const sale = (invoice, series = "2", overrides = {}) => ({ invoice, series, issueDate: "2026-11-10",
   customerCode: "001", customerStore: "01", cfop: "5102", sellerCode: "007", sellerName: "VITOR CRUZ",
   invoiceTotal: 100, ...overrides });
@@ -31,9 +31,12 @@ test("conta notas ativas uma vez por modalidade e cada alíquota presente", () =
 
 test("somente itens com CFOP de venda entram no total e no vendedor", () => {
   assert.equal(isSaleCfop("5152"), false);
-  assert.equal(isSaleCfop("5117"), false);
-  assert.equal(isSaleCfop("5922"), true);
-  assert.equal(isSaleCfop("6922"), true);
+  assert.equal(isSaleCfop("5117"), true);
+  assert.equal(isSaleCfop("5116"), true);
+  assert.equal(isSaleCfop("6117"), true);
+  assert.equal(isSaleCfop("6116"), true);
+  assert.equal(isSaleCfop("5922"), false);
+  assert.equal(isSaleCfop("6922"), false);
   assert.equal(isSaleCfop("599", "2"), false);
   assert.equal(isSaleCfop("599", "R"), true);
   assert.equal(isSaleCfop("6102"), true);
@@ -47,17 +50,25 @@ test("somente itens com CFOP de venda entram no total e no vendedor", () => {
   assert.deepEqual(result.sellers[0].rates, [{ rate: "12%", invoices: 1, value: 80 }]);
 });
 
-test("conta faturamento de entrega futura e série R sem duplicar a remessa", () => {
+test("conta remessa de entrega futura com ICMS, exclui faturamento prévio e remessa sem ICMS", () => {
   const result = buildBranchMonthlyModalities("202611", "0108", [
     header("400", "2", { totalValue: 1000 }), header("401", "2", { totalValue: 1000 }),
     header("402", "R", { totalValue: 200 }), header("403", "R", { totalValue: 300, cancelDate: "2026-11-11" }),
-  ], [], [sale("400", "2", { cfop: "5922", invoiceTotal: 1000 }),
-    sale("401", "2", { cfop: "5117", invoiceTotal: 1000 }),
+    header("404", "2", { totalValue: 150 }), header("405", "2", { totalValue: 100 }),
+  ], [line("401", 18, { cfop: "5117", icms: 180, accountingValue: 1000 }),
+    line("405", 12, { cfop: "6117", icms: 12, accountingValue: 100 })],
+  [sale("400", "2", { cfop: "5922", invoiceTotal: 1000 }),
+    sale("401", "2", { cfop: "5117", invoiceTotal: 1000, icms: 180 }),
     sale("402", "R", { cfop: "599", invoiceTotal: 200 }),
-    sale("403", "R", { cfop: "599", invoiceTotal: 300 })]);
-  assert.equal(result.invoiceCount, 2);
-  assert.equal(result.sellers[0].value1, 1000);
+    sale("403", "R", { cfop: "599", invoiceTotal: 300 }),
+    sale("404", "2", { cfop: "5117", invoiceTotal: 150, icms: 0 }),
+    sale("405", "2", { cfop: "6117", invoiceTotal: 100, icms: 0 })]);
+  assert.equal(result.invoiceCount, 3);
+  assert.equal(result.sellers[0].value1, 1100);
   assert.equal(result.sellers[0].value2, 200);
+  assert.deepEqual(result.documents.find((item) => item.invoice === "401")?.rates, [{ rate: "18%", value: 1000 }]);
+  assert.deepEqual(result.documents.find((item) => item.invoice === "405")?.rates, [{ rate: "12%", value: 100 }]);
+  assert.equal(result.documents.some((item) => item.invoice === "400" || item.invoice === "404"), false);
 });
 
 test("recupera nome do vendedor pelo resumo quando o item não o informa", () => {
