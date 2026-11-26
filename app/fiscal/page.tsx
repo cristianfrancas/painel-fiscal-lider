@@ -17,6 +17,9 @@ export default async function FiscalPage({ searchParams }: { searchParams: Promi
     return agendaMonthCompleted(period.month, rows, agenda.attachments, agenda.steps, data.spedResults);
   }).map((period) => period.month) : [];
   const visibleBranches = Object.fromEntries(Object.entries(branches).filter(([code]) => branchAllowed(actor.portalAccess, code)));
-  return <FiscalDashboard {...data} summaries={scopeByBranch(data.summaries, actor.portalAccess)} balances={scopeByBranch(data.balances, actor.portalAccess)} spedResults={scopeByBranch(data.spedResults, actor.portalAccess)} agendaSteps={scopeByBranch(agenda.steps, actor.portalAccess)} completedMonths={completedMonths} branches={visibleBranches} initialTab={(await searchParams).tab === "ajustes" && actor.adjustmentAccess ? "ajustes" : "apuracao"} userEmail={actor.username}
+  const visibleSummaries = scopeByBranch(data.summaries, actor.portalAccess);
+  const visiblePeriods = actor.portalAccess.branchCodes === null ? data.periods : data.periods.map((period) => ({ ...period,
+    rows: visibleSummaries.filter((summary) => summary.month === period.month).reduce((count, summary) => count + summary.lines, 0) }));
+  return <FiscalDashboard {...data} periods={visiblePeriods} summaries={visibleSummaries} balances={scopeByBranch(data.balances, actor.portalAccess)} spedResults={scopeByBranch(data.spedResults, actor.portalAccess)} agendaSteps={scopeByBranch(agenda.steps, actor.portalAccess)} completedMonths={completedMonths} branches={visibleBranches} initialTab={(await searchParams).tab === "ajustes" && actor.adjustmentAccess ? "ajustes" : "apuracao"} userEmail={actor.username}
     isOwner={actor.owner} canAdjust={actor.adjustmentAccess} canAccessToolbox={actor.toolboxAccess} canAccessCrm={actor.crmAccess} canAccessTransfers={actor.transfersAccess} canAccessOrderInvoice={actor.orderInvoiceAccess} canAccessXml={actor.xmlAccess} signOutPath={actor.signOutPath} />;
 }

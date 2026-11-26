@@ -100,7 +100,7 @@ export function TransfersDashboard({ data, precomputedResults, allowedBranchCode
   const ufs = [...new Set(data.branches.map((branch) => branch.uf))].sort();
   const cfops = [...new Set([...data.cfops.outgoing, ...data.cfops.incoming])].sort();
   const coverageMonth = filters.from && filters.to && filters.from.slice(0, 7) === filters.to.slice(0, 7) ? filters.from.slice(0, 7) : data.months[0];
-  const missingBranches = coverageMonth && data.coverage[coverageMonth] ? data.branches.filter((branch) => branch.active && !data.coverage[coverageMonth].includes(branch.code)) : [];
+  const missingBranches = coverageMonth && data.coverage[coverageMonth] ? data.branches.filter((branch) => branch.active && (allowedBranchCodes === null || allowedBranchCodes.includes(branch.code)) && !data.coverage[coverageMonth].includes(branch.code)) : [];
   const updateFilter = (name: keyof Filters, value: string) => { setFilters((old) => ({ ...old, [name]: value })); setPage(0); setSelectedId(""); };
 
   function downloadExcel() {
