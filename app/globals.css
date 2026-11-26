@@ -482,6 +482,10 @@ body {
 .crm-modalities-metric-detail { display: grid; gap: 4px; }
 .crm-modalities-metric-detail > strong { color: var(--foreground); font-size: clamp(20px, 1.9vw, 26px); line-height: 1.2; }
 .crm-modalities-metric-detail small { color: var(--muted-foreground); font-size: 14px; font-weight: 550; }
+.crm-modalities-metric-detail .crm-modalities-value-share { font-size: 15px; font-weight: 650; }
+.crm-modalities-seller-share { min-width: 170px; font-variant-numeric: tabular-nums; }
+.crm-modalities-seller-share span { display: block; font-weight: 650; }
+.crm-modalities-seller-share span + span { margin-top: 3px; }
 .crm-modalities-rates { display: grid; grid-template-columns: minmax(0, 1fr) minmax(155px, .45fr); gap: 8px; align-items: center; }
 .crm-modalities-rate-list, .crm-modalities-list { display: grid; gap: 0; }
 .crm-modalities-rate-list > div, .crm-modalities-list > div { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; border-bottom: 1px solid var(--border); padding: 10px 0; }
