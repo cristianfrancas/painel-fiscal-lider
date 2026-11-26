@@ -69,6 +69,7 @@ export async function GET(request: Request): Promise<Response> {
       loadedByMonth.set(row.month, (loadedByMonth.get(row.month) ?? 0) + 1);
       for (const item of row.parsed.documents) {
         sellers.add(item.sellerName);
+        if ((item.futureBillingValue ?? 0) > 0) availableRates.add("0%");
         if (seller && item.sellerName !== seller) continue;
         if (modality && item.series !== (modality === "1" ? "2" : "R")) continue;
         const issued = dateDigits(item.issueDate);
@@ -92,7 +93,8 @@ export async function GET(request: Request): Promise<Response> {
     const ordersWithRate = new Set(rateDocuments.filter((item) => item.rates.length)
       .flatMap((item) => item.orderNumbers.map((order) => rateOrder(item, order))));
     const filteredDocuments = rate ? documents.filter((item) => item.series === "2" &&
-      (rate === "sem" ? !item.rates.length && !item.orderNumbers.some((order) => ordersWithRate.has(rateOrder(item, order))) :
+      (rate === "0%" && futureComplete ? (item.futureBillingValue ?? 0) > 0 :
+        rate === "sem" ? !item.rates.length && !item.orderNumbers.some((order) => ordersWithRate.has(rateOrder(item, order))) :
         item.rates.some((entry) => entry.rate === rate) || item.orderNumbers.some((order) => matchedOrders.has(rateOrder(item, order))))) : documents;
     const futureDelivery = futureComplete ? summarizeFutureDelivery(filteredDocuments,
       source.flatMap((row) => row.parsed.futureRemittances ?? []).filter((item) => {
@@ -123,10 +125,15 @@ export async function GET(request: Request): Promise<Response> {
       if (!item.rates.length) withoutRate++;
       for (const entry of item.rates) {
         if (rate && rate !== entry.rate) continue;
+        if (entry.rate === "0%" && futureComplete) continue;
         const currentRate = byRate.get(entry.rate) ?? { invoices: 0, value: 0 };
         currentRate.invoices++; currentRate.value += entry.value;
         byRate.set(entry.rate, currentRate);
       }
+    }
+    if (futureComplete && modality !== "2") {
+      const futureCount = filteredDocuments.filter((item) => item.series === "2" && (item.futureBillingValue ?? 0) > 0).length;
+      if (futureCount > 0) byRate.set("0%", { invoices: futureCount, value: futureDelivery.billingValue });
     }
     const months: string[] = [];
     for (let year = Number(from.slice(0, 4)), month = Number(from.slice(4)); year * 100 + month <= Number(to);) {
