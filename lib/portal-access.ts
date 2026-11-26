@@ -16,7 +16,7 @@ export const PORTAL_MODULES = [
   { key: "transferencias", label: "Transferências", href: "/transferencias", description: "Conciliação entre filiais", icon: "transfer" },
   { key: "pedidoNf", label: "Pedido ↔ NF", href: "/pedido-nf", description: "Consulta rápida por pedido ou nota", icon: "search" },
   { key: "crm", label: "CRM Gerencial", href: "/crm", description: "Vendas, clientes e vendedores", icon: "users" },
-  { key: "modalidadesCrm", label: "Modalidades do CRM", href: "/crm?tab=modalidades", description: "Séries 2 e R nas vendas", icon: "chart" },
+  { key: "modalidadesCrm", label: "NFE e NFS-E", href: "/crm?tab=modalidades", description: "Notas de venda por tipo e ICMS", icon: "chart" },
   { key: "xml", label: "XML Recebidos", href: "/xml-recebidos", description: "Documentos de fornecedores", icon: "xml" },
   { key: "difal", label: "Simular DIFAL", href: "/difal", description: "Prévia por pedido", icon: "calculator" },
 ] as const;

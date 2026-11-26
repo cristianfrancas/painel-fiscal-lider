@@ -17,7 +17,7 @@ const validDate = (value: string) => {
 export async function GET(request: Request): Promise<Response> {
   const actor = await getCrmActor();
   if (!actor || actor.mustChangePassword || !actor.crmModalitiesAccess) {
-    return Response.json({ error: "Acesso a Modalidades não autorizado." }, { status: 403 });
+    return Response.json({ error: "Acesso a NFE e NFS-E não autorizado." }, { status: 403 });
   }
   if (!env.DB) return Response.json({ error: "Banco de dados indisponível." }, { status: 503 });
   const url = new URL(request.url);
@@ -53,6 +53,7 @@ export async function GET(request: Request): Promise<Response> {
     const source = result.results.filter((item) => selectedBranches.includes(item.branch)).map((item) => ({
       ...item, parsed: JSON.parse(item.payload) as BranchMonthlyModalities,
     })).filter((item) => item.parsed.version === 5);
+    const icmsComplete = source.length > 0 && source.every((item) => item.parsed.icmsReady === true);
     const sellers = new Set<string>();
     const availableRates = new Set<string>();
     const documents: ModalityDocument[] = [];
@@ -97,6 +98,7 @@ export async function GET(request: Request): Promise<Response> {
     const bySeller = new Map<string, Counter & { seller: string }>();
     const byRate = new Map<string, { invoices: number; value: number }>();
     let withoutRate = 0;
+    let icmsTotal = 0;
     for (const item of filteredDocuments) {
       const monthKey = dateDigits(item.issueDate).slice(0, 6);
       const month = byMonth.get(monthKey) ?? { month: monthKey, loadedBranches: loadedByMonth.get(monthKey) ?? 0, ...empty() };
@@ -106,9 +108,11 @@ export async function GET(request: Request): Promise<Response> {
         if (item.series === "2") { target.modality1++; target.value1 += item.value; }
         else { target.modality2++; target.value2 += item.value; }
       }
+      if (item.series === "R") icmsTotal += item.icms ?? 0;
       byMonth.set(monthKey, month); byBranch.set(item.branch, filial); bySeller.set(item.sellerName, vendedor);
     }
     if (modality !== "2") for (const item of rateDocuments) {
+      icmsTotal += rate ? rate === "sem" ? !item.rates.length ? item.icmsTotal ?? 0 : 0 : item.icmsByRate?.[rate] ?? 0 : item.icmsTotal ?? 0;
       if (!item.rates.length) withoutRate++;
       for (const entry of item.rates) {
         if (rate && rate !== entry.rate) continue;
@@ -136,6 +140,7 @@ export async function GET(request: Request): Promise<Response> {
         .sort((a, b) => Number.parseFloat(a.rate) - Number.parseFloat(b.rate)),
       withoutRate, documents: { page, pageSize, total: filteredDocuments.length,
         rows: filteredDocuments.slice((page - 1) * pageSize, page * pageSize) },
+      icms: { value: icmsComplete ? icmsTotal : null, complete: icmsComplete },
       coverage: { loaded: source.length, expected: months.length * selectedBranches.length,
         lastUpdatedAt: source.map((row) => row.updatedAt).sort().at(-1) ?? null },
     }, { headers: { "Cache-Control": "no-store" } });

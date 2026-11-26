@@ -69,7 +69,20 @@ test("conta faturamento futuro sem somar remessa de novo e lê alíquotas na rem
   assert.equal(result.documents.find((item) => item.invoice === "400")?.value, 1000);
   assert.deepEqual(result.rateDocuments.find((item) => item.invoice === "401")?.rates, [{ rate: "18%", value: 1000 }]);
   assert.deepEqual(result.rateDocuments.find((item) => item.invoice === "405")?.rates, [{ rate: "12%", value: 100 }]);
+  assert.equal(result.icmsReady, true);
+  assert.equal(result.rateDocuments.find((item) => item.invoice === "401")?.icmsTotal, 180);
+  assert.equal(result.rateDocuments.find((item) => item.invoice === "405")?.icmsByRate?.["12%"], 12);
   assert.equal(result.documents.some((item) => ["401", "404", "405"].includes(item.invoice)), false);
+});
+
+test("ICMS da NFS-E considera somente notas de venda ativas", () => {
+  const result = buildBranchMonthlyModalities("202611", "0108", [
+    header("700", "R"), header("701", "R", { cancelDate: "2026-11-11" }),
+  ], [line("700", 12, { series: "R", cfop: "599", icms: 12 }),
+    line("701", 12, { series: "R", cfop: "599", icms: 50 })],
+  [sale("700", "R", { cfop: "599" }), sale("701", "R", { cfop: "599" })]);
+  assert.equal(result.documents.length, 1);
+  assert.equal(result.documents[0].icms, 12);
 });
 
 test("inclui alíquota zero da remessa e conserva o pedido para ligar faturamento e remessa", () => {

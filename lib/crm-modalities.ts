@@ -31,17 +31,19 @@ export type SellerMonthlyModality = {
 };
 export type BranchMonthlyModalities = {
   version: 5; month: string; branch: string; invoiceCount: number; sftRows: number;
+  icmsReady?: boolean;
   sellers: SellerMonthlyModality[]; documents: ModalityDocument[]; rateDocuments: ModalityRateDocument[];
 };
 export type ModalityRateDocument = {
   branch: string; invoice: string; issueDate: string; customerCode: string; customerStore: string; sellerName: string;
   orderNumbers: string[]; rates: { rate: string; value: number }[];
+  icmsTotal?: number; icmsByRate?: Record<string, number>;
 };
 export type ModalityDocument = {
   branch: string; invoice: string; series: Modality; issueDate: string;
   customerCode: string; customerStore: string; customerName: string;
   sellerCode: string; sellerName: string; value: number; cfops: string[];
-  orderNumbers: string[]; rates: { rate: string; value: number }[]; accessKey: string;
+  orderNumbers: string[]; rates: { rate: string; value: number }[]; accessKey: string; icms?: number;
 };
 
 const digits = (value: string) => String(value ?? "").replace(/\D/g, "");
@@ -121,6 +123,8 @@ export function buildBranchMonthlyModalities(
   }
 
   const ratesByDocument = new Map<string, Map<string, number>>();
+  const icmsByDocument = new Map<string, number>();
+  const icmsByRate = new Map<string, Map<string, number>>();
   const keysByDocument = new Map<string, Set<string>>();
   for (const row of sftRows) {
     const series = seriesOf(row.series);
@@ -134,11 +138,19 @@ export function buildBranchMonthlyModalities(
       const keys = keysByDocument.get(key) ?? new Set<string>();
       keys.add(row.accessKey.trim()); keysByDocument.set(key, keys);
     }
+    if (series === "R" && isSaleCfop(row.cfop, series) && saleItemsByDocument.get(key)?.saleItems) {
+      icmsByDocument.set(key, (icmsByDocument.get(key) ?? 0) + (Number.isFinite(row.icms) ? row.icms : 0));
+    }
     if (series !== "2" || !(isSaleCfop(row.cfop, series) ||
       (isAdvanceBilling(row.cfop) && row.icmsRate === 0)) || !rateCandidates.has(key)) continue;
+    const icms = Number.isFinite(row.icms) ? row.icms : 0;
+    icmsByDocument.set(key, (icmsByDocument.get(key) ?? 0) + icms);
     const rate = row.icmsRate;
     if (typeof rate !== "number" || !Number.isFinite(rate) || rate < 0 || rate > 100) continue;
     const label = `${Number(rate.toFixed(4))}%`;
+    const taxRates = icmsByRate.get(key) ?? new Map<string, number>();
+    taxRates.set(label, (taxRates.get(label) ?? 0) + icms);
+    icmsByRate.set(key, taxRates);
     const found = ratesByDocument.get(key) ?? new Map<string, number>();
     found.set(label, (found.get(label) ?? 0) + (Number.isFinite(row.accountingValue) ? row.accountingValue : 0));
     ratesByDocument.set(key, found);
@@ -165,6 +177,7 @@ export function buildBranchMonthlyModalities(
       customerName: invoice.customerName ?? "", sellerCode: code, sellerName: name,
       value: saleValue, cfops: [...sale.cfops].sort(), orderNumbers: [...sale.orderNumbers].sort(),
       rates: [...(ratesByDocument.get(key) ?? new Map<string, number>())].map(([rate, value]) => ({ rate, value })),
+      icms: invoice.series === "R" ? icmsByDocument.get(key) ?? 0 : 0,
       accessKey: invoice.series === "2" ? /^\d{44}$/.test(headerKey) ? headerKey : sftKeys.length === 1 ? sftKeys[0] : "" : "",
     });
     if (invoice.series === "2") {
@@ -189,7 +202,10 @@ export function buildBranchMonthlyModalities(
     rateDocuments.push({ branch, invoice: invoice.invoice, issueDate: invoice.issueDate,
       customerCode: invoice.customerCode ?? "", customerStore: invoice.customerStore ?? "",
       sellerName: name, orderNumbers: [...candidate.orderNumbers].sort(),
-      rates: rates.map(([rate, value]) => ({ rate, value })) });
+      rates: rates.map(([rate, value]) => ({ rate, value })),
+      icmsTotal: icmsByDocument.get(key) ?? 0,
+      icmsByRate: Object.fromEntries(icmsByRate.get(key) ?? []),
+    });
     const seller = bySeller.get(code || "__SEM_VENDEDOR__");
     if (seller) {
       if (!rates.length) seller.withoutRate++;
@@ -200,7 +216,7 @@ export function buildBranchMonthlyModalities(
       }
     }
   }
-  return { version: 5, month, branch, invoiceCount: documents.length, sftRows: sftRows.length,
+  return { version: 5, month, branch, invoiceCount: documents.length, sftRows: sftRows.length, icmsReady: true,
     sellers: [...bySeller.values()].map((item) => ({ ...item, rates: item.rates.sort((a, b) => parseFloat(a.rate) - parseFloat(b.rate)) })),
     documents, rateDocuments };
 }

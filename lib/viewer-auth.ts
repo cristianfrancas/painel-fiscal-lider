@@ -275,7 +275,7 @@ export async function setViewerCrmModalitiesAccess(username: string, granted: bo
   if (!env.DB) throw new Error("Banco de dados indisponível.");
   const result = await env.DB.prepare("UPDATE viewer_accounts SET crm_modalities_access = ?, updated_at = ? WHERE username = ? AND crm_access = 1")
     .bind(granted ? 1 : 0, new Date().toISOString(), username).run();
-  if (!result.meta.changes) throw new Error("Libere o CRM antes de conceder Modalidades.");
+  if (!result.meta.changes) throw new Error("Libere o CRM antes de conceder NFE e NFS-E.");
 }
 
 export async function setViewerTransfersAccess(username: string, transfersAccess: boolean): Promise<void> {
