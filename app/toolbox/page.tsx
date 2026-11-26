@@ -24,6 +24,9 @@ export default async function ToolboxPage({ searchParams }: { searchParams: Prom
     }) : Promise.resolve(null), getRetidosData(), getParcelamentosData(),
   ]);
   const visibleBranches = Object.fromEntries(Object.entries(branches).filter(([code]) => branchAllowed(actor.portalAccess, code)));
+  const visibleFiscalSummaries = scopeByBranch(fiscal.summaries, actor.portalAccess);
+  const visibleFiscalPeriods = actor.portalAccess.branchCodes === null ? fiscal.periods : fiscal.periods.map((period) => ({ ...period,
+    rows: visibleFiscalSummaries.filter((summary) => summary.month === period.month).reduce((count, summary) => count + summary.lines, 0) }));
   const visibleParcelamentos = parcelamentos.rows.filter((row) => {
     const code = branchCodeForName(row.branch);
     return code !== null && branchAllowed(actor.portalAccess, code);
@@ -31,10 +34,26 @@ export default async function ToolboxPage({ searchParams }: { searchParams: Prom
   const visibleRowIds = new Set(visibleParcelamentos.map((row) => row.id));
   const visibleRetidos = scopeByBranch(retidos.entries, actor.portalAccess);
   const invoiceKeys = new Set(visibleRetidos.map((row) => row.invoiceKey));
+  const scopedRetidos = actor.portalAccess.branchCodes !== null;
+  const retidosPeriods = scopedRetidos ? retidos.periods.filter((period) => visibleRetidos.some((entry) => entry.month === period.month)).map((period) => {
+    const entries = visibleRetidos.filter((entry) => entry.month === period.month);
+    return { ...period, filename: "Base da filial", sourceRows: 0,
+      invoiceCount: new Set(entries.map((entry) => entry.invoiceKey)).size,
+      inssRows: entries.filter((entry) => entry.tributo === "INSS").length,
+      inssAmount: entries.filter((entry) => entry.tributo === "INSS").reduce((total, entry) => total + entry.amount, 0) };
+  }) : retidos.periods;
+  const visibleGuides = scopedRetidos ? retidos.guides.flatMap((guide) => {
+    const all = retidos.entries.filter((entry) => entry.month === guide.month);
+    const total = (tax: "CSRF" | "IRRF") => all.filter((entry) => entry.tributo === tax).reduce((sum, entry) => sum + entry.amount, 0);
+    if (guide.csrfAmount !== total("CSRF") || guide.irrfAmount !== total("IRRF")) return [];
+    const owned = visibleRetidos.filter((entry) => entry.month === guide.month);
+    const ownedTotal = (tax: "CSRF" | "IRRF") => owned.filter((entry) => entry.tributo === tax).reduce((sum, entry) => sum + entry.amount, 0);
+    return [{ ...guide, filename: "Guia central conferida", csrfAmount: ownedTotal("CSRF"), irrfAmount: ownedTotal("IRRF") }];
+  }) : retidos.guides;
   return <ToolboxDashboard key={initialArea} branches={visibleBranches}
-    fiscal={{ ...fiscal, summaries: scopeByBranch(fiscal.summaries, actor.portalAccess), balances: scopeByBranch(fiscal.balances, actor.portalAccess), spedResults: scopeByBranch(fiscal.spedResults, actor.portalAccess) }}
+    fiscal={{ ...fiscal, periods: visibleFiscalPeriods, summaries: visibleFiscalSummaries, balances: scopeByBranch(fiscal.balances, actor.portalAccess), spedResults: scopeByBranch(fiscal.spedResults, actor.portalAccess) }}
     agenda={{ ...agenda, steps: scopeByBranch(agenda.steps, actor.portalAccess), attachments: scopeByBranch(agenda.attachments, actor.portalAccess) }}
-    keyCounts={keyCounts} retidos={{ ...retidos, entries: visibleRetidos, guides: actor.portalAccess.branchCodes === null ? retidos.guides : [], issGuides: retidos.issGuides.filter((guide) => invoiceKeys.has(guide.invoiceKey)) }}
+    keyCounts={keyCounts} retidos={{ ...retidos, scoped: scopedRetidos, periods: retidosPeriods, entries: visibleRetidos, guides: visibleGuides, issGuides: retidos.issGuides.filter((guide) => invoiceKeys.has(guide.invoiceKey)) }}
     parcelamentos={{ ...parcelamentos, rows: visibleParcelamentos, attachments: parcelamentos.attachments.filter((item) => visibleRowIds.has(item.rowId)) }}
     isOwner={actor.owner} canAccessFiscal={actor.fiscalAccess} canAccessCrm={actor.crmAccess} canAccessTransfers={actor.transfersAccess} canAccessOrderInvoice={actor.orderInvoiceAccess} canAccessXml={actor.xmlAccess} userEmail={actor.username} signOutPath={actor.signOutPath}
     initialArea={initialArea} canAccessAgenda={allowed.agenda} canAccessParcelamentos={allowed.parcelamentos} canAccessRetidos={allowed.retidos} />;

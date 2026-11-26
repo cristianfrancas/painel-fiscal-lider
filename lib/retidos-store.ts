@@ -22,6 +22,7 @@ export type RetidosData = {
   guides: RetidosGuide[];
   issGuides: RetidosIssGuide[];
   storageAvailable: boolean;
+  scoped?: boolean;
 };
 
 export class RetidosStoreError extends Error {}
