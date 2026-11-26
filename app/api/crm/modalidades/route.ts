@@ -108,7 +108,6 @@ export async function GET(request: Request): Promise<Response> {
         if (item.series === "2") { target.modality1++; target.value1 += item.value; }
         else { target.modality2++; target.value2 += item.value; }
       }
-      if (item.series === "R") icmsTotal += item.icms ?? 0;
       byMonth.set(monthKey, month); byBranch.set(item.branch, filial); bySeller.set(item.sellerName, vendedor);
     }
     if (modality !== "2") for (const item of rateDocuments) {
