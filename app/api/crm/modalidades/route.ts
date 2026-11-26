@@ -55,7 +55,7 @@ export async function GET(request: Request): Promise<Response> {
     })).filter((item) => item.parsed.version === 5);
     const icmsComplete = source.length > 0 && source.every((item) => item.parsed.icmsReady === true);
     const futureComplete = source.length > 0 && source.every((item) =>
-      item.parsed.futureReady === true && Array.isArray(item.parsed.futureRemittances));
+      item.parsed.futureBasis === "cfop" && Array.isArray(item.parsed.futureRemittances));
     const sellers = new Set<string>();
     const availableRates = new Set<string>();
     const documents: ModalityDocument[] = [];
@@ -97,7 +97,8 @@ export async function GET(request: Request): Promise<Response> {
     const futureDelivery = futureComplete ? summarizeFutureDelivery(filteredDocuments,
       source.flatMap((row) => row.parsed.futureRemittances ?? []).filter((item) => {
         const issued = dateDigits(item.issueDate);
-        return issued >= dateDigits(dateFrom) && issued <= dateDigits(dateTo);
+        return modality !== "2" && issued >= dateDigits(dateFrom) && issued <= dateDigits(dateTo) &&
+          (!seller || item.sellerName === seller) && (!rate || (rate === "sem" ? !item.rates.length : item.rates.includes(rate)));
       })) : { billingValue: 0, remittanceValue: 0 };
     const totals = empty();
     const byMonth = new Map<string, Counter & { month: string; loadedBranches: number }>();

@@ -102,22 +102,24 @@ test("inclui alíquota zero da remessa e conserva o pedido para ligar faturament
   assert.deepEqual(result.rateDocuments.find((item) => item.invoice === "601")?.orderNumbers, ["123"]);
 });
 
-test("vincula remessas às vendas futuras pelo pedido e cliente sem duplicar o faturamento", () => {
+test("compara faturamento futuro e remessas ativas dos CFOPs, inclusive sem pedido", () => {
   const billed = buildBranchMonthlyModalities("202611", "0108", [header("800", "2", { totalValue: 500 })], [],
     [sale("800", "2", { cfop: "5922", orderNumber: "000123", invoiceTotal: 500 })]);
   const shipped = buildBranchMonthlyModalities("202612", "0108", [
     header("801", "2", { issueDate: "2026-12-05", totalValue: 200 }),
     header("802", "2", { issueDate: "2026-12-05", totalValue: 100, cancelDate: "2026-12-06" }),
     header("803", "2", { issueDate: "2026-12-05", totalValue: 300, customerCode: "002" }),
+    header("804", "2", { issueDate: "2026-12-05", totalValue: 50 }),
   ], [], [
     sale("801", "2", { issueDate: "2026-12-05", cfop: "5117", orderNumber: "123", invoiceTotal: 200 }),
     sale("802", "2", { issueDate: "2026-12-05", cfop: "5117", orderNumber: "123", invoiceTotal: 100 }),
     sale("803", "2", { issueDate: "2026-12-05", customerCode: "002", cfop: "5117", orderNumber: "123", invoiceTotal: 300 }),
+    sale("804", "2", { issueDate: "2026-12-05", cfop: "6116", orderNumber: "", invoiceTotal: 50 }),
   ]);
-  assert.equal(billed.futureReady, true);
-  assert.equal(shipped.futureRemittances?.length, 2);
+  assert.equal(billed.futureBasis, "cfop");
+  assert.equal(shipped.futureRemittances?.length, 3);
   assert.deepEqual(summarizeFutureDelivery(billed.documents, shipped.futureRemittances ?? []),
-    { billingValue: 500, remittanceValue: 200 });
+    { billingValue: 500, remittanceValue: 550 });
   assert.equal(shipped.documents.length, 0);
 });
 
