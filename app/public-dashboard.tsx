@@ -275,16 +275,7 @@ export function PublicDashboard({ data, records, exclusions, storageAvailable, i
               <h1 className="brand-title">Painel Líder</h1>
             </div>
           </div>
-          <div className="flex flex-wrap items-center gap-3">
-            <span className="header-date">{userEmail}<small className="block">{lastImportAt ? `SFT atualizada em ${new Date(lastImportAt).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" })}` : "SFT ainda não importada"} · Último cancelamento em {dateLabel(data.lastDataDate)}</small></span>
-            <a href="/" className="admin-link">Início</a>{canAccessFiscal && <a href="/fiscal" className="admin-link">Apuração Fiscal</a>}
-            {canAccessTransfers && <a href="/transferencias" className="admin-link">Transferências</a>}
-            {canAccessToolbox && <a href="/toolbox" className="admin-link">TOOLBOX</a>}{canAccessCrm && <a href="/crm" className="admin-link">CRM Gerencial</a>}{canAccessOrderInvoice && <a href="/pedido-nf" className="admin-link">Pedido ↔ NF</a>}{isOwner && <a href="/difal" className="admin-link">Simular DIFAL</a>}
-            {canAccessXml && <a href="/xml-recebidos" className="admin-link">XML Recebidos</a>}
-            {isOwner && <a href="/admin" className="admin-link"><LockKeyhole size={15} /> Administração</a>}
-            {!isOwner && <a href="/trocar-senha" className="admin-link">Trocar senha</a>}
-            {isOwner ? <a href={signOutPath} target="_top" className="admin-link">Sair</a> : <button type="button" className="admin-link" onClick={() => void signOutViewer()} disabled={signingOut}>{signingOut ? "Saindo…" : "Sair"}</button>}
-          </div>
+          <nav aria-label="Navegação"><a href="/" className="admin-link">Voltar ao início</a></nav>
         </div>
       </header>
 
@@ -301,6 +292,7 @@ export function PublicDashboard({ data, records, exclusions, storageAvailable, i
             <div>
               <p className="section-eyebrow">ACESSO AUTORIZADO</p>
               <h2 className="page-title">Painel de cancelamentos</h2>
+              <p className="surface-note mt-1">{lastImportAt ? `SFT atualizada em ${new Date(lastImportAt).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" })}` : "SFT ainda não importada"} · Último cancelamento em {dateLabel(data.lastDataDate)}</p>
             </div>
             <TabsList variant="line" className="public-tabs">
               <TabsTrigger value="painel">Painel</TabsTrigger>

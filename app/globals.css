@@ -628,17 +628,19 @@ body {
   --sidebar-ring: #91d5aa;
 }
 .site-header { background: var(--card); color: var(--foreground); border-bottom: 1px solid var(--border); box-shadow: 0 6px 22px #163c2810; }
-.site-header .site-container { gap: 10px; padding-block: 10px 0; }
+.site-header .site-container { gap: 10px; padding-block: 10px; }
 .site-header .site-container > :first-child { min-height: 68px; }
-.site-header .site-container > :last-child { width: 100%; min-height: 52px; gap: 5px; padding: 5px 7px; border-radius: 12px 12px 0 0; background: #285843; }
+.site-header .site-container > :last-child { gap: 5px; }
 .brand-logo { width: 154px; height: 66px; border-radius: 10px; background: #fff; }
 .brand-logo img { width: 184px; height: 104px; }
 .brand-title { color: #285843; font-size: clamp(19px, 2.3vw, 26px); font-weight: 800; }
 :root[data-theme="dark"] .brand-title { color: #e8f4e8; }
-.site-header .header-date { margin-right: auto; padding: 0 12px; color: #deeee2; font-size: 12px; }
-.site-header .admin-link { min-height: 41px; padding: 9px 14px; border: 1px solid transparent; border-radius: 8px; color: #f8fff9; font-size: 14px; font-weight: 750; white-space: nowrap; }
-.site-header .admin-link:hover, .site-header .admin-link:focus-visible { border-color: #ffffff66; background: #ffffff24; }
-.site-header .admin-link[aria-current="page"] { background: #fff; color: #285843; }
+.site-header .header-date { color: var(--muted-foreground); font-size: 12px; }
+.site-header .admin-link { display: inline-flex; align-items: center; gap: 5px; min-height: 41px; padding: 9px 14px; border: 1px solid var(--border); border-radius: 8px; color: var(--foreground); font-size: 14px; font-weight: 750; white-space: nowrap; }
+.site-header .admin-link:hover, .site-header .admin-link:focus-visible { border-color: #317150; background: #31715018; }
+.site-header .admin-link[aria-current="page"] { background: #285843; color: #fff; }
+.page-back-nav .admin-link { color: var(--foreground); border-color: var(--border); }
+.page-back-nav .admin-link:hover { background: #31715018; }
 .section-eyebrow { color: #317150; }
 :root[data-theme="dark"] .section-eyebrow { color: #91d5aa; }
 .primary-button, .crm-tab.active { background: #286747; }
@@ -690,7 +692,7 @@ body {
 :root[data-theme="light"] .toolbox-table tr.toolbox-movement-complete, :root[data-theme="light"] .parcelamentos-table tr.parcelamentos-complete, :root[data-theme="light"] .retidos-table tr.retidos-verified { background: #e1f5e8; }
 :root[data-theme="light"] .toolbox-table tr.toolbox-movement-complete td, :root[data-theme="light"] .toolbox-table tr.toolbox-movement-complete td small, :root[data-theme="light"] .retidos-table tr.retidos-verified td { color: #145b36; }
 @media (max-width: 700px) {
-  .site-header .site-container > :last-child { flex-wrap: nowrap; overflow-x: auto; justify-content: flex-start; scrollbar-width: thin; }
+  .site-header .site-container > :last-child { flex-wrap: wrap; }
   .site-header .header-date { display: none; }
   .site-header .admin-link { flex: none; }
   .brand-logo { width: 125px; height: 58px; }

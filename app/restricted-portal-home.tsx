@@ -5,7 +5,9 @@ export function RestrictedPortalHome({ viewer }: { viewer: ViewerSession }) {
     viewer.crmAccess && { href: "/crm", label: "CRM Gerencial" },
     viewer.fiscalAccess && { href: "/fiscal", label: "Apuração Fiscal" },
     viewer.transfersAccess && { href: "/transferencias", label: "Transferências" },
-    viewer.toolboxAccess && { href: "/toolbox", label: "Toolbox" },
+    viewer.portalAccess.modules.agenda && { href: "/toolbox?area=agenda", label: "Agenda Fiscal" },
+    viewer.portalAccess.modules.parcelamentos && { href: "/toolbox?area=parcelamentos", label: "Parcelamentos" },
+    viewer.portalAccess.modules.retidos && { href: "/toolbox?area=retidos", label: "Retidos Federais" },
     viewer.orderInvoiceAccess && { href: "/pedido-nf", label: "Pedido ↔ NF" },
     viewer.xmlAccess && { href: "/xml-recebidos", label: "XML Recebidos" },
   ].filter((item): item is { href: string; label: string } => Boolean(item));
