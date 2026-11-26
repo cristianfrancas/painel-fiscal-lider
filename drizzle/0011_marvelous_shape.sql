@@ -1,0 +1,1 @@
+ALTER TABLE `sped_results` ADD `object_key` text;

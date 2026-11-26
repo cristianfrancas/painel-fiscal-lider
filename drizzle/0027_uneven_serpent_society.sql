@@ -1,0 +1,1 @@
+ALTER TABLE `viewer_accounts` ADD `transfers_access` integer DEFAULT 1 NOT NULL;

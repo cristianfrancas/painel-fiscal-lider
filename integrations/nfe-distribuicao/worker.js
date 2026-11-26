@@ -1,0 +1,126 @@
+// Conector independente: requer binding mTLS NFE_CERT e segredo COLLECTOR_TOKEN.
+// Nunca recebe PFX, senha ou XML pelo navegador. Ciência ocorre só após pedido autenticado do administrador.
+import { sendManifest } from "./manifest.js";
+const sefazUrl = "https://www1.nfe.fazenda.gov.br/NFeDistribuicaoDFe/NFeDistribuicaoDFe.asmx";
+const soapAction = "http://www.portalfiscal.inf.br/nfe/wsdl/NFeDistribuicaoDFe/nfeDistDFeInteresse";
+
+function envelope(cnpj, nsu) {
+  if (!/^\d{14}$/.test(cnpj) || !/^\d{15}$/.test(nsu)) throw new Error("CNPJ ou NSU inválido");
+  return `<?xml version="1.0" encoding="UTF-8"?><soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body><nfeDistDFeInteresse xmlns="http://www.portalfiscal.inf.br/nfe/wsdl/NFeDistribuicaoDFe"><nfeDadosMsg xmlns="http://www.portalfiscal.inf.br/nfe/wsdl/NFeDistribuicaoDFe"><distDFeInt xmlns="http://www.portalfiscal.inf.br/nfe" versao="1.01"><tpAmb>1</tpAmb><CNPJ>${cnpj}</CNPJ><distNSU><ultNSU>${nsu}</ultNSU></distNSU></distDFeInt></nfeDadosMsg></nfeDistDFeInteresse></soap:Body></soap:Envelope>`;
+}
+
+async function recordAttempt(base, headers, claim, stage, details = {}) {
+  if (!claim.attemptId) return;
+  const response = await fetch(new URL("/api/xml-recebidos/collector", base), {
+    method: "PATCH", headers: { ...headers, "Content-Type": "application/json" },
+    body: JSON.stringify({ branch: claim.branch, lease: claim.lease, attemptId: claim.attemptId, stage, ...details }),
+  });
+  if (!response.ok) throw new Error(`Painel recusou auditoria ${stage}: HTTP ${response.status}`);
+}
+
+async function sync(env, requestedBranch) {
+  if (!env.NFE_CERT || !env.COLLECTOR_TOKEN || !env.PANEL_URL) throw new Error("Conector sem certificado, token ou URL do painel");
+  const base = new URL(env.PANEL_URL);
+  if (base.protocol !== "https:") throw new Error("O painel deve usar HTTPS");
+  const headers = { Authorization: `Bearer ${env.COLLECTOR_TOKEN}` };
+  const state = await fetch(new URL("/api/xml-recebidos/collector", base), { headers });
+  if (!state.ok) throw new Error(`Painel recusou consulta de cursores: HTTP ${state.status}`);
+  const { branches } = await state.json();
+  if (!Array.isArray(branches) || branches.length > 30) throw new Error("Cadastro de filiais inválido");
+  const selected = requestedBranch ? branches.filter((branch) => branch.branch === requestedBranch)
+    : env.TEST_BRANCH ? branches.filter((branch) => branch.branch === env.TEST_BRANCH) : branches;
+  if (requestedBranch && selected.length !== 1) throw new Error("Filial não encontrada no Painel");
+  if (env.TEST_BRANCH && selected.length !== 1) throw new Error("Filial de teste não encontrada no Painel");
+  let success = 0, failures = 0, skipped = 0;
+  const results = [];
+  for (const branch of selected) {
+    if (branch.nextCheckAt && new Date(branch.nextCheckAt).getTime() > Date.now()) {
+      skipped++; results.push({ branch: branch.branch, status: "cooldown", nextCheckAt: branch.nextCheckAt }); continue;
+    }
+    let claim;
+    let responseDetails = {};
+    try {
+      const locked = await fetch(new URL("/api/xml-recebidos/collector", base), { method: "PUT", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify({ branch: branch.branch }) });
+      if (locked.status === 409 || locked.status === 429) {
+        skipped++; results.push({ branch: branch.branch, status: "skipped", message: (await locked.json()).error }); continue;
+      }
+      if (!locked.ok) throw new Error(`Painel recusou bloqueio: HTTP ${locked.status}`);
+      claim = await locked.json();
+      const response = await env.NFE_CERT.fetch(new Request(sefazUrl, { method: "POST", headers: {
+        "Content-Type": "text/xml; charset=utf-8", SOAPAction: soapAction,
+      }, body: envelope(claim.cnpj, claim.lastNsu) }));
+      responseDetails = { httpStatus: response.status };
+      const soapXml = await response.text();
+      const field = (tag) => soapXml.match(new RegExp(`<${tag}>([^<]*)</${tag}>`))?.[1];
+      const sefazStatus = field("cStat"), responseNsu = field("ultNSU"), maxNsu = field("maxNSU");
+      responseDetails = { ...responseDetails, ...(sefazStatus && /^\d{3}$/.test(sefazStatus) ? { sefazStatus } : {}), ...(responseNsu && /^\d{15}$/.test(responseNsu) ? { responseNsu } : {}), ...(maxNsu && /^\d{15}$/.test(maxNsu) ? { maxNsu } : {}) };
+      await recordAttempt(base, headers, claim, "response", responseDetails).catch((error) => console.error(`Falha ao auditar resposta ${branch.branch}:`, error));
+      if (!response.ok) throw new Error(`SEFAZ HTTP ${response.status}`);
+      if (soapXml.length > 12_000_000) throw new Error("Resposta da SEFAZ acima de 12 MB");
+      const stored = await fetch(new URL("/api/xml-recebidos/collector", base), { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify({ branch: claim.branch, requestNsu: claim.lastNsu, soapXml }) });
+      if (!stored.ok) {
+        const value = (tag) => soapXml.match(new RegExp(`<${tag}>([^<]*)</${tag}>`))?.[1] ?? "ausente";
+        const firstNsu = soapXml.match(/<docZip\b[^>]*\bNSU="([^"]+)"/)?.[1] ?? "nenhum";
+        console.error(`Resposta rejeitada ${branch.branch}: cStat=${value("cStat")}, ultNSU=${value("ultNSU")}, maxNSU=${value("maxNSU")}, primeiroDocNSU=${firstNsu}, pedidoNSU=${claim.lastNsu}`);
+        throw new Error(`Painel recusou lote: HTTP ${stored.status}: ${(await stored.text()).slice(0, 200)}`);
+      }
+      const saved = await stored.json();
+      await recordAttempt(base, headers, claim, "saved", responseDetails).catch((error) => console.error(`Falha ao auditar gravação ${branch.branch}:`, error));
+      success++; results.push({ branch: branch.branch, status: saved.statusCode, documents: saved.documents, message: saved.message, nextCheckAt: saved.nextCheckAt });
+    } catch (error) {
+      if (claim) await recordAttempt(base, headers, claim, "error", { ...responseDetails, error: error instanceof Error ? error.message : "Falha na consulta" }).catch((auditError) => console.error(`Falha ao auditar erro ${branch.branch}:`, auditError));
+      failures++; results.push({ branch: branch.branch, status: "error", message: error instanceof Error ? error.message : "Falha na consulta" }); console.error(`Falha na filial ${branch.branch}:`, error);
+    }
+    finally {
+      if (claim?.lease) await fetch(new URL("/api/xml-recebidos/collector", base), { method: "DELETE", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify({ cnpj: claim.cnpj, lease: claim.lease }) }).catch((error) => console.error(`Falha ao liberar filial ${branch.branch}:`, error));
+    }
+  }
+  console.log(`Distribuição NF-e: ${success} filiais consultadas, ${skipped} aguardando, ${failures} falhas`);
+  return { success, skipped, failures, results };
+}
+
+async function syncModalities(env, scheduledTime) {
+  if (!env.COLLECTOR_TOKEN || !env.PANEL_URL) throw new Error("Atualização de Modalidades sem token ou URL do painel");
+  const when = new Date(scheduledTime);
+  const hour = when.getUTCHours();
+  const slot = (hour - 10) % 6;
+  if (slot < 0 || slot > 5) throw new Error("Horário de Modalidades inválido");
+  const branches = ["0101", "0102", "0103", "0104", "0105", "0106", "0107", "0108", "0109", "0110", "0111", "0112"];
+  const pair = branches.slice(slot * 2, slot * 2 + 2);
+  const base = new URL(env.PANEL_URL);
+  if (base.protocol !== "https:") throw new Error("O painel deve usar HTTPS");
+  const target = new URL("/api/crm/modalidades/automatic", base);
+  const run = async (branch, selectedPeriod) => {
+    const response = await fetch(target, { method: "POST", headers: {
+      Authorization: `Bearer ${env.COLLECTOR_TOKEN}`, "Content-Type": "application/json",
+    }, body: JSON.stringify({ branch, period: selectedPeriod }), signal: AbortSignal.timeout(300_000) });
+    if (!response.ok) throw new Error(`${branch}/${selectedPeriod}: HTTP ${response.status} ${(await response.text()).slice(0, 160)}`);
+    return `${branch}/${selectedPeriod}: ${JSON.stringify(await response.json()).slice(0, 160)}`;
+  };
+  const jobs = pair.map((branch) => run(branch, "current"));
+  if (hour >= 16 && when.getUTCDate() <= 2) jobs.push(...pair.map((branch) => run(branch, "previous")));
+  const results = await Promise.allSettled(jobs);
+  for (const result of results) result.status === "fulfilled" ? console.log(`Modalidades ${result.value}`) : console.error("Modalidades: falha na consulta diária:", result.reason);
+  if (results.some((result) => result.status === "rejected")) throw new Error("Uma ou mais filiais falharam na atualização diária de Modalidades");
+}
+
+export default {
+  async scheduled(event, env) {
+    if (event.cron === "15 10-21 * * *") await syncModalities(env, event.scheduledTime);
+    else await sync(env);
+  },
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (request.method !== "POST" || !["/manual-sync", "/manifest"].includes(url.pathname)) return new Response("Não encontrado.", { status: 404 });
+    if (!env.COLLECTOR_TOKEN || request.headers.get("authorization") !== `Bearer ${env.COLLECTOR_TOKEN}`) return new Response(null, { status: 401 });
+    const body = await request.json().catch(() => null);
+    if (url.pathname === "/manifest") {
+      if (!Array.isArray(body?.documents) || body.documents.length < 1 || body.documents.length > 20 || body.documents.some((doc) => !/^\d{44}$/.test(doc?.accessKey) || !/^\d{14}$/.test(doc?.cnpj))) return new Response(null, { status: 400 });
+      try { return Response.json({ results: await sendManifest(env, body.documents) }, { headers: { "Cache-Control": "no-store" } }); }
+      catch (error) { console.error("Falha na Ciência da Operação:", error); return Response.json({ error: error instanceof Error ? error.message : "Falha na Ciência da Operação." }, { status: 502 }); }
+    }
+    if (!body || typeof body.branch !== "string" || !/^\d{4}$/.test(body.branch)) return new Response(null, { status: 400 });
+    try { return Response.json(await sync(env, body.branch), { headers: { "Cache-Control": "no-store" } }); }
+    catch (error) { console.error("Falha na consulta manual:", error); return Response.json({ error: error instanceof Error ? error.message : "Falha na consulta" }, { status: 502 }); }
+  },
+};
