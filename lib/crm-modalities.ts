@@ -32,7 +32,12 @@ export type SellerMonthlyModality = {
 export type BranchMonthlyModalities = {
   version: 5; month: string; branch: string; invoiceCount: number; sftRows: number;
   icmsReady?: boolean;
+  futureReady?: boolean; futureRemittances?: FutureRemittance[];
   sellers: SellerMonthlyModality[]; documents: ModalityDocument[]; rateDocuments: ModalityRateDocument[];
+};
+export type FutureRemittance = {
+  branch: string; invoice: string; issueDate: string; customerCode: string; customerStore: string;
+  orderNumber: string; value: number;
 };
 export type ModalityRateDocument = {
   branch: string; invoice: string; issueDate: string; customerCode: string; customerStore: string; sellerName: string;
@@ -44,6 +49,7 @@ export type ModalityDocument = {
   customerCode: string; customerStore: string; customerName: string;
   sellerCode: string; sellerName: string; value: number; cfops: string[];
   orderNumbers: string[]; rates: { rate: string; value: number }[]; accessKey: string; icms?: number;
+  futureBillingValue?: number; futureBillingOrders?: string[];
 };
 
 const digits = (value: string) => String(value ?? "").replace(/\D/g, "");
@@ -74,6 +80,26 @@ const isRevenueCfop = (value: string, series: Modality) =>
 const documentKey = (series: Modality, invoice: string, issueDate: string, customer: string, store: string) =>
   [series, numberOf(invoice), dayOf(issueDate), customer.trim(), store.trim()].join("|");
 
+const futureOrderKey = (branch: string, customer: string, store: string, order: string) =>
+  [branch, customer.trim(), store.trim(), orderOf(order)].join("|");
+
+export function summarizeFutureDelivery(documents: ModalityDocument[], remittances: FutureRemittance[]) {
+  let billingValue = 0;
+  let remittanceValue = 0;
+  const orders = new Set<string>();
+  for (const document of documents) {
+    if (document.series !== "2" || !document.futureBillingValue) continue;
+    billingValue += document.futureBillingValue;
+    for (const order of document.futureBillingOrders ?? [])
+      orders.add(futureOrderKey(document.branch, document.customerCode, document.customerStore, order));
+  }
+  for (const remittance of remittances) {
+    if (orders.has(futureOrderKey(remittance.branch, remittance.customerCode,
+      remittance.customerStore, remittance.orderNumber))) remittanceValue += remittance.value;
+  }
+  return { billingValue, remittanceValue };
+}
+
 export function buildBranchMonthlyModalities(
   month: string, branch: string, headers: ModalityHeader[], sftRows: FiscalBookRow[],
   salesItems: ModalitySaleItem[], sellerNames: Map<string, string> = new Map(),
@@ -89,15 +115,30 @@ export function buildBranchMonthlyModalities(
     invoices.set(documentKey(series, header.invoice, header.issueDate, header.customerCode ?? "", header.customerStore ?? ""), { ...header, series });
   }
 
-  const saleItemsByDocument = new Map<string, { items: number; saleItems: number; saleValue: number; cfops: Set<string>; orderNumbers: Set<string>; sellers: Map<string, { code: string; name: string; value: number }> }>();
+  const saleItemsByDocument = new Map<string, { items: number; saleItems: number; saleValue: number; cfops: Set<string>; orderNumbers: Set<string>; sellers: Map<string, { code: string; name: string; value: number }>;
+    futureBillingItems: number; futureBillingValue: number; futureBillingOrders: Set<string>; futureRemittanceItems: number; futureRemittanceValue: number; futureRemittanceOrders: Map<string, number> }>();
   const rateCandidates = new Map<string, { code: string; name: string; orderNumbers: Set<string> }>();
   for (const item of salesItems) {
     const series = seriesOf(item.series);
     if (!series || monthOf(item.issueDate) !== month || !Number.isFinite(item.invoiceTotal)) continue;
     const key = documentKey(series, item.invoice, item.issueDate, item.customerCode, item.customerStore);
     if (!invoices.has(key)) continue;
-    const current = saleItemsByDocument.get(key) ?? { items: 0, saleItems: 0, saleValue: 0, cfops: new Set<string>(), orderNumbers: new Set<string>(), sellers: new Map() };
+    const current = saleItemsByDocument.get(key) ?? { items: 0, saleItems: 0, saleValue: 0, cfops: new Set<string>(), orderNumbers: new Set<string>(), sellers: new Map(),
+      futureBillingItems: 0, futureBillingValue: 0, futureBillingOrders: new Set<string>(), futureRemittanceItems: 0, futureRemittanceValue: 0, futureRemittanceOrders: new Map<string, number>() };
     current.items += 1;
+    if (series === "2" && isAdvanceBilling(item.cfop)) {
+      current.futureBillingItems += 1;
+      current.futureBillingValue += item.invoiceTotal;
+      if (item.orderNumber?.trim()) current.futureBillingOrders.add(orderOf(item.orderNumber));
+    }
+    if (series === "2" && isFutureDelivery(item.cfop)) {
+      current.futureRemittanceItems += 1;
+      current.futureRemittanceValue += item.invoiceTotal;
+      if (item.orderNumber?.trim()) {
+        const order = orderOf(item.orderNumber);
+        current.futureRemittanceOrders.set(order, (current.futureRemittanceOrders.get(order) ?? 0) + item.invoiceTotal);
+      }
+    }
     if (series === "2" && (isSaleCfop(item.cfop, series) || isAdvanceBilling(item.cfop))) {
       const candidate = rateCandidates.get(key);
       const next = candidate ?? { code: String(item.sellerCode ?? "").trim(),
@@ -158,8 +199,17 @@ export function buildBranchMonthlyModalities(
 
   const bySeller = new Map<string, SellerMonthlyModality>();
   const documents: ModalityDocument[] = [];
+  const futureRemittances: FutureRemittance[] = [];
   for (const [key, invoice] of invoices) {
     const sale = saleItemsByDocument.get(key);
+    if (invoice.series === "2" && sale?.futureRemittanceItems && sale.futureRemittanceOrders.size) {
+      const singleOrder = sale.futureRemittanceOrders.size === 1;
+      for (const [orderNumber, itemValue] of sale.futureRemittanceOrders) {
+        futureRemittances.push({ branch, invoice: invoice.invoice, issueDate: invoice.issueDate,
+          customerCode: invoice.customerCode ?? "", customerStore: invoice.customerStore ?? "",
+          orderNumber, value: singleOrder && sale.futureRemittanceItems === sale.items ? invoice.totalValue : itemValue });
+      }
+    }
     if (!sale?.saleItems) continue;
     const primary = [...sale.sellers.values()].sort((a, b) => b.value - a.value)[0];
     const code = primary?.code ?? String(invoice.seller ?? "").trim();
@@ -177,6 +227,9 @@ export function buildBranchMonthlyModalities(
       customerName: invoice.customerName ?? "", sellerCode: code, sellerName: name,
       value: saleValue, cfops: [...sale.cfops].sort(), orderNumbers: [...sale.orderNumbers].sort(),
       rates: [...(ratesByDocument.get(key) ?? new Map<string, number>())].map(([rate, value]) => ({ rate, value })),
+      futureBillingValue: invoice.series === "2" && sale.futureBillingItems ?
+        sale.futureBillingItems === sale.items ? invoice.totalValue : sale.futureBillingValue : 0,
+      futureBillingOrders: [...sale.futureBillingOrders].sort(),
       icms: invoice.series === "R" ? icmsByDocument.get(key) ?? 0 : 0,
       accessKey: invoice.series === "2" ? /^\d{44}$/.test(headerKey) ? headerKey : sftKeys.length === 1 ? sftKeys[0] : "" : "",
     });
@@ -217,6 +270,7 @@ export function buildBranchMonthlyModalities(
     }
   }
   return { version: 5, month, branch, invoiceCount: documents.length, sftRows: sftRows.length, icmsReady: true,
+    futureReady: true, futureRemittances,
     sellers: [...bySeller.values()].map((item) => ({ ...item, rates: item.rates.sort((a, b) => parseFloat(a.rate) - parseFloat(b.rate)) })),
     documents, rateDocuments };
 }

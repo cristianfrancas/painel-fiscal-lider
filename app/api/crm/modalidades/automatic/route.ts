@@ -40,8 +40,9 @@ export async function POST(request: Request): Promise<Response> {
   const today = todayInBrazil();
   const stored = await env.DB.prepare("SELECT payload, updated_at AS updatedAt FROM crm_modality_months WHERE month = ? AND branch = ? LIMIT 1")
     .bind(month, body.branch).first<{ payload: string; updatedAt: string }>();
-  const storedPayload = stored?.payload ? JSON.parse(stored.payload) as { version?: number; icmsReady?: boolean } : null;
-  if (stored?.updatedAt && brazilDay(stored.updatedAt) === today && storedPayload?.version === 5 && storedPayload.icmsReady === true) {
+  const storedPayload = stored?.payload ? JSON.parse(stored.payload) as { version?: number; icmsReady?: boolean; futureReady?: boolean } : null;
+  if (stored?.updatedAt && brazilDay(stored.updatedAt) === today && storedPayload?.version === 5 &&
+    storedPayload.icmsReady === true && storedPayload.futureReady === true) {
     return Response.json({ branch: body.branch, month, skipped: true, updatedAt: stored.updatedAt });
   }
   const statusKey = `crm_modalities_daily:${month}:${body.branch}`;

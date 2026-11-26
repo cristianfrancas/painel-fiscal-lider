@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { getCrmActor } from "@/lib/fiscal-access";
 import { todayInBrazil } from "@/lib/fiscal-agenda";
-import { MODALITIES_START, MODALITY_BRANCH_NAMES, modalityBranchesForCrmScope, type BranchMonthlyModalities, type ModalityDocument, type ModalityRateDocument } from "@/lib/crm-modalities";
+import { MODALITIES_START, MODALITY_BRANCH_NAMES, modalityBranchesForCrmScope, summarizeFutureDelivery, type BranchMonthlyModalities, type ModalityDocument, type ModalityRateDocument } from "@/lib/crm-modalities";
 
 export const dynamic = "force-dynamic";
 
@@ -54,6 +54,8 @@ export async function GET(request: Request): Promise<Response> {
       ...item, parsed: JSON.parse(item.payload) as BranchMonthlyModalities,
     })).filter((item) => item.parsed.version === 5);
     const icmsComplete = source.length > 0 && source.every((item) => item.parsed.icmsReady === true);
+    const futureComplete = source.length > 0 && source.every((item) =>
+      item.parsed.futureReady === true && Array.isArray(item.parsed.futureRemittances));
     const sellers = new Set<string>();
     const availableRates = new Set<string>();
     const documents: ModalityDocument[] = [];
@@ -92,6 +94,11 @@ export async function GET(request: Request): Promise<Response> {
     const filteredDocuments = rate ? documents.filter((item) => item.series === "2" &&
       (rate === "sem" ? !item.rates.length && !item.orderNumbers.some((order) => ordersWithRate.has(rateOrder(item, order))) :
         item.rates.some((entry) => entry.rate === rate) || item.orderNumbers.some((order) => matchedOrders.has(rateOrder(item, order))))) : documents;
+    const futureDelivery = futureComplete ? summarizeFutureDelivery(filteredDocuments,
+      source.flatMap((row) => row.parsed.futureRemittances ?? []).filter((item) => {
+        const issued = dateDigits(item.issueDate);
+        return issued >= dateDigits(dateFrom) && issued <= dateDigits(dateTo);
+      })) : { billingValue: 0, remittanceValue: 0 };
     const totals = empty();
     const byMonth = new Map<string, Counter & { month: string; loadedBranches: number }>();
     const byBranch = new Map<string, Counter & { branch: string; name: string }>();
@@ -132,14 +139,16 @@ export async function GET(request: Request): Promise<Response> {
       sellers: [...sellers].sort((a, b) => a.localeCompare(b, "pt-BR")),
       availableRates: [...availableRates].sort((a, b) => parseFloat(a) - parseFloat(b)), months, totals,
       byMonth: months.map((month) => byMonth.get(month) ?? { month, loadedBranches: loadedByMonth.get(month) ?? 0, ...empty() }),
-      byBranch: [...byBranch.values()].sort((a, b) => b.modality1 + b.modality2 - a.modality1 - a.modality2),
-      bySeller: [...bySeller.values()].sort((a, b) => b.modality1 + b.modality2 - a.modality1 - a.modality2),
+      byBranch: [...byBranch.values()].sort((a, b) => a.branch.localeCompare(b.branch)),
+      bySeller: [...bySeller.values()].sort((a, b) =>
+        b.value1 + b.value2 - a.value1 - a.value2 || a.seller.localeCompare(b.seller, "pt-BR")),
       rates: [...byRate.entries()].map(([label, { invoices, value }]) => ({ rate: label, invoices, value,
         share: rateDocuments.length ? invoices / rateDocuments.length : 0 }))
         .sort((a, b) => Number.parseFloat(a.rate) - Number.parseFloat(b.rate)),
       withoutRate, documents: { page, pageSize, total: filteredDocuments.length,
         rows: filteredDocuments.slice((page - 1) * pageSize, page * pageSize) },
       icms: { value: icmsComplete ? icmsTotal : null, complete: icmsComplete },
+      futureDelivery: { ...futureDelivery, complete: futureComplete },
       coverage: { loaded: source.length, expected: months.length * selectedBranches.length,
         lastUpdatedAt: source.map((row) => row.updatedAt).sort().at(-1) ?? null },
     }, { headers: { "Cache-Control": "no-store" } });
