@@ -4,6 +4,7 @@ import { listSf1HeadersPage, type Sf1Header } from "@/lib/invoice-api";
 import { getStoredSftCredentials } from "@/lib/sft-api-credentials";
 import { getTransferConfig } from "@/lib/transfer-store";
 import { compareXmlWithSf1, type ReceivedXmlNote } from "@/lib/xml-sf1-comparison";
+import { branchAllowed } from "@/lib/portal-access";
 
 export const dynamic = "force-dynamic";
 
@@ -14,7 +15,8 @@ function validDate(value: unknown): value is string {
 }
 
 export async function POST(request: Request): Promise<Response> {
-  if (!await getXmlActor()) return Response.json({ error: "Acesso não autorizado." }, { status: 403 });
+  const actor = await getXmlActor();
+  if (!actor) return Response.json({ error: "Acesso não autorizado." }, { status: 403 });
   if (request.headers.get("origin") !== new URL(request.url).origin) return Response.json({ error: "Origem não permitida." }, { status: 403 });
   if (!request.headers.get("content-type")?.includes("application/json")) return Response.json({ error: "Formato inválido." }, { status: 415 });
   if (!env.DB) return Response.json({ error: "Banco de dados indisponível." }, { status: 503 });
@@ -22,7 +24,7 @@ export async function POST(request: Request): Promise<Response> {
   const branch = body?.branch;
   const from = body?.from;
   const to = body?.to;
-  if (typeof branch !== "string" || !/^\d{4}$/.test(branch) || !validDate(from) || !validDate(to) || from > to) {
+  if (typeof branch !== "string" || !/^\d{4}$/.test(branch) || !branchAllowed(actor.portalAccess, branch) || !validDate(from) || !validDate(to) || from > to) {
     return Response.json({ error: "Escolha uma filial e um período de emissão válidos." }, { status: 400 });
   }
   const maxTo = new Date(`${from}T12:00:00Z`);

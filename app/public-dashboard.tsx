@@ -277,9 +277,9 @@ export function PublicDashboard({ data, records, exclusions, storageAvailable, i
           </div>
           <div className="flex flex-wrap items-center gap-3">
             <span className="header-date">{userEmail}<small className="block">{lastImportAt ? `SFT atualizada em ${new Date(lastImportAt).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" })}` : "SFT ainda não importada"} · Último cancelamento em {dateLabel(data.lastDataDate)}</small></span>
-            {canAccessFiscal && <a href="/fiscal" className="admin-link">Apuração Fiscal</a>}
+            <a href="/" className="admin-link">Início</a>{canAccessFiscal && <a href="/fiscal" className="admin-link">Apuração Fiscal</a>}
             {canAccessTransfers && <a href="/transferencias" className="admin-link">Transferências</a>}
-            {canAccessToolbox && <a href="/toolbox" className="admin-link">TOOLBOX</a>}{canAccessCrm && <a href="/crm" className="admin-link">CRM Gerencial</a>}{isOwner && <a href="/crm-comercial" className="admin-link">CRM Comercial</a>}{canAccessOrderInvoice && <a href="/pedido-nf" className="admin-link">Pedido ↔ NF</a>}{isOwner && <a href="/difal" className="admin-link">Simular DIFAL</a>}
+            {canAccessToolbox && <a href="/toolbox" className="admin-link">TOOLBOX</a>}{canAccessCrm && <a href="/crm" className="admin-link">CRM Gerencial</a>}{canAccessOrderInvoice && <a href="/pedido-nf" className="admin-link">Pedido ↔ NF</a>}{isOwner && <a href="/difal" className="admin-link">Simular DIFAL</a>}
             {canAccessXml && <a href="/xml-recebidos" className="admin-link">XML Recebidos</a>}
             {isOwner && <a href="/admin" className="admin-link"><LockKeyhole size={15} /> Administração</a>}
             {!isOwner && <a href="/trocar-senha" className="admin-link">Trocar senha</a>}
@@ -290,21 +290,6 @@ export function PublicDashboard({ data, records, exclusions, storageAvailable, i
 
       <main className="site-container pb-16 pt-7">
         {signOutError && <p className="storage-warning" role="alert">{signOutError}</p>}
-        <section className="portal-modules" aria-label="Áreas disponíveis">
-          <div className="portal-modules-heading"><p className="section-eyebrow">ÁREAS DO PORTAL</p><h2>Acesse suas funções</h2></div>
-          <div className="portal-module-grid">
-            <a href="/" className="portal-module is-current" aria-current="page"><LayoutDashboard size={23} /><strong>Cancelamentos</strong><span>Painel, consulta e mês por filial</span></a>
-            {canAccessFiscal && <a href="/fiscal" className="portal-module"><BadgeDollarSign size={23} /><strong>Apuração Fiscal</strong><span>ICMS, SPED e ajustes</span></a>}
-            {canAccessTransfers && <a href="/transferencias" className="portal-module"><ArrowLeftRight size={23} /><strong>Transferências</strong><span>Conciliação entre filiais</span></a>}
-            {canAccessToolbox && <a href="/toolbox" className="portal-module"><Wrench size={23} /><strong>Toolbox</strong><span>Agenda e controles fiscais</span></a>}
-            {canAccessCrm && <a href="/crm" className="portal-module"><UsersRound size={23} /><strong>CRM Gerencial</strong><span>Clientes e vendas</span></a>}
-            {isOwner && <a href="/crm-comercial" className="portal-module"><BriefcaseBusiness size={23} /><strong>CRM Comercial</strong><span>Oportunidades e contatos</span></a>}
-            {canAccessOrderInvoice && <a href="/pedido-nf" className="portal-module"><FileSearch2 size={23} /><strong>Pedido ↔ NF</strong><span>Consulta rápida por filial</span></a>}
-            {canAccessXml && <a href="/xml-recebidos" className="portal-module"><FileCode2 size={23} /><strong>XML Recebidos</strong><span>NF-e de fornecedores</span></a>}
-            {isOwner && <a href="/difal" className="portal-module"><Calculator size={23} /><strong>Simular DIFAL</strong><span>Prévia por pedido</span></a>}
-            {isOwner && <a href="/admin" className="portal-module"><LockKeyhole size={23} /><strong>Administração</strong><span>Importações e usuários</span></a>}
-          </div>
-        </section>
         {!storageAvailable && (
           <p className="storage-warning" role="status">
             A base de dados está temporariamente indisponível. Tente novamente mais tarde.

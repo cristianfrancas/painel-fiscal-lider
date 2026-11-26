@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { getXmlActor } from "@/lib/fiscal-access";
 import { getTransferConfig } from "@/lib/transfer-store";
+import { branchAllowed } from "@/lib/portal-access";
 
 export const dynamic = "force-dynamic";
 
@@ -18,9 +19,10 @@ export async function GET(request: Request): Promise<Response> {
     const to = (query.get("to") ?? "").trim();
     const status = (query.get("status") ?? "").trim();
     const page = Math.max(1, Math.min(2000, Number(query.get("page") ?? 1) || 1));
-    if ((branch && !/^\d{4}$/.test(branch)) || supplier.length > 100 || (number && !/^\d{1,9}$/.test(number)) || (key && !/^\d{1,44}$/.test(key)) || (from && !/^20\d{2}-\d{2}-\d{2}$/.test(from)) || (to && !/^20\d{2}-\d{2}-\d{2}$/.test(to)) || !["", "full", "summary", "canceled"].includes(status)) return Response.json({ error: "Filtros inválidos." }, { status: 400 });
+    if ((branch && (!/^\d{4}$/.test(branch) || !branchAllowed(actor.portalAccess, branch))) || supplier.length > 100 || (number && !/^\d{1,9}$/.test(number)) || (key && !/^\d{1,44}$/.test(key)) || (from && !/^20\d{2}-\d{2}-\d{2}$/.test(from)) || (to && !/^20\d{2}-\d{2}-\d{2}$/.test(to)) || !["", "full", "summary", "canceled"].includes(status)) return Response.json({ error: "Filtros inválidos." }, { status: 400 });
     const where: string[] = ["(has_summary = 1 OR has_full_xml = 1)", "substr(access_key, 7, 14) <> recipient_cnpj"];
     const binds: (string | number)[] = [];
+    if (actor.portalAccess.branchCodes !== null) { where.push(`branch IN (${actor.portalAccess.branchCodes.map(() => "?").join(",") || "''"})`); binds.push(...actor.portalAccess.branchCodes); }
     if (branch) { where.push("branch = ?"); binds.push(branch); }
     if (supplier) {
       const namePart = supplier.replace(/[%_]/g, "");
@@ -43,8 +45,8 @@ export async function GET(request: Request): Promise<Response> {
       getTransferConfig(),
     ]);
     return Response.json({ records: records.results.slice(0, 50), hasMore: records.results.length > 50,
-      branches: config.branches.filter((item) => item.active).map(({ code, city, uf, cnpj }) => ({ code, city, uf, cnpj, displayName: code === "0101" ? "Matriz" : city })),
-      cursors: cursors.results, runs: runs.results, syncConfigured: Boolean(env.XML_COLLECTOR_TOKEN), manualSyncConfigured: Boolean(env.XML_COLLECTOR_TOKEN && env.XML_WORKER_URL), owner: actor.owner,
+      branches: config.branches.filter((item) => item.active && branchAllowed(actor.portalAccess, item.code)).map(({ code, city, uf, cnpj }) => ({ code, city, uf, cnpj, displayName: code === "0101" ? "Matriz" : city })),
+      cursors: cursors.results.filter((row) => branchAllowed(actor.portalAccess, (row as { branch: string }).branch)), runs: runs.results.filter((row) => branchAllowed(actor.portalAccess, (row as { branch: string }).branch)), syncConfigured: Boolean(env.XML_COLLECTOR_TOKEN), manualSyncConfigured: Boolean(env.XML_COLLECTOR_TOKEN && env.XML_WORKER_URL), owner: actor.owner,
       access: { fiscal: actor.fiscalAccess, transfers: actor.transfersAccess, toolbox: actor.toolboxAccess, crm: actor.crmAccess, orderInvoice: actor.orderInvoiceAccess },
     }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {

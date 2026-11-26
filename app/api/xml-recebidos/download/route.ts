@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { zipSync, strToU8 } from "fflate";
 import { getXmlActor } from "@/lib/fiscal-access";
+import { branchAllowed } from "@/lib/portal-access";
 
 export const dynamic = "force-dynamic";
 type StoredFile = { invoiceId: string; branch: string; accessKey: string; kind: string; objectKey: string; nsu: string };
@@ -22,7 +23,8 @@ function filename(file: StoredFile): string {
 }
 
 export async function GET(request: Request): Promise<Response> {
-  if (!await getXmlActor()) return new Response(null, { status: 403 });
+  const actor = await getXmlActor();
+  if (!actor) return new Response(null, { status: 403 });
   if (!env.DB || !env.BUCKET) return new Response(null, { status: 503 });
   const id = new URL(request.url).searchParams.get("id") ?? "";
   if (!/^\d{4}:\d{44}$/.test(id)) return new Response(null, { status: 400 });
@@ -30,21 +32,22 @@ export async function GET(request: Request): Promise<Response> {
   if (requestedKind && requestedKind !== "event") return new Response(null, { status: 400 });
   let file: StoredFile | undefined = (await filesFor([id]))[0];
   if (requestedKind === "event") file = await env.DB.prepare("SELECT invoice_id AS invoiceId, branch, access_key AS accessKey, kind, object_key AS objectKey, nsu FROM received_xml_files WHERE invoice_id = ? AND kind = 'event' ORDER BY nsu DESC LIMIT 1").bind(id).first<StoredFile>() ?? undefined;
-  if (!file) return new Response(null, { status: 404 });
+  if (!file || !branchAllowed(actor.portalAccess, file.branch)) return new Response(null, { status: 404 });
   const object = await env.BUCKET.get(file.objectKey);
   if (!object) return new Response(null, { status: 404 });
   return new Response(object.body, { headers: { "Content-Type": "application/xml; charset=utf-8", "Content-Disposition": `attachment; filename="${filename(file)}"`, "Cache-Control": "no-store" } });
 }
 
 export async function POST(request: Request): Promise<Response> {
-  if (!await getXmlActor()) return new Response(null, { status: 403 });
+  const actor = await getXmlActor();
+  if (!actor) return new Response(null, { status: 403 });
   if (!env.DB || !env.BUCKET) return new Response(null, { status: 503 });
   if (request.headers.get("origin") !== new URL(request.url).origin) return new Response(null, { status: 403 });
   const body = await request.json().catch(() => null) as { ids?: unknown } | null;
   if (!Array.isArray(body?.ids) || !body.ids.length || body.ids.length > 20 || body.ids.some((id) => typeof id !== "string" || !/^\d{4}:\d{44}$/.test(id))) return new Response(null, { status: 400 });
   const ids = [...new Set(body.ids as string[])];
   const files = await filesFor(ids);
-  if (files.length !== ids.length) return new Response(null, { status: 404 });
+  if (files.length !== ids.length || files.some((file) => !branchAllowed(actor.portalAccess, file.branch))) return new Response(null, { status: 404 });
   const eventRows = await env.DB.prepare(`SELECT invoice_id AS invoiceId, branch, access_key AS accessKey, kind, object_key AS objectKey, nsu FROM received_xml_files WHERE kind = 'event' AND invoice_id IN (${ids.map(() => "?").join(",")}) ORDER BY nsu DESC`).bind(...ids).all<StoredFile>();
   const archive: Record<string, Uint8Array> = {};
   let total = 0;

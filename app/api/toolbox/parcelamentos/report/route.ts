@@ -4,19 +4,20 @@ import { createParcelamentosReport } from "@/lib/parcelamentos-report";
 import { getParcelamentosData } from "@/lib/parcelamentos";
 import { readParcelamentoGuideDetails } from "@/lib/parcelamento-guide";
 import { filialGuideTotal, financialRows, isAutomaticDebit, parcelamentoAttachmentFor, type ParcelamentoAttachment } from "@/lib/parcelamentos-model";
+import { branchAllowed, branchCodeForName } from "@/lib/portal-access";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request): Promise<Response> {
   const actor = await getToolboxActor();
-  if (!actor || actor.mustChangePassword) return Response.json({ error: "Acesso não autorizado." }, { status: 403 });
+  if (!actor?.portalAccess.modules.parcelamentos || actor.mustChangePassword) return Response.json({ error: "Acesso não autorizado." }, { status: 403 });
   if (!env.DB || !env.BUCKET) return Response.json({ error: "Documentos indisponíveis." }, { status: 503 });
   const month = new URL(request.url).searchParams.get("month") ?? "";
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return Response.json({ error: "Mês inválido." }, { status: 400 });
   try {
     const data = await getParcelamentosData();
     if (!data.storageAvailable) return Response.json({ error: "Parcelamentos indisponíveis." }, { status: 503 });
-    const rows = data.rows.filter((row) => row.month === month).sort((a, b) => a.branch.localeCompare(b.branch, "pt-BR") || a.reference.localeCompare(b.reference, "pt-BR"));
+    const rows = data.rows.filter((row) => row.month === month && branchAllowed(actor.portalAccess, branchCodeForName(row.branch) ?? "")).sort((a, b) => a.branch.localeCompare(b.branch, "pt-BR") || a.reference.localeCompare(b.reference, "pt-BR"));
     if (!rows.length) return Response.json({ error: "Não há parcelamentos neste mês." }, { status: 404 });
     if (rows.length > 80) return Response.json({ error: "Mês com muitos lançamentos para um único PDF. Consulte o administrador." }, { status: 413 });
     let totalBytes = 0;

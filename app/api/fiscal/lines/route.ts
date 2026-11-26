@@ -2,6 +2,7 @@ import { getChatGPTUser } from "@/app/chatgpt-auth";
 import { isOwner } from "@/lib/access";
 import { branches, deleteFiscalLine, getFiscalLinePage, setFiscalCfopReview } from "@/lib/data-store";
 import { getFiscalActor } from "@/lib/fiscal-access";
+import { branchAllowed } from "@/lib/portal-access";
 
 export const dynamic = "force-dynamic";
 
@@ -17,7 +18,7 @@ export async function GET(request: Request): Promise<Response> {
   const review = url.searchParams.get("review") ?? "";
   const rawPage = url.searchParams.get("page") ?? "0";
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month) ||
-      (filial && !branches[filial]) ||
+      (filial && (!branches[filial] || !branchAllowed(actor.portalAccess, filial))) ||
       (direction && direction !== "Entradas" && direction !== "Saídas") ||
       (cfop && !/^\d{4}$/.test(cfop)) ||
       (review && review !== "pending" && review !== "confirmed") ||
@@ -33,6 +34,7 @@ export async function GET(request: Request): Promise<Response> {
       query: query || undefined,
       review: review ? review as "pending" | "confirmed" : undefined,
       page: Number(rawPage),
+      allowedBranches: actor.portalAccess.branchCodes ?? undefined,
     });
     return Response.json(result, { headers: { "cache-control": "no-store" } });
   } catch (error) {

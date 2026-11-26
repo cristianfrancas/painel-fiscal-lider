@@ -29,6 +29,7 @@ type Props = {
   canAccessOrderInvoice: boolean;
   canAccessXml: boolean;
   signOutPath: string;
+  initialTab: "apuracao" | "ajustes";
 };
 
 function currency(cents: number): string { return brl.format(cents / 100); }
@@ -58,7 +59,7 @@ function moneyCells(values: number[]) {
   return values.map((value, index) => <td key={index} className="whitespace-nowrap p-3 text-right tabular-nums">{currency(value)}</td>);
 }
 
-export function FiscalDashboard({ summaries, periods, balances, spedResults, agendaSteps, completedMonths, branches, storageAvailable, userEmail, isOwner, canAdjust, canAccessToolbox, canAccessCrm, canAccessTransfers, canAccessOrderInvoice, canAccessXml, signOutPath }: Props) {
+export function FiscalDashboard({ summaries, periods, balances, spedResults, agendaSteps, completedMonths, branches, storageAvailable, userEmail, isOwner, canAdjust, canAccessToolbox, canAccessCrm, canAccessTransfers, canAccessOrderInvoice, canAccessXml, signOutPath, initialTab }: Props) {
   const [month, setMonth] = useState(periods[0]?.month ?? "");
   const [filial, setFilial] = useState("all");
   const [balanceList, setBalanceList] = useState(balances);
@@ -173,10 +174,10 @@ export function FiscalDashboard({ summaries, periods, balances, spedResults, age
   return <div className="min-h-screen bg-[var(--background)]">
     <header className="site-header"><div className="site-container flex min-h-[76px] flex-wrap items-center justify-between gap-4 py-3">
       <div className="flex items-center gap-3"><div className="brand-logo"><img src="/lider-logo.png" alt="Líder Construção a seco" /></div><h1 className="brand-title">Apuração Fiscal</h1></div>
-      <div className="flex flex-wrap items-center gap-3"><span className="header-date">{userEmail}</span><a href="/" className="admin-link">Painel</a><a href="/fiscal" className="admin-link" aria-current="page">Apuração Fiscal</a>{canAccessTransfers && <a href="/transferencias" className="admin-link">Transferências</a>}{canAccessToolbox && <a href="/toolbox" className="admin-link">TOOLBOX</a>}{canAccessCrm && <a href="/crm" className="admin-link">CRM</a>}{canAccessOrderInvoice && <a href="/pedido-nf" className="admin-link">Pedido ↔ NF</a>}{canAccessXml && <a href="/xml-recebidos" className="admin-link">XML Recebidos</a>}{isOwner && <a href="/crm-comercial" className="admin-link">CRM Comercial</a>}{isOwner && <a href="/difal" className="admin-link">Simular DIFAL</a>}{isOwner && <a href="/admin" className="admin-link"><LockKeyhole size={15} /> Administração</a>}{isOwner ? <a href={signOutPath} target="_top" className="admin-link">Sair</a> : <button type="button" className="admin-link" onClick={() => void signOutViewer()} disabled={signingOut}>{signingOut ? "Saindo…" : "Sair"}</button>}</div>
+      <div className="flex flex-wrap items-center gap-3"><span className="header-date">{userEmail}</span><a href="/" className="admin-link">Painel</a><a href="/fiscal" className="admin-link" aria-current="page">Apuração Fiscal</a>{canAccessTransfers && <a href="/transferencias" className="admin-link">Transferências</a>}{canAccessToolbox && <a href="/toolbox" className="admin-link">TOOLBOX</a>}{canAccessCrm && <a href="/crm" className="admin-link">CRM</a>}{canAccessOrderInvoice && <a href="/pedido-nf" className="admin-link">Pedido ↔ NF</a>}{canAccessXml && <a href="/xml-recebidos" className="admin-link">XML Recebidos</a>}{isOwner && <a href="/difal" className="admin-link">Simular DIFAL</a>}{isOwner && <a href="/admin" className="admin-link"><LockKeyhole size={15} /> Administração</a>}{isOwner ? <a href={signOutPath} target="_top" className="admin-link">Sair</a> : <button type="button" className="admin-link" onClick={() => void signOutViewer()} disabled={signingOut}>{signingOut ? "Saindo…" : "Sair"}</button>}</div>
     </div></header>
     <main className="site-container pb-16 pt-7">
-      <Tabs defaultValue="apuracao" className="gap-5">
+      <Tabs defaultValue={initialTab} className="gap-5">
         <div className="flex flex-wrap items-end justify-between gap-4"><div><p className="section-eyebrow">ACESSO AUTORIZADO</p><h2 className="page-title">Apuração Fiscal</h2><p className="surface-note">Resumo mensal, detalhamento e conferência com o SPED.</p></div><TabsList variant="line" className="public-tabs"><TabsTrigger value="apuracao">Apuração</TabsTrigger><TabsTrigger value="sped">SPED</TabsTrigger>{canAdjust && <TabsTrigger value="ajustes">Ajustes Fiscais</TabsTrigger>}</TabsList></div>
         {!storageAvailable && <p className="storage-warning" role="alert">A base da apuração está indisponível. Tente novamente mais tarde.</p>}
         {storageAvailable && !periods.length && <section className="surface-card"><h3>Nenhum mês apurado</h3><p>{isOwner ? "Envie uma SFT mensal em Administração. As linhas sem data de cancelamento e fora da série R formarão a apuração." : "Aguarde a importação da apuração pelo administrador."}</p>{isOwner && <a className="primary-button mt-4 inline-flex" href="/admin">Adicionar SFT</a>}</section>}

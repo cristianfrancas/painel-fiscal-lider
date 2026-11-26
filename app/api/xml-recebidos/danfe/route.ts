@@ -1,19 +1,21 @@
 import { env } from "cloudflare:workers";
 import { getXmlActor } from "@/lib/fiscal-access";
+import { branchAllowed } from "@/lib/portal-access";
 
 export const dynamic = "force-dynamic";
 
 type FullXmlFile = { objectKey: string; accessKey: string; branch: string };
 
 export async function GET(request: Request): Promise<Response> {
-  if (!await getXmlActor()) return new Response(null, { status: 403 });
+  const actor = await getXmlActor();
+  if (!actor) return new Response(null, { status: 403 });
   if (!env.DB || !env.BUCKET) return Response.json({ error: "Armazenamento indisponível." }, { status: 503 });
   const query = new URL(request.url).searchParams;
   const id = query.get("id") ?? "";
   if (!/^\d{4}:\d{44}$/.test(id)) return Response.json({ error: "Documento inválido." }, { status: 400 });
   const file = await env.DB.prepare("SELECT f.object_key AS objectKey, f.access_key AS accessKey, f.branch FROM received_xml_files f JOIN received_xml_invoices i ON i.id = f.invoice_id WHERE f.invoice_id = ? AND f.kind = 'full' AND i.has_full_xml = 1 ORDER BY f.nsu DESC LIMIT 1")
     .bind(id).first<FullXmlFile>();
-  if (!file) return Response.json({ error: "O XML completo desta NF-e ainda não está disponível." }, { status: 404 });
+  if (!file || !branchAllowed(actor.portalAccess, file.branch)) return Response.json({ error: "O XML completo desta NF-e ainda não está disponível." }, { status: 404 });
   const cachedKey = `xml-recebidos/danfe/${file.branch}/${file.accessKey}.pdf`;
   let pdf = await env.BUCKET.get(cachedKey);
   if (!pdf) {
