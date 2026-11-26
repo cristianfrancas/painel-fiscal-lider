@@ -494,6 +494,7 @@ body {
 .crm-modalities-branches th, .crm-modalities-branches td { padding: 14px 16px; vertical-align: middle; }
 .crm-modalities-branches th { text-align: left; }
 .crm-modalities-branches thead th { font-size: 14px; font-weight: 750; }
+.crm-modalities-branches thead th:not(:first-child) { text-align: right; }
 .crm-modalities-branches tbody th { position: static; min-width: 190px; background: transparent; font-size: 14px; }
 .crm-modalities-branches tbody td { text-align: right; }
 .crm-modalities-branches tbody td strong { display: block; color: var(--foreground); font-size: 16px; white-space: nowrap; }
