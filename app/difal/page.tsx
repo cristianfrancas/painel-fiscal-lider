@@ -1,13 +1,13 @@
 import { redirect } from "next/navigation";
-import { getChatGPTUser } from "@/app/chatgpt-auth";
-import { isOwner } from "@/lib/access";
+import { getDifalActor } from "@/lib/fiscal-access";
+import { branchAllowed } from "@/lib/portal-access";
 import { branches } from "@/lib/data-store";
 import { DifalPanel } from "./difal-panel";
 
 export const dynamic = "force-dynamic";
 
 export default async function DifalPage() {
-  const user = await getChatGPTUser();
-  if (!user || !isOwner(user.email)) redirect("/");
-  return <DifalPanel branches={branches} />;
+  const actor = await getDifalActor();
+  if (!actor || actor.mustChangePassword) redirect("/");
+  return <DifalPanel branches={Object.fromEntries(Object.entries(branches).filter(([code]) => branchAllowed(actor.portalAccess, code)))} />;
 }

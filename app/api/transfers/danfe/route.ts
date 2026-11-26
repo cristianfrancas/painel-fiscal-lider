@@ -84,7 +84,7 @@ export async function POST(request: Request): Promise<Response> {
     if (!data.storageAvailable) return json("Base de transferências indisponível.", 503);
     const transfer = reconcileTransfers(data.documents, data.branches, data.canceledKeys, data.canceledDocuments, todayInBrazil())
       .find((item) => item.id === body.id);
-    if (!transfer) return json("Transferência não encontrada. Atualize a página e tente novamente.", 404);
+    if (!transfer || (actor.portalAccess.branchCodes !== null && !actor.portalAccess.branchCodes.includes(transfer.origin))) return json("Transferência não encontrada. Atualize a página e tente novamente.", 404);
     if (transfer.status === "Concluída") return json("O DANFE de uma transferência concluída não pode ser consultado.", 403);
     if (!canFetchTransferDanfe(transfer)) return json("Esta transferência não possui uma chave NF-e válida para consulta.", 400);
 

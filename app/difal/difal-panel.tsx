@@ -43,7 +43,7 @@ export function DifalPanel({ branches }: { branches: Record<string, string> }) {
   return <div className="min-h-screen bg-[var(--background)] text-[var(--foreground)]">
     <header className="site-header"><div className="site-container flex min-h-[76px] flex-wrap items-center justify-between gap-4 py-3">
       <div className="flex items-center gap-3"><div className="brand-logo"><img src="/lider-logo.png" alt="Líder Construção a seco" /></div><h1 className="brand-title">Simulador de DIFAL</h1></div>
-      <nav className="flex flex-wrap items-center gap-3" aria-label="Menu principal"><a href="/" className="admin-link">Painel</a><a href="/fiscal" className="admin-link">Apuração Fiscal</a><a href="/transferencias" className="admin-link">Transferências</a><a href="/toolbox" className="admin-link">Toolbox</a><a href="/crm" className="admin-link">CRM Gerencial</a><a href="/crm-comercial" className="admin-link">CRM Comercial</a><a href="/pedido-nf" className="admin-link"><FileSearch2 size={15} /> Pedido ↔ NF</a><a href="/xml-recebidos" className="admin-link">XML Recebidos</a><a href="/admin" className="admin-link">Administração</a></nav>
+      <nav className="flex flex-wrap items-center gap-3" aria-label="Menu principal"><a href="/" className="admin-link">Início</a><span className="admin-link" aria-current="page">Simular DIFAL</span></nav>
     </div></header>
     <main className="site-container space-y-5 pb-16 pt-7">
       <div><p className="section-eyebrow">CONSULTA POR PEDIDO · SOMENTE ADMINISTRADOR</p><h2 className="page-title">Simulação de DIFAL</h2><p className="toolbox-muted mt-1">Venda interestadual para consumidor final não contribuinte. A consulta não altera o pedido, a nota ou a apuração.</p></div>

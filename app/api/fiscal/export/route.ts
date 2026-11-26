@@ -2,6 +2,7 @@ import { branches, getAgendaData, getFiscalData } from "@/lib/data-store";
 import { getFiscalActor } from "@/lib/fiscal-access";
 import { agendaMonthCompleted, agendaRows } from "@/lib/fiscal-agenda";
 import { fiscalMonthCsv, fiscalMonthExportRows } from "@/lib/fiscal-month-export";
+import { branchAllowed, scopeByBranch } from "@/lib/portal-access";
 
 export const dynamic = "force-dynamic";
 
@@ -18,7 +19,8 @@ export async function GET(request: Request): Promise<Response> {
     if (!agendaMonthCompleted(month, rows, agenda.attachments, agenda.steps, fiscal.spedResults)) {
       return Response.json({ error: "Conclua a Agenda Fiscal de todas as filiais deste mês antes de exportar a planilha." }, { status: 409 });
     }
-    const csv = fiscalMonthCsv(month, fiscalMonthExportRows(month, branches, fiscal.summaries, fiscal.balances));
+    const visibleBranches = Object.fromEntries(Object.entries(branches).filter(([code]) => branchAllowed(actor.portalAccess, code)));
+    const csv = fiscalMonthCsv(month, fiscalMonthExportRows(month, visibleBranches, scopeByBranch(fiscal.summaries, actor.portalAccess), scopeByBranch(fiscal.balances, actor.portalAccess)));
     return new Response(new TextEncoder().encode(csv), { headers: {
       "content-type": "text/csv; charset=utf-8",
       "content-disposition": `attachment; filename="apuracao_fiscal_resumo_${month.replace("-", "")}.csv"`,

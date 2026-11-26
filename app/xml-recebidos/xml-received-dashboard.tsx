@@ -98,7 +98,7 @@ export function XmlReceivedDashboard() {
   }
 
   return <main style={{ maxWidth: 1440, margin: "0 auto", padding: "28px 22px 60px", color: "var(--foreground)" }}>
-    <nav className="xml-main-menu" aria-label="Menu principal"><a href="/">← Voltar ao painel</a>{data?.access.fiscal && <a href="/fiscal">Apuração Fiscal</a>}{data?.access.transfers && <a href="/transferencias">Transferências</a>}{data?.access.toolbox && <a href="/toolbox">Toolbox</a>}{data?.access.crm && <a href="/crm">CRM</a>}{data?.access.orderInvoice && <a href="/pedido-nf">Pedido ↔ NF</a>}{data?.owner && <a href="/crm-comercial">CRM Comercial</a>}{data?.owner && <a href="/difal">Simular DIFAL</a>}{data?.owner && <a href="/admin">Administração</a>}</nav>
+    <nav className="xml-main-menu" aria-label="Menu principal"><a href="/">Início</a>{data?.access.fiscal && <a href="/fiscal">Apuração Fiscal</a>}{data?.access.transfers && <a href="/transferencias">Transferências</a>}{data?.access.toolbox && <a href="/toolbox">Toolbox</a>}{data?.access.crm && <a href="/crm">CRM</a>}{data?.access.orderInvoice && <a href="/pedido-nf">Pedido ↔ NF</a>}{data?.owner && <a href="/difal">Simular DIFAL</a>}{data?.owner && <a href="/admin">Administração</a>}</nav>
     <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, flexWrap: "wrap", marginTop: 20 }}>
       <div><p style={{ color: "#2b8156", fontSize: 12, fontWeight: 800, letterSpacing: 2 }}>PAINEL FISCAL</p><h1 style={{ fontSize: 30, fontWeight: 800 }}>XML Recebidos</h1><p>NF-e emitidas por fornecedores contra as filiais da Líder.</p></div>
       <button type="button" onClick={() => void load()} disabled={busy} className="xml-button"><RefreshCw size={16} /> Atualizar tela</button>

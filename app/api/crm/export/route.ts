@@ -14,10 +14,11 @@ export async function GET(request: Request): Promise<Response> {
   try {
     const requested = crmFilters(new URL(request.url), true);
     if (!crmBranchAllowed(actor.crmBranches, requested.filial)) return Response.json({ error: "Esta filial não pertence ao seu acesso." }, { status: 403 });
-    const filters = scopeCrmFilters(requested, actor.crmBranches);
-    if (filters.aba === "executivo") return Response.json({ error: "Selecione uma tabela para exportar." }, { status: 400 });
     const { entries } = await getCrmData();
-    const report = analyzeCrm(scopeCrmEntries(entries, actor.crmBranches), filters);
+    const scopedEntries = scopeCrmEntries(entries, actor.crmBranches);
+    const filters = scopeCrmFilters(requested, actor.crmBranches, scopedEntries);
+    if (filters.aba === "executivo") return Response.json({ error: "Selecione uma tabela para exportar." }, { status: 400 });
+    const report = analyzeCrm(scopedEntries, filters);
     const columns = crmColumns(filters.aba, report.selectedMonths ?? []);
     const body = [columns.map((column) => csvCell(column.label)).join(";"),
       ...report.table.rows.map((row) => columns.map((column) => {

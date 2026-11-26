@@ -13,7 +13,8 @@ export async function GET(request: Request): Promise<Response> {
     const { entries, imports, storageAvailable } = await getCrmData();
     const requested = crmFilters(new URL(request.url));
     if (!crmBranchAllowed(actor.crmBranches, requested.filial)) return Response.json({ error: "Esta filial não pertence ao seu acesso." }, { status: 403 });
-    const report = analyzeCrm(scopeCrmEntries(entries, actor.crmBranches), scopeCrmFilters(requested, actor.crmBranches));
+    const scopedEntries = scopeCrmEntries(entries, actor.crmBranches);
+    const report = analyzeCrm(scopedEntries, scopeCrmFilters(requested, actor.crmBranches, scopedEntries));
     return Response.json({ ...report, imports: actor.crmBranches.length ? [] : imports, storageAvailable }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     console.error("Falha ao consultar o CRM:", error);

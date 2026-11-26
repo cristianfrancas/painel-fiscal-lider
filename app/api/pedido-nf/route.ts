@@ -3,6 +3,7 @@ import { getOrderInvoiceActor } from "@/lib/fiscal-access";
 import { fiscalBookBranches } from "@/lib/fiscal-book-api";
 import { findInvoiceOrders, findOrderInvoicesPage } from "@/lib/invoice-api";
 import { getStoredSftCredentials } from "@/lib/sft-api-credentials";
+import { branchAllowed } from "@/lib/portal-access";
 
 export const dynamic = "force-dynamic";
 
@@ -16,7 +17,7 @@ export async function POST(request: Request): Promise<Response> {
     const branch = body.branch;
     const number = body.number;
     const mode = body.mode;
-    if (typeof branch !== "string" || !fiscalBookBranches.some((code) => code === branch) ||
+    if (typeof branch !== "string" || !fiscalBookBranches.some((code) => code === branch) || !branchAllowed(actor.portalAccess, branch) ||
       typeof number !== "string" || !/^\d{1,12}$/.test(number) || (mode !== "invoice" && mode !== "order")) {
       return Response.json({ error: "Informe filial e número válidos." }, { status: 400 });
     }

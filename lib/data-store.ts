@@ -374,6 +374,7 @@ export async function getFiscalLinePage(filters: {
   query?: string;
   review?: "pending" | "confirmed";
   page?: number;
+  allowedBranches?: string[];
 }): Promise<FiscalLinePage> {
   if (!env.DB) throw new Error("Banco de dados indisponível.");
   const [result, reviewed] = await Promise.all([
@@ -389,7 +390,7 @@ export async function getFiscalLinePage(filters: {
     all.push(...parsed as FiscalLine[]);
   }
   const confirmedIds = new Set(reviewed.results.map((row) => row.id));
-  const assessed: ReviewedFiscalLine[] = all.map((line) => ({ ...line, cfopAlert: getCfopAlert(line), cfopConfirmed: confirmedIds.has(line.id) }));
+  const assessed: ReviewedFiscalLine[] = all.filter((line) => !filters.allowedBranches || filters.allowedBranches.includes(line.filial)).map((line) => ({ ...line, cfopAlert: getCfopAlert(line), cfopConfirmed: confirmedIds.has(line.id) }));
   const monthPendingAlerts = assessed.filter((line) => line.cfopAlert && !line.cfopConfirmed).length;
   const query = filters.query?.trim().toLocaleLowerCase("pt-BR") ?? "";
   const matching = assessed.filter((line) =>

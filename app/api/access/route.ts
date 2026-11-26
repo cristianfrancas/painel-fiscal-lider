@@ -4,8 +4,9 @@ import { getCrmData } from "@/lib/crm-store";
 import {
   createViewerAccount, deleteViewerAccount, listViewerAccounts, normalizeUsername, resetViewerPassword,
   setViewerCrmBranches,
-  setViewerActive, setViewerAdjustmentAccess, setViewerCrmAccess, setViewerCrmModalitiesAccess, setViewerFiscalAccess, setViewerToolboxAccess, setViewerTransfersAccess, setViewerOrderInvoiceAccess, setViewerXmlAccess, validPassword, validUsername,
+  setViewerActive, setViewerAdjustmentAccess, setViewerCrmAccess, setViewerCrmModalitiesAccess, setViewerFiscalAccess, setViewerToolboxAccess, setViewerTransfersAccess, setViewerOrderInvoiceAccess, setViewerXmlAccess, setViewerPortalAccess, validPassword, validUsername,
 } from "@/lib/viewer-auth";
+import { BRANCH_NAMES, PORTAL_MODULES, type PortalAccess } from "@/lib/portal-access";
 
 export const dynamic = "force-dynamic";
 
@@ -26,6 +27,21 @@ async function validateCrmBranches(branches: string[], accounts: Awaited<ReturnT
   return null;
 }
 
+function requestedPortalAccess(value: unknown): PortalAccess | null {
+  if (!value || typeof value !== "object") return null;
+  const item = value as { modules?: unknown; branchCodes?: unknown };
+  if (!item.modules || typeof item.modules !== "object") return null;
+  const modules = item.modules as Record<string, unknown>;
+  if (PORTAL_MODULES.some(({ key }) => typeof modules[key] !== "boolean")) return null;
+  const branchCodes = item.branchCodes;
+  if (branchCodes !== null && (!Array.isArray(branchCodes) || branchCodes.length === 0 ||
+    branchCodes.some((code) => typeof code !== "string" || !BRANCH_NAMES[code]) ||
+    new Set(branchCodes).size !== branchCodes.length)) return null;
+  if (modules.ajustes && !modules.apuracao) return null;
+  if (modules.modalidadesCrm && !modules.crm) return null;
+  return { modules: Object.fromEntries(PORTAL_MODULES.map(({ key }) => [key, modules[key]])) as PortalAccess["modules"], branchCodes: branchCodes as string[] | null };
+}
+
 async function authorize(request: Request): Promise<Response | null> {
   const user = await getChatGPTUser();
   if (!user) return Response.json({ error: "Entre com sua conta de administrador." }, { status: 401 });
@@ -43,7 +59,7 @@ export async function POST(request: Request): Promise<Response> {
   const denied = await authorize(request);
   if (denied) return denied;
   try {
-    const body = await request.json() as { username?: unknown; password?: unknown; crmBranches?: unknown; crmBranch?: unknown };
+    const body = await request.json() as { username?: unknown; password?: unknown; crmBranches?: unknown; crmBranch?: unknown; portalAccess?: unknown };
     const username = typeof body.username === "string" ? normalizeUsername(body.username) : "";
     const password = typeof body.password === "string" ? body.password : "";
     const legacyBranch = typeof body.crmBranch === "string" ? body.crmBranch.trim() : "";
@@ -59,9 +75,16 @@ export async function POST(request: Request): Promise<Response> {
     if (accounts.some((account) => account.username === username)) {
       return Response.json({ error: "Este usuário já existe." }, { status: 409 });
     }
-    const invalid = await validateCrmBranches(crmBranches, accounts);
-    if (invalid) return invalid;
-    await createViewerAccount(username, password, crmBranches);
+    if (body.portalAccess !== undefined) {
+      const access = requestedPortalAccess(body.portalAccess);
+      if (!access) return Response.json({ error: "Confira as funções e filiais selecionadas." }, { status: 400 });
+      await createViewerAccount(username, password);
+      await setViewerPortalAccess(username, access);
+    } else {
+      const invalid = await validateCrmBranches(crmBranches, accounts);
+      if (invalid) return invalid;
+      await createViewerAccount(username, password, crmBranches);
+    }
     return Response.json({ accounts: await listViewerAccounts() }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     console.error("Falha ao criar usuário de consulta:", error);
@@ -73,17 +96,21 @@ export async function PATCH(request: Request): Promise<Response> {
   const denied = await authorize(request);
   if (denied) return denied;
   try {
-    const body = await request.json() as { username?: unknown; action?: unknown; password?: unknown; active?: unknown; fiscalAccess?: unknown; adjustmentAccess?: unknown; toolboxAccess?: unknown; crmAccess?: unknown; crmModalitiesAccess?: unknown; crmBranches?: unknown; transfersAccess?: unknown; orderInvoiceAccess?: unknown; xmlAccess?: unknown };
+    const body = await request.json() as { username?: unknown; action?: unknown; password?: unknown; active?: unknown; fiscalAccess?: unknown; adjustmentAccess?: unknown; toolboxAccess?: unknown; crmAccess?: unknown; crmModalitiesAccess?: unknown; crmBranches?: unknown; transfersAccess?: unknown; orderInvoiceAccess?: unknown; xmlAccess?: unknown; portalAccess?: unknown };
     const username = typeof body.username === "string" ? normalizeUsername(body.username) : "";
     if (!validUsername(username)) return Response.json({ error: "Usuário inválido." }, { status: 400 });
     const account = (await listViewerAccounts()).find((item) => item.username === username);
     if (!account) {
       return Response.json({ error: "Usuário não encontrado." }, { status: 404 });
     }
-    if (account.crmBranches.length && !["reset", "set_active", "set_crm_access", "set_crm_modalities_access", "set_crm_branches"].includes(String(body.action))) {
+    if (account.crmBranches.length && !["reset", "set_active", "set_crm_access", "set_crm_modalities_access", "set_crm_branches", "set_portal_access"].includes(String(body.action))) {
       return Response.json({ error: "O gerente de filial tem acesso restrito ao CRM." }, { status: 403 });
     }
-    if (body.action === "set_crm_branches") {
+    if (body.action === "set_portal_access") {
+      const access = requestedPortalAccess(body.portalAccess);
+      if (!access) return Response.json({ error: "Confira as funções e filiais selecionadas." }, { status: 400 });
+      await setViewerPortalAccess(username, access);
+    } else if (body.action === "set_crm_branches") {
       if (!account.crmBranches.length) return Response.json({ error: "Esta conta não é de gerente de filial." }, { status: 400 });
       const crmBranches = requestedCrmBranches(body.crmBranches);
       if (!crmBranches?.length) return Response.json({ error: "O gerente precisa ter ao menos uma filial." }, { status: 400 });
@@ -134,7 +161,7 @@ export async function DELETE(request: Request): Promise<Response> {
     const username = typeof body.username === "string" ? normalizeUsername(body.username) : "";
     if (!validUsername(username)) return Response.json({ error: "Usuário inválido." }, { status: 400 });
     const account = (await listViewerAccounts()).find((item) => item.username === username);
-    if (!account?.crmBranches.length) return Response.json({ error: "Gerente de filial não encontrado." }, { status: 404 });
+    if (!account) return Response.json({ error: "Usuário não encontrado." }, { status: 404 });
     await deleteViewerAccount(username);
     return Response.json({ accounts: await listViewerAccounts() }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {

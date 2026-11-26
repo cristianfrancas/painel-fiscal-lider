@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers";
 import { cookies } from "next/headers";
+import { crmNamesForBranchCodes, parsePortalAccess, type PortalAccess } from "@/lib/portal-access";
 
 const cookieName = "__Host-lider_viewer";
 const sessionSeconds = 12 * 60 * 60;
@@ -33,6 +34,7 @@ export type ViewerAccount = {
   mustChangePassword: boolean;
   createdAt: string;
   lastLoginAt: string | null;
+  portalAccess: PortalAccess;
 };
 
 export type ViewerSession = {
@@ -47,6 +49,7 @@ export type ViewerSession = {
   orderInvoiceAccess: boolean;
   xmlAccess: boolean;
   mustChangePassword: boolean;
+  portalAccess: PortalAccess;
 };
 
 export function normalizeUsername(value: string): string {
@@ -148,7 +151,22 @@ export async function getViewerSession(): Promise<ViewerSession | null> {
     const row = await env.DB.prepare(
       "SELECT a.username, a.fiscal_access AS fiscalAccess, a.adjustment_access AS adjustmentAccess, a.toolbox_access AS toolboxAccess, a.crm_access AS crmAccess, a.crm_modalities_access AS crmModalitiesAccess, a.crm_branch AS crmBranch, a.transfers_access AS transfersAccess, a.order_invoice_access AS orderInvoiceAccess, a.xml_access AS xmlAccess, a.must_change_password AS mustChangePassword FROM viewer_sessions s JOIN viewer_accounts a ON a.username = s.username WHERE s.token_hash = ? AND s.expires_at > ? AND a.active = 1 LIMIT 1",
     ).bind(await tokenHash(token), new Date().toISOString()).first<{ username: string; fiscalAccess: number; adjustmentAccess: number; toolboxAccess: number; crmAccess: number; crmModalitiesAccess: number; crmBranch: string | null; transfersAccess: number; orderInvoiceAccess: number; xmlAccess: number; mustChangePassword: number }>();
-    return row ? { username: row.username, fiscalAccess: Boolean(row.fiscalAccess), adjustmentAccess: Boolean(row.adjustmentAccess), toolboxAccess: Boolean(row.toolboxAccess), crmAccess: Boolean(row.crmAccess), crmModalitiesAccess: Boolean(row.crmModalitiesAccess), crmBranches: parseCrmBranches(row.crmBranch), transfersAccess: Boolean(row.transfersAccess), orderInvoiceAccess: Boolean(row.orderInvoiceAccess), xmlAccess: Boolean(row.xmlAccess), mustChangePassword: Boolean(row.mustChangePassword) } : null;
+    if (!row) return null;
+    const oldBranches = parseCrmBranches(row.crmBranch);
+    const saved = await env.DB.prepare("SELECT value FROM site_state WHERE key = ? LIMIT 1")
+      .bind(`viewer_access:${row.username}`).first<{ value: string }>();
+    const portalAccess = parsePortalAccess(saved?.value ?? null, {
+      fiscalAccess: Boolean(row.fiscalAccess), adjustmentAccess: Boolean(row.adjustmentAccess), toolboxAccess: Boolean(row.toolboxAccess),
+      crmAccess: Boolean(row.crmAccess), crmModalitiesAccess: Boolean(row.crmModalitiesAccess), crmBranches: oldBranches,
+      transfersAccess: Boolean(row.transfersAccess), orderInvoiceAccess: Boolean(row.orderInvoiceAccess), xmlAccess: Boolean(row.xmlAccess),
+    });
+    const modules = portalAccess.modules;
+    return { username: row.username, fiscalAccess: modules.apuracao, adjustmentAccess: modules.ajustes,
+      toolboxAccess: modules.agenda || modules.parcelamentos || modules.retidos,
+      crmAccess: modules.crm, crmModalitiesAccess: modules.modalidadesCrm,
+      crmBranches: saved ? crmNamesForBranchCodes(portalAccess.branchCodes) : oldBranches,
+      transfersAccess: modules.transferencias, orderInvoiceAccess: modules.pedidoNf, xmlAccess: modules.xml,
+      mustChangePassword: Boolean(row.mustChangePassword), portalAccess };
   } catch (error) {
     console.error("Falha ao verificar a sessão de consulta:", error);
     return null;
@@ -160,13 +178,38 @@ export async function listViewerAccounts(): Promise<ViewerAccount[]> {
   const result = await env.DB.prepare(
     "SELECT username, active, fiscal_access AS fiscalAccess, adjustment_access AS adjustmentAccess, toolbox_access AS toolboxAccess, crm_access AS crmAccess, crm_modalities_access AS crmModalitiesAccess, crm_branch AS crmBranch, transfers_access AS transfersAccess, order_invoice_access AS orderInvoiceAccess, xml_access AS xmlAccess, must_change_password AS mustChangePassword, created_at AS createdAt, last_login_at AS lastLoginAt FROM viewer_accounts ORDER BY username",
   ).all<{ username: string; active: number; fiscalAccess: number; adjustmentAccess: number; toolboxAccess: number; crmAccess: number; crmModalitiesAccess: number; crmBranch: string | null; transfersAccess: number; orderInvoiceAccess: number; xmlAccess: number; mustChangePassword: number; createdAt: string; lastLoginAt: string | null }>();
+  const accessRows = await env.DB.prepare("SELECT key, value FROM site_state WHERE key LIKE 'viewer_access:%'").all<{ key: string; value: string }>();
+  const accessByUser = new Map(accessRows.results.map((item) => [item.key.slice("viewer_access:".length), item.value]));
   return result.results.map((row) => {
     const crmBranches = parseCrmBranches(row.crmBranch);
-    return { ...row, crmBranch: crmBranches.join(", ") || null, crmBranches, active: Boolean(row.active),
+    const saved = accessByUser.get(row.username) ?? null;
+    const portalAccess = parsePortalAccess(saved, {
       fiscalAccess: Boolean(row.fiscalAccess), adjustmentAccess: Boolean(row.adjustmentAccess), toolboxAccess: Boolean(row.toolboxAccess),
-      crmAccess: Boolean(row.crmAccess), crmModalitiesAccess: Boolean(row.crmModalitiesAccess), transfersAccess: Boolean(row.transfersAccess), orderInvoiceAccess: Boolean(row.orderInvoiceAccess), xmlAccess: Boolean(row.xmlAccess),
-      mustChangePassword: Boolean(row.mustChangePassword) };
+      crmAccess: Boolean(row.crmAccess), crmModalitiesAccess: Boolean(row.crmModalitiesAccess), crmBranches,
+      transfersAccess: Boolean(row.transfersAccess), orderInvoiceAccess: Boolean(row.orderInvoiceAccess), xmlAccess: Boolean(row.xmlAccess),
+    });
+    const modules = portalAccess.modules;
+    const effectiveCrmBranches = saved ? crmNamesForBranchCodes(portalAccess.branchCodes) : crmBranches;
+    return { ...row, crmBranch: effectiveCrmBranches.join(", ") || null, crmBranches: effectiveCrmBranches,
+      active: Boolean(row.active), fiscalAccess: modules.apuracao, adjustmentAccess: modules.ajustes,
+      toolboxAccess: modules.agenda || modules.parcelamentos || modules.retidos,
+      crmAccess: modules.crm, crmModalitiesAccess: modules.modalidadesCrm,
+      transfersAccess: modules.transferencias, orderInvoiceAccess: modules.pedidoNf, xmlAccess: modules.xml,
+      mustChangePassword: Boolean(row.mustChangePassword), portalAccess };
   });
+}
+
+export async function setViewerPortalAccess(username: string, access: PortalAccess): Promise<void> {
+  if (!env.DB) throw new Error("Banco de dados indisponível.");
+  const modules = access.modules;
+  const now = new Date().toISOString();
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO site_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+      .bind(`viewer_access:${username}`, JSON.stringify(access)),
+    env.DB.prepare("UPDATE viewer_accounts SET fiscal_access = ?, adjustment_access = ?, toolbox_access = ?, crm_access = ?, crm_modalities_access = ?, transfers_access = ?, order_invoice_access = ?, xml_access = ?, updated_at = ? WHERE username = ?")
+      .bind(Number(modules.apuracao), Number(modules.ajustes), Number(modules.agenda || modules.parcelamentos || modules.retidos),
+        Number(modules.crm), Number(modules.modalidadesCrm), Number(modules.transferencias), Number(modules.pedidoNf), Number(modules.xml), now, username),
+  ]);
 }
 
 export async function createViewerAccount(username: string, password: string, crmBranches: string[] = []): Promise<void> {
@@ -188,6 +231,7 @@ export async function deleteViewerAccount(username: string): Promise<void> {
   await env.DB.batch([
     env.DB.prepare("DELETE FROM viewer_sessions WHERE username = ?").bind(username),
     env.DB.prepare("DELETE FROM crm_considerations WHERE username = ?").bind(username),
+    env.DB.prepare("DELETE FROM site_state WHERE key = ?").bind(`viewer_access:${username}`),
     env.DB.prepare("DELETE FROM viewer_accounts WHERE username = ?").bind(username),
   ]);
 }
