@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import type { TrackedRemittance } from "@/lib/remittance-api";
+import { createWorkbook } from "@/lib/transfer-xlsx";
 
 type Operator = { username: string; branchCodes: string[] | null };
 type Reply = { error?: string; item?: TrackedRemittance; items?: TrackedRemittance[]; operators?: Operator[] };
@@ -50,10 +51,11 @@ export function RemittanceDashboard({ owner, username, branches }: {
   const [message, setMessage] = useState("");
   const [note, setNote] = useState("");
   const [expectedDate, setExpectedDate] = useState("");
+  const [customerOrder, setCustomerOrder] = useState("");
   const selected = items.find((item) => item.key === selectedKey) ?? null;
   const visible = useMemo(() => items.filter((item) => {
     const search = filter.trim().toLocaleLowerCase("pt-BR");
-    return !search || [item.invoice, item.customerName, item.customerCode, item.contract, item.branch, ...item.billingOrders]
+    return !search || [item.invoice, item.customerName, item.customerCode, item.customerOrder ?? "", item.contract, item.branch, ...item.billingOrders]
       .some((value) => value.toLocaleLowerCase("pt-BR").includes(search));
   }), [items, filter]);
   const clients = new Set(items.map((item) => `${item.customerCode}|${item.customerStore}`)).size;
@@ -68,7 +70,8 @@ export function RemittanceDashboard({ owner, username, branches }: {
   useEffect(() => {
     setNote(selected?.note ?? "");
     setExpectedDate(selected?.expectedDate ?? "");
-  }, [selectedKey, selected?.note, selected?.expectedDate]);
+    setCustomerOrder(selected?.customerOrder ?? "");
+  }, [selectedKey, selected?.note, selected?.expectedDate, selected?.customerOrder]);
   useEffect(() => {
     if (!selected || selected.snapshot && typeof selected.snapshot.inconsistent === "boolean" &&
       Date.now() - Date.parse(selected.snapshot.checkedAt) < 15 * 60_000) return;
@@ -124,7 +127,7 @@ export function RemittanceDashboard({ owner, username, branches }: {
   async function save() {
     if (!selected) return;
     await run(async () => {
-      const data = await callApi("PATCH", { key: selected.key, note, expectedDate });
+      const data = await callApi("PATCH", { key: selected.key, note, expectedDate, customerOrder });
       if (data.item) replace(data.item);
       setMessage("Acompanhamento salvo.");
     });
@@ -145,6 +148,29 @@ export function RemittanceDashboard({ owner, username, branches }: {
       setSelectedKey("");
       setMessage("Nota retirada da carteira. Nenhum dado do Protheus foi alterado.");
     });
+  }
+
+  function downloadExcel() {
+    if (!selected?.snapshot?.items.length) return;
+    const header = ["Filial", "Cliente", "Pedido do cliente", "Pedido de venda", "NF principal", "Série", "Contrato",
+      "Código do produto", "Descrição", "Unidade", "Contratado", "Faturado", "Remessa com NF", "Remessa sem NF",
+      "Resíduo", "Devolvido", "Saldo líquido", "Valor do saldo (R$)", "Situação", "Consultado em"];
+    const rows = selected.snapshot.items.map((item) => [selected.branch, selected.customerName, customerOrder.trim(),
+      selected.billingOrders.join(", "), selected.invoice, selected.series, selected.contract,
+      item.productCode ?? "", item.description ?? "", item.unit ?? "", item.contractedQuantity ?? null,
+      item.billedInvoicedQuantity ?? null, item.shippedInvoicedQuantity ?? null, item.awaitingInvoiceQuantity ?? null,
+      item.residueQuantity ?? null, item.returnedQuantity ?? null, item.netBalance ?? null, item.netBalanceValue ?? null,
+      status(selected), new Date(selected.snapshot!.checkedAt).toLocaleString("pt-BR")]);
+    const workbook = createWorkbook([header, ...rows], "Saldo de Remessas");
+    const url = URL.createObjectURL(new Blob([new Uint8Array(workbook)],
+      { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = `Saldo_Remessas_${selected.branch}_NF_${selected.invoice}.xlsx`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   return <div className="min-h-screen bg-[var(--background)]">
@@ -183,18 +209,21 @@ export function RemittanceDashboard({ owner, username, branches }: {
         {!visible.length ? <p className="toolbox-muted">Nenhuma nota acompanhada para esses filtros.</p> :
           <div className="rem-list">{visible.map((item) => <button type="button" key={item.key}
             className={`rem-list-item ${selectedKey === item.key ? "is-selected" : ""}`} onClick={() => setSelectedKey(item.key)}>
-            <span><strong>{item.customerName || item.customerCode || "Cliente"}</strong><small>{item.branch} · NF {item.invoice}/{item.series} · Contrato {item.contract}</small></span>
+            <span><strong>{item.customerName || item.customerCode || "Cliente"}</strong>{item.customerOrder && <small>Pedido do cliente: {item.customerOrder}</small>}<small>{item.branch} · NF {item.invoice}/{item.series} · Contrato {item.contract}</small></span>
             <span><strong>{item.snapshot?.ambiguous ? "Conferir" : money(item.snapshot?.balanceValue ?? 0)}</strong><small>{status(item)} · {item.snapshot ? `consultado em ${new Date(item.snapshot.checkedAt).toLocaleString("pt-BR")}` : "sem consulta"}</small></span>
           </button>)}</div>}
       </section>
       {selected && <section className="surface-card rem-section">
-        <div className="rem-heading"><div><p className="section-eyebrow">{status(selected).toUpperCase()}</p><h3>NF {selected.invoice} · Série {selected.series}</h3>
-          <p>{selected.customerName} · Filial {selected.branch} · Contrato {selected.contract} · Emissão {date(selected.issueDate)}</p></div>
+        <div className="rem-heading"><div className="rem-heading-details"><p className="section-eyebrow">{status(selected).toUpperCase()}</p><h3>NF {selected.invoice} · Série {selected.series}</h3>
+          <div className="rem-customer-line"><strong className="rem-customer-name">{selected.customerName || selected.customerCode || "Cliente"}</strong>
+            <label className="rem-customer-order">Pedido do cliente<input value={customerOrder} onChange={(event) => setCustomerOrder(event.target.value)} maxLength={100} placeholder="Informe o número ou referência" /></label>
+            <button className="toolbox-action rem-save-order" type="button" disabled={busy} onClick={() => void save()}>Salvar pedido</button></div>
+          <p>Filial {selected.branch} · Contrato {selected.contract} · Emissão {date(selected.issueDate)}</p></div>
           <button className="primary-button" type="button" disabled={busy} onClick={() => void run(() => refresh(selected))}>Atualizar saldo</button></div>
         {selected.snapshot?.canceled && <p className="rem-warning">A nota principal não aparece ativa na SF2. Confira o cancelamento no Protheus.</p>}
         {selected.snapshot?.ambiguous && <p className="rem-warning">O contrato possui outra nota principal para os mesmos itens, ou um item não foi encontrado. Os valores abaixo são do contrato e precisam de conferência antes de atribuir saldo a esta NF.</p>}
         {selected.snapshot?.inconsistent && <p className="rem-warning">Uma linha não fecha com as quantidades informadas pela API. Confira o contrato no Protheus antes de usar o saldo.</p>}
-        <h4 className="rem-subtitle">Itens e saldos</h4>
+        <div className="rem-table-title"><h4 className="rem-subtitle">Itens e saldos</h4><button className="toolbox-action" type="button" disabled={!selected.snapshot?.items.length} onClick={downloadExcel}>Exportar Excel</button></div>
         <p className="rem-table-hint">Cada linha corresponde a um produto. Deslize a tabela para o lado para ver todas as colunas.</p>
         <div className="rem-table-wrap"><table className="rem-table" aria-label="Itens e saldos da venda futura">
           <thead><tr><th scope="col">Produto</th><th scope="col">Contratado</th><th scope="col">Faturado</th><th scope="col">Remessa<br />com NF</th><th scope="col">Remessa<br />sem NF</th><th scope="col">Resíduo</th><th scope="col">Devolvido</th><th scope="col">Saldo<br />líquido</th><th scope="col">Valor do<br />saldo</th></tr></thead>
@@ -227,6 +256,7 @@ export function RemittanceDashboard({ owner, username, branches }: {
       .rem-section{padding:22px}.rem-section h3{font-size:21px;font-weight:800}.rem-section p{color:var(--muted-foreground);margin-top:5px}
       .rem-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.rem-stats>div{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:18px}.rem-stats span{display:block;color:var(--muted-foreground);font-size:14px}.rem-stats strong{display:block;font-size:24px;margin-top:5px}
       .rem-heading{display:flex;justify-content:space-between;gap:18px;align-items:center;flex-wrap:wrap;margin-bottom:18px}.rem-heading input{width:min(100%,350px)}
+      .rem-heading-details{min-width:0;flex:1 1 500px}.rem-customer-line{display:flex;align-items:end;gap:12px 16px;flex-wrap:wrap;margin-top:7px}.rem-customer-name{font-size:18px;line-height:1.3;align-self:center}.rem-customer-order{display:grid;gap:5px;font-size:13px;font-weight:650}.rem-customer-order input{width:min(260px,100%);min-height:40px;padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--background);color:var(--foreground)}.rem-save-order{min-height:40px}.rem-table-title{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:20px}.rem-table-title .rem-subtitle{margin:0}
       .rem-form{display:flex;align-items:end;gap:12px;flex-wrap:wrap}.rem-form label,.rem-preview-actions label,.rem-notes label,.rem-footer label{display:flex;flex-direction:column;gap:6px;font-size:14px;font-weight:650}
       .rem-form input,.rem-form select,.rem-preview-actions select,.rem-heading input,.rem-notes input,.rem-notes textarea,.rem-footer select{border:1px solid var(--border);border-radius:8px;background:var(--background);color:var(--foreground);min-height:42px;padding:9px 11px}
       .rem-form input{width:170px}.rem-preview{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap;border:1px solid var(--border);border-radius:10px;padding:16px;margin-top:18px}.rem-preview-actions{display:flex;align-items:end;gap:12px;flex-wrap:wrap}

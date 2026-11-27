@@ -89,6 +89,12 @@ export async function PATCH(request: Request): Promise<Response> {
       if (body.expectedDate && !/^20\d{2}-\d{2}-\d{2}$/.test(body.expectedDate)) return Response.json({ error: "Data inválida." }, { status: 400 });
       item.expectedDate = body.expectedDate;
     }
+    if (body.customerOrder !== undefined) {
+      if (typeof body.customerOrder !== "string" || body.customerOrder.length > 100 || /[\x00-\x1f\x7f]/.test(body.customerOrder)) {
+        return Response.json({ error: "Pedido do cliente inválido (máximo de 100 caracteres)." }, { status: 400 });
+      }
+      item.customerOrder = body.customerOrder.trim();
+    }
     if (body.assignee !== undefined) {
       if (!actor.owner || typeof body.assignee !== "string") return Response.json({ error: "Somente o administrador pode trocar o responsável." }, { status: 403 });
       const account = (await listViewerAccounts()).find((row) => row.username === body.assignee && row.active &&
