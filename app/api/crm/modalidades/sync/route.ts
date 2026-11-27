@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 
 export async function POST(request: Request): Promise<Response> {
   const user = await getChatGPTUser();
-  if (!user || !isOwner(user.email)) return Response.json({ error: "Somente o administrador pode atualizar Modalidades." }, { status: 403 });
+  if (!user || !isOwner(user.email)) return Response.json({ error: "Somente o administrador pode atualizar NFE e NFS-E." }, { status: 403 });
   if (request.headers.get("origin") !== new URL(request.url).origin) return Response.json({ error: "Origem não permitida." }, { status: 403 });
   if (!request.headers.get("content-type")?.includes("application/json")) return Response.json({ error: "Formato inválido." }, { status: 415 });
   try {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildBranchMonthlyModalities, isSaleCfop, modalityBranchesForCrmScope } from "../lib/crm-modalities.ts";
+import { buildBranchMonthlyModalities, isSaleCfop, modalityBranchesForCrmScope, summarizeFutureDelivery } from "../lib/crm-modalities.ts";
 
 const header = (invoice, series, overrides = {}) => ({ branch: "0108", invoice, series, issueDate: "2026-11-10",
   customerCode: "001", customerStore: "01", seller: "007", totalValue: 100, deleted: false, cancelDate: "", invoiceType: "N", ...overrides });
@@ -69,7 +69,20 @@ test("conta faturamento futuro sem somar remessa de novo e lê alíquotas na rem
   assert.equal(result.documents.find((item) => item.invoice === "400")?.value, 1000);
   assert.deepEqual(result.rateDocuments.find((item) => item.invoice === "401")?.rates, [{ rate: "18%", value: 1000 }]);
   assert.deepEqual(result.rateDocuments.find((item) => item.invoice === "405")?.rates, [{ rate: "12%", value: 100 }]);
+  assert.equal(result.icmsReady, true);
+  assert.equal(result.rateDocuments.find((item) => item.invoice === "401")?.icmsTotal, 180);
+  assert.equal(result.rateDocuments.find((item) => item.invoice === "405")?.icmsByRate?.["12%"], 12);
   assert.equal(result.documents.some((item) => ["401", "404", "405"].includes(item.invoice)), false);
+});
+
+test("ICMS da NFS-E considera somente notas de venda ativas", () => {
+  const result = buildBranchMonthlyModalities("202611", "0108", [
+    header("700", "R"), header("701", "R", { cancelDate: "2026-11-11" }),
+  ], [line("700", 12, { series: "R", cfop: "599", icms: 12 }),
+    line("701", 12, { series: "R", cfop: "599", icms: 50 })],
+  [sale("700", "R", { cfop: "599" }), sale("701", "R", { cfop: "599" })]);
+  assert.equal(result.documents.length, 1);
+  assert.equal(result.documents[0].icms, 12);
 });
 
 test("inclui alíquota zero da remessa e conserva o pedido para ligar faturamento e remessa", () => {
@@ -87,6 +100,27 @@ test("inclui alíquota zero da remessa e conserva o pedido para ligar faturament
   assert.deepEqual(result.rateDocuments.find((item) => item.invoice === "600")?.rates, [{ rate: "0%", value: 500 }]);
   assert.deepEqual(result.rateDocuments.find((item) => item.invoice === "601")?.rates, [{ rate: "0%", value: 500 }]);
   assert.deepEqual(result.rateDocuments.find((item) => item.invoice === "601")?.orderNumbers, ["123"]);
+});
+
+test("compara faturamento futuro e remessas ativas dos CFOPs, inclusive sem pedido", () => {
+  const billed = buildBranchMonthlyModalities("202611", "0108", [header("800", "2", { totalValue: 500 })], [],
+    [sale("800", "2", { cfop: "5922", orderNumber: "000123", invoiceTotal: 500 })]);
+  const shipped = buildBranchMonthlyModalities("202612", "0108", [
+    header("801", "2", { issueDate: "2026-12-05", totalValue: 200 }),
+    header("802", "2", { issueDate: "2026-12-05", totalValue: 100, cancelDate: "2026-12-06" }),
+    header("803", "2", { issueDate: "2026-12-05", totalValue: 300, customerCode: "002" }),
+    header("804", "2", { issueDate: "2026-12-05", totalValue: 50 }),
+  ], [], [
+    sale("801", "2", { issueDate: "2026-12-05", cfop: "5117", orderNumber: "123", invoiceTotal: 200 }),
+    sale("802", "2", { issueDate: "2026-12-05", cfop: "5117", orderNumber: "123", invoiceTotal: 100 }),
+    sale("803", "2", { issueDate: "2026-12-05", customerCode: "002", cfop: "5117", orderNumber: "123", invoiceTotal: 300 }),
+    sale("804", "2", { issueDate: "2026-12-05", cfop: "6116", orderNumber: "", invoiceTotal: 50 }),
+  ]);
+  assert.equal(billed.futureBasis, "cfop");
+  assert.equal(shipped.futureRemittances?.length, 3);
+  assert.deepEqual(summarizeFutureDelivery(billed.documents, shipped.futureRemittances ?? []),
+    { billingValue: 500, remittanceValue: 550 });
+  assert.equal(shipped.documents.length, 0);
 });
 
 test("recupera nome do vendedor pelo resumo quando o item não o informa", () => {

@@ -15,6 +15,7 @@ export default async function ToolboxPage({ searchParams }: { searchParams: Prom
   const allowed = actor.portalAccess.modules;
   const permittedAreas = [allowed.agenda && "agenda", allowed.parcelamentos && "parcelamentos", allowed.retidos && "retidos", actor.owner && "chaves"].filter((item): item is "agenda" | "parcelamentos" | "retidos" | "chaves" => Boolean(item));
   const requestedArea = (await searchParams).area;
+  if (requestedArea && !permittedAreas.includes(requestedArea as typeof permittedAreas[number])) redirect("/");
   const initialArea = permittedAreas.find((item) => item === requestedArea) ?? permittedAreas[0];
   if (!initialArea) redirect("/");
   const [fiscal, agenda, keyCounts, retidos, parcelamentos] = await Promise.all([
@@ -55,6 +56,6 @@ export default async function ToolboxPage({ searchParams }: { searchParams: Prom
     agenda={{ ...agenda, steps: scopeByBranch(agenda.steps, actor.portalAccess), attachments: scopeByBranch(agenda.attachments, actor.portalAccess) }}
     keyCounts={keyCounts} retidos={{ ...retidos, scoped: scopedRetidos, periods: retidosPeriods, entries: visibleRetidos, guides: visibleGuides, issGuides: retidos.issGuides.filter((guide) => invoiceKeys.has(guide.invoiceKey)) }}
     parcelamentos={{ ...parcelamentos, rows: visibleParcelamentos, attachments: parcelamentos.attachments.filter((item) => visibleRowIds.has(item.rowId)) }}
-    isOwner={actor.owner} canAccessFiscal={actor.fiscalAccess} canAccessCrm={actor.crmAccess} canAccessTransfers={actor.transfersAccess} canAccessOrderInvoice={actor.orderInvoiceAccess} canAccessXml={actor.xmlAccess} userEmail={actor.username} signOutPath={actor.signOutPath}
+    isOwner={actor.owner}
     initialArea={initialArea} canAccessAgenda={allowed.agenda} canAccessParcelamentos={allowed.parcelamentos} canAccessRetidos={allowed.retidos} />;
 }

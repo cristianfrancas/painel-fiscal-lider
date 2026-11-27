@@ -174,7 +174,7 @@ export function FiscalDashboard({ summaries, periods, balances, spedResults, age
   return <div className="min-h-screen bg-[var(--background)]">
     <header className="site-header"><div className="site-container flex min-h-[76px] flex-wrap items-center justify-between gap-4 py-3">
       <div className="flex items-center gap-3"><div className="brand-logo"><img src="/lider-logo.png" alt="Líder Construção a seco" /></div><h1 className="brand-title">Apuração Fiscal</h1></div>
-      <div className="flex flex-wrap items-center gap-3"><span className="header-date">{userEmail}</span><a href="/" className="admin-link">Painel</a><a href="/fiscal" className="admin-link" aria-current="page">Apuração Fiscal</a>{canAccessTransfers && <a href="/transferencias" className="admin-link">Transferências</a>}{canAccessToolbox && <a href="/toolbox" className="admin-link">TOOLBOX</a>}{canAccessCrm && <a href="/crm" className="admin-link">CRM</a>}{canAccessOrderInvoice && <a href="/pedido-nf" className="admin-link">Pedido ↔ NF</a>}{canAccessXml && <a href="/xml-recebidos" className="admin-link">XML Recebidos</a>}{isOwner && <a href="/difal" className="admin-link">Simular DIFAL</a>}{isOwner && <a href="/admin" className="admin-link"><LockKeyhole size={15} /> Administração</a>}{isOwner ? <a href={signOutPath} target="_top" className="admin-link">Sair</a> : <button type="button" className="admin-link" onClick={() => void signOutViewer()} disabled={signingOut}>{signingOut ? "Saindo…" : "Sair"}</button>}</div>
+      <nav aria-label="Navegação"><a href="/" className="admin-link">Voltar ao início</a></nav>
     </div></header>
     <main className="site-container pb-16 pt-7">
       <Tabs defaultValue={initialTab} className="gap-5">

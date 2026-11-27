@@ -16,9 +16,10 @@ export const PORTAL_MODULES = [
   { key: "transferencias", label: "Transferências", href: "/transferencias", description: "Conciliação entre filiais", icon: "transfer" },
   { key: "pedidoNf", label: "Pedido ↔ NF", href: "/pedido-nf", description: "Consulta rápida por pedido ou nota", icon: "search" },
   { key: "crm", label: "CRM Gerencial", href: "/crm", description: "Vendas, clientes e vendedores", icon: "users" },
-  { key: "modalidadesCrm", label: "Modalidades do CRM", href: "/crm?tab=modalidades", description: "Séries 2 e R nas vendas", icon: "chart" },
+  { key: "modalidadesCrm", label: "NFE e NFS-E", href: "/crm?tab=modalidades", description: "Notas de venda por tipo e ICMS", icon: "chart" },
   { key: "xml", label: "XML Recebidos", href: "/xml-recebidos", description: "Documentos de fornecedores", icon: "xml" },
   { key: "difal", label: "Simular DIFAL", href: "/difal", description: "Prévia por pedido", icon: "calculator" },
+  { key: "remessas", label: "Saldo de Remessas", href: "/remessas", description: "Acompanhe vendas futuras da sua carteira", icon: "transfer" },
 ] as const;
 
 export type PortalModule = typeof PORTAL_MODULES[number]["key"];
@@ -52,7 +53,7 @@ export function legacyPortalAccess(legacy: LegacyAccess): PortalAccess {
       parcelamentos: legacy.toolboxAccess, retidos: legacy.toolboxAccess,
       transferencias: legacy.transfersAccess, pedidoNf: legacy.orderInvoiceAccess,
       crm: legacy.crmAccess, modalidadesCrm: legacy.crmModalitiesAccess,
-      xml: legacy.xmlAccess, difal: false,
+      xml: legacy.xmlAccess, difal: false, remessas: false,
     },
     branchCodes: manager ? legacy.crmBranches.map(branchCodeForName).filter((code): code is string => Boolean(code)) : null,
   };
@@ -67,9 +68,10 @@ export function parsePortalAccess(saved: string | null, legacy: LegacyAccess): P
     const value = parsed as { modules?: unknown; branchCodes?: unknown };
     if (!value.modules || typeof value.modules !== "object") throw new Error("Funções inválidas");
     const modules = value.modules as Record<string, unknown>;
-    if (PORTAL_MODULES.some(({ key }) => typeof modules[key] !== "boolean")) throw new Error("Funções incompletas");
+    // Permissões criadas depois do cadastro começam desligadas, sem apagar acessos antigos.
+    if (PORTAL_MODULES.some(({ key }) => key !== "remessas" && typeof modules[key] !== "boolean")) throw new Error("Funções incompletas");
     if (value.branchCodes !== null && (!Array.isArray(value.branchCodes) || value.branchCodes.some((code) => typeof code !== "string" || !BRANCH_NAMES[code]))) throw new Error("Filiais inválidas");
-    return { modules: Object.fromEntries(PORTAL_MODULES.map(({ key }) => [key, modules[key]])) as PortalPermissions,
+    return { modules: Object.fromEntries(PORTAL_MODULES.map(({ key }) => [key, key === "remessas" ? modules[key] === true : modules[key]])) as PortalPermissions,
       branchCodes: value.branchCodes as string[] | null };
   } catch {
     // Uma configuração gravada mas inválida não deve conceder acesso irrestrito.

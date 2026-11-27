@@ -2,8 +2,8 @@
 
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Check, Download, FileText, LockKeyhole, Upload } from "lucide-react";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Check, Download, FileText, Upload } from "lucide-react";
+import { Tabs, TabsContent } from "@/components/ui/tabs";
 import { brl, monthLabel } from "@/lib/dashboard";
 import type { FiscalBalance, FiscalPeriod, SpedResult } from "@/lib/data-store";
 import type { FiscalSummary } from "@/lib/parse-unified-sft";
@@ -21,13 +21,6 @@ type Props = {
   retidos: RetidosData;
   parcelamentos: ParcelamentosData;
   isOwner: boolean;
-  canAccessFiscal: boolean;
-  canAccessCrm: boolean;
-  canAccessTransfers: boolean;
-  canAccessOrderInvoice: boolean;
-  canAccessXml: boolean;
-  userEmail: string;
-  signOutPath: string;
   initialArea: "agenda" | "parcelamentos" | "retidos" | "chaves";
   canAccessAgenda: boolean;
   canAccessParcelamentos: boolean;
@@ -42,13 +35,13 @@ function deadlineLabel(day: string, done: boolean, today: string): string {
   return "Pendente";
 }
 
-export function ToolboxDashboard({ branches, fiscal, agenda, keyCounts, retidos, parcelamentos, isOwner, canAccessFiscal, canAccessCrm, canAccessTransfers, canAccessOrderInvoice, canAccessXml, userEmail, signOutPath, initialArea, canAccessAgenda, canAccessParcelamentos, canAccessRetidos }: Props) {
+export function ToolboxDashboard({ branches, fiscal, agenda, keyCounts, retidos, parcelamentos, isOwner, initialArea, canAccessAgenda, canAccessParcelamentos, canAccessRetidos }: Props) {
   const router = useRouter();
+  const areaLabel = { agenda: "Agenda Fiscal", parcelamentos: "Parcelamentos", retidos: "Retidos Federais", chaves: "Correção SPED" }[initialArea];
   const [month, setMonth] = useState(fiscal.periods[0]?.month ?? "");
   const [pending, setPending] = useState("");
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [manualFinance, setManualFinance] = useState<{ filial: string; file: File; amount: string } | null>(null);
-  const [signingOut, setSigningOut] = useState(false);
   const today = todayInBrazil();
   const rows = useMemo(() => month ? agendaRows(month, branches, fiscal.periods, fiscal.summaries, fiscal.balances, fiscal.spedResults, agenda.closures, agenda.steps, today) : [],
     [month, branches, fiscal.periods, fiscal.summaries, fiscal.balances, fiscal.spedResults, agenda.closures, agenda.steps, today]);
@@ -130,23 +123,14 @@ export function ToolboxDashboard({ branches, fiscal, agenda, keyCounts, retidos,
     finally { setPending(""); }
   }
 
-  async function signOutViewer() {
-    setSigningOut(true);
-    try {
-      const response = await fetch("/api/viewer/logout", { method: "POST", credentials: "same-origin" });
-      if (!response.ok) throw new Error();
-      window.location.assign("/entrar");
-    } catch { setMessage({ ok: false, text: "Não foi possível sair. Tente novamente." }); setSigningOut(false); }
-  }
-
   return <div className="min-h-screen bg-[var(--background)]">
     <header className="site-header"><div className="site-container flex min-h-[76px] flex-wrap items-center justify-between gap-4 py-3">
-      <div className="flex items-center gap-3"><div className="brand-logo"><img src="/lider-logo.png" alt="Líder Construção a seco" /></div><h1 className="brand-title">TOOLBOX</h1></div>
-      <div className="flex flex-wrap items-center gap-3"><span className="header-date">{userEmail}</span><a href="/" className="admin-link">Painel</a>{canAccessFiscal && <a href="/fiscal" className="admin-link">Apuração Fiscal</a>}{canAccessTransfers && <a href="/transferencias" className="admin-link">Transferências</a>}<a href="/toolbox" className="admin-link" aria-current="page">TOOLBOX</a>{canAccessCrm && <a href="/crm" className="admin-link">CRM</a>}{canAccessOrderInvoice && <a href="/pedido-nf" className="admin-link">Pedido ↔ NF</a>}{canAccessXml && <a href="/xml-recebidos" className="admin-link">XML Recebidos</a>}{isOwner && <a href="/difal" className="admin-link">Simular DIFAL</a>}{isOwner && <a href="/admin" className="admin-link"><LockKeyhole size={15} /> Administração</a>}{isOwner ? <a href={signOutPath} target="_top" className="admin-link">Sair</a> : <button type="button" className="admin-link" disabled={signingOut} onClick={() => void signOutViewer()}>{signingOut ? "Saindo…" : "Sair"}</button>}</div>
+      <div className="flex items-center gap-3"><div className="brand-logo"><img src="/lider-logo.png" alt="Líder Construção a seco" /></div><h1 className="brand-title">{areaLabel}</h1></div>
+      <nav aria-label="Navegação"><a href="/" className="admin-link">Voltar ao início</a></nav>
     </div></header>
     <main className="site-container pb-16 pt-7">
-      <Tabs defaultValue={initialArea} className="gap-5">
-        <div className="flex flex-wrap items-end justify-between gap-4"><div><p className="section-eyebrow">ROTINA FISCAL</p><h2 className="page-title">TOOLBOX</h2><p className="toolbox-muted mt-1">Acompanhe o fechamento mensal e os arquivos de cada filial.</p></div><TabsList variant="line" className="public-tabs">{canAccessAgenda && <TabsTrigger value="agenda">Agenda Fiscal</TabsTrigger>}{canAccessParcelamentos && <TabsTrigger value="parcelamentos">Parcelamentos</TabsTrigger>}{canAccessRetidos && <TabsTrigger value="retidos">Retidos Federais</TabsTrigger>}{isOwner && <TabsTrigger value="chaves">Correção SPED</TabsTrigger>}</TabsList></div>
+      <Tabs value={initialArea} className="gap-5">
+        <div><p className="section-eyebrow">ROTINA FISCAL</p><h2 className="page-title">{areaLabel}</h2><p className="toolbox-muted mt-1">Acompanhe os dados e arquivos desta função.</p></div>
         {canAccessAgenda && <TabsContent value="agenda" className="space-y-5">
           {(!fiscal.storageAvailable || !agenda.storageAvailable) && <p className="storage-warning" role="alert">A agenda está indisponível. Tente novamente mais tarde.</p>}
           {!fiscal.periods.length && <section className="surface-card"><h3>Sem apuração mensal</h3><p className="toolbox-muted mt-2">{isOwner ? "Envie a SFT do mês em Administração para iniciar a Agenda Fiscal." : "Aguarde a SFT mensal do administrador."}</p></section>}

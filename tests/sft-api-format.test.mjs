@@ -58,3 +58,4 @@ test("usa as regras do CSV para série vazia na apuração e CFOP vazio em cance
     { "0101": "CURITIBA" }, new Map());
   assert.equal(cancellation.records[0].cfops, "");
 });
+
