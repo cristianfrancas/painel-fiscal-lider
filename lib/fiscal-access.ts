@@ -46,6 +46,11 @@ export async function getDifalActor(): Promise<FiscalActor | null> {
   return actor?.portalAccess.modules.difal ? actor : null;
 }
 
+export async function getRemittancesActor(): Promise<FiscalActor | null> {
+  const actor = await getPortalActor();
+  return actor?.portalAccess.modules.remessas && !actor.mustChangePassword ? actor : null;
+}
+
 export async function getFiscalActor(): Promise<FiscalActor | null> {
   const actor = await getPortalActor();
   return actor?.fiscalAccess ? actor : null;
