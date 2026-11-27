@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import type { ContractItem, TrackedRemittance } from "@/lib/remittance-api";
+import type { TrackedRemittance } from "@/lib/remittance-api";
 
 type Operator = { username: string; branchCodes: string[] | null };
 type Reply = { error?: string; item?: TrackedRemittance; items?: TrackedRemittance[]; operators?: Operator[] };
@@ -30,20 +30,6 @@ async function callApi(method: "GET" | "POST" | "PATCH" | "DELETE", body?: Recor
   const data = await response.json() as Reply;
   if (!response.ok) throw new Error(data.error || "A consulta não foi concluída.");
   return data;
-}
-
-function BalanceItem({ item }: { item: ContractItem }) {
-  return <tr>
-    <td><strong>{item.productCode || "Item " + item.contractItem}</strong><span className="rem-secondary">{item.description || ""}</span></td>
-    <td>{quantity(item.contractedQuantity)} {item.unit}</td>
-    <td>{quantity(item.billedInvoicedQuantity)} {item.unit}</td>
-    <td>{quantity(item.shippedInvoicedQuantity)} {item.unit}</td>
-    <td>{quantity(item.awaitingInvoiceQuantity)} {item.unit}</td>
-    <td>{quantity(item.residueQuantity)} {item.unit}</td>
-    <td>{quantity(item.returnedQuantity)} {item.unit}</td>
-    <td><strong>{quantity(item.netBalance)} {item.unit}</strong></td>
-    <td>{typeof item.netBalanceValue === "number" ? money(item.netBalanceValue) : "—"}</td>
-  </tr>;
 }
 
 export function RemittanceDashboard({ owner, username, branches }: {
@@ -208,8 +194,21 @@ export function RemittanceDashboard({ owner, username, branches }: {
         {selected.snapshot?.canceled && <p className="rem-warning">A nota principal não aparece ativa na SF2. Confira o cancelamento no Protheus.</p>}
         {selected.snapshot?.ambiguous && <p className="rem-warning">O contrato possui outra nota principal para os mesmos itens, ou um item não foi encontrado. Os valores abaixo são do contrato e precisam de conferência antes de atribuir saldo a esta NF.</p>}
         {selected.snapshot?.inconsistent && <p className="rem-warning">Uma linha não fecha com as quantidades informadas pela API. Confira o contrato no Protheus antes de usar o saldo.</p>}
-        <div className="rem-table-wrap"><table className="rem-table"><thead><tr><th>Produto</th><th>Contratado</th><th>Faturado</th><th>Remessa com NF</th><th>Remessa sem NF</th><th>Resíduo</th><th>Devolvido</th><th>Saldo líquido</th><th>Valor do saldo</th></tr></thead>
-          <tbody>{selected.snapshot?.items.map((item) => <BalanceItem key={item.contractItem} item={item} />)}</tbody></table></div>
+        <h4 className="rem-subtitle">Itens e saldos</h4>
+        <p className="rem-table-hint">Cada linha corresponde a um produto. Deslize a tabela para o lado para ver todas as colunas.</p>
+        <div className="rem-table-wrap"><table className="rem-table" aria-label="Itens e saldos da venda futura">
+          <thead><tr><th scope="col">Produto</th><th scope="col">Contratado</th><th scope="col">Faturado</th><th scope="col">Remessa<br />com NF</th><th scope="col">Remessa<br />sem NF</th><th scope="col">Resíduo</th><th scope="col">Devolvido</th><th scope="col">Saldo<br />líquido</th><th scope="col">Valor do<br />saldo</th></tr></thead>
+          <tbody>{selected.snapshot?.items.map((item) => <tr key={item.contractItem}>
+            <td className="rem-product"><strong>{item.productCode || "Item " + item.contractItem}</strong><span className="rem-secondary">{item.description || ""}</span></td>
+            <td>{quantity(item.contractedQuantity)} {item.unit}</td>
+            <td>{quantity(item.billedInvoicedQuantity)} {item.unit}</td>
+            <td>{quantity(item.shippedInvoicedQuantity)} {item.unit}</td>
+            <td>{quantity(item.awaitingInvoiceQuantity)} {item.unit}</td>
+            <td>{quantity(item.residueQuantity)} {item.unit}</td>
+            <td>{quantity(item.returnedQuantity)} {item.unit}</td>
+            <td className="rem-balance"><strong>{quantity(item.netBalance)} {item.unit}</strong></td>
+            <td className="rem-balance"><strong>{typeof item.netBalanceValue === "number" ? money(item.netBalanceValue) : "—"}</strong></td>
+          </tr>)}</tbody></table></div>
         <p className="rem-formula">Saldo líquido por item = contratado − remessa com NF − resíduo + devolvido. Uma devolução volta a compor o saldo a entregar.</p>
         <h4 className="rem-subtitle">Pedidos e notas vinculados</h4>
         <div className="rem-orders">{selected.snapshot?.orders.map((entry) => <div key={entry.number} className="rem-order"><div><strong>Pedido {entry.number}</strong><span>{entry.role === "BILLING" ? "Venda futura" : "Remessa"}</span></div>
@@ -233,7 +232,11 @@ export function RemittanceDashboard({ owner, username, branches }: {
       .rem-form input{width:170px}.rem-preview{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap;border:1px solid var(--border);border-radius:10px;padding:16px;margin-top:18px}.rem-preview-actions{display:flex;align-items:end;gap:12px;flex-wrap:wrap}
       .rem-error,.rem-success,.rem-warning{padding:12px 15px;border-radius:9px;font-size:14px}.rem-error,.rem-warning{background:#fff0e9;color:#8d281f}.rem-success{background:#e9f7ee;color:#135c38}
       .rem-list{display:grid;gap:8px}.rem-list-item{display:flex;justify-content:space-between;text-align:left;gap:14px;padding:13px 15px;border:1px solid var(--border);border-radius:9px;background:var(--background);color:var(--foreground);cursor:pointer}.rem-list-item.is-selected{border-color:#277753;background:color-mix(in srgb,var(--background) 90%,#277753)}.rem-list-item span:last-child{text-align:right}.rem-list-item small,.rem-secondary{display:block;color:var(--muted-foreground);font-size:13px;margin-top:4px}
-      .rem-table-wrap{overflow-x:auto}.rem-table{width:100%;min-width:1040px;border-collapse:collapse;font-size:14px}.rem-table th,.rem-table td{padding:12px;text-align:left;vertical-align:top;border-bottom:1px solid var(--border)}.rem-table th{background:var(--secondary);font-weight:750}.rem-formula{font-size:13px;line-height:1.5}
+      .rem-table-hint{font-size:13px;margin:-4px 0 10px}.rem-table-wrap{max-width:100%;overflow-x:auto;border:1px solid var(--border);border-radius:9px}
+      .rem-table{width:100%;min-width:1430px;border-collapse:separate;border-spacing:0;table-layout:fixed;font-size:14px}.rem-table th,.rem-table td{padding:12px 10px;vertical-align:middle;border-right:1px solid var(--border);border-bottom:1px solid var(--border)}
+      .rem-table th{background:var(--secondary);font-weight:750;text-align:right;line-height:1.3}.rem-table th:first-child{position:sticky;left:0;z-index:2;width:370px;text-align:left;box-shadow:2px 0 0 var(--border)}.rem-table th:last-child{width:155px}.rem-table td{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums;background:var(--card)}
+      .rem-table tbody tr:nth-child(even) td{background:color-mix(in srgb,var(--card) 94%,var(--secondary))}.rem-table th:last-child,.rem-table td:last-child{border-right:0}.rem-table tbody tr:last-child td{border-bottom:0}
+      .rem-table .rem-product{position:sticky;left:0;z-index:1;text-align:left;white-space:normal;overflow-wrap:anywhere;box-shadow:2px 0 0 var(--border)}.rem-table .rem-product strong{display:block}.rem-table .rem-balance{font-weight:750;background:color-mix(in srgb,var(--card) 90%,#277753)}.rem-table tbody tr:nth-child(even) .rem-balance{background:color-mix(in srgb,var(--card) 85%,#277753)}.rem-formula{font-size:13px;line-height:1.5}
       .rem-subtitle{font-size:17px;font-weight:800;margin:22px 0 10px}.rem-orders{display:grid;grid-template-columns:repeat(auto-fit,minmax(235px,1fr));gap:10px}.rem-order{border:1px solid var(--border);border-radius:9px;padding:13px}.rem-order>div{display:flex;justify-content:space-between;gap:8px}.rem-order span{font-size:13px;color:var(--muted-foreground)}
       .rem-notes{display:grid;gap:12px;margin-top:22px}.rem-notes textarea{width:100%;resize:vertical}.rem-notes input{width:200px}.rem-notes button{justify-self:start}
       .rem-footer{display:flex;gap:16px;align-items:end;flex-wrap:wrap;border-top:1px solid var(--border);padding-top:16px;margin-top:20px;font-size:14px}.rem-remove{color:#a83226;border:0;background:none;text-decoration:underline;cursor:pointer}
