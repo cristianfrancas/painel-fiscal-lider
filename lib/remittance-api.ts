@@ -32,6 +32,11 @@ export type TrackedRemittance = {
   assignee: string; createdAt: string; note: string; expectedDate: string; customerOrder: string;
   snapshot: RemittanceSnapshot | null;
 };
+export type StockBalance = {
+  onHand: number | null; unit: string;
+  warehouses: { code: string; onHand: number }[];
+  error?: boolean;
+};
 
 const cleanNumber = (value: string) => value.replace(/^0+(?=\d)/, "");
 const sameNumber = (a: string, b: string) => cleanNumber(a) === cleanNumber(b);
@@ -46,6 +51,12 @@ function baseFor(branch: string): URL {
   if (!(url.protocol === "https:" || approvedHttp) || url.username || url.password || url.search || url.hash ||
     !url.pathname.replace(/\/$/, "").endsWith("/rest/06")) throw new Error("Conexão com o Protheus inválida.");
   url.pathname = `${url.pathname.replace(/\/$/, "")}/${branch}/API_V2_SO/api/v2`;
+  return url;
+}
+
+function stockBaseFor(branch: string): URL {
+  const url = baseFor(branch);
+  url.pathname = url.pathname.replace("/API_V2_SO/api/v2", "/API_V2_STOCK/api/v2");
   return url;
 }
 
@@ -71,6 +82,56 @@ async function credentials(): Promise<FiscalBookCredentials> {
   const saved = await getStoredSftCredentials();
   if (!saved) throw new Error("Guarde o acesso do Protheus em Administração antes de acompanhar remessas.");
   return saved;
+}
+
+async function stockForProduct(branch: string, product: string, saved: FiscalBookCredentials): Promise<StockBalance> {
+  const url = stockBaseFor(branch);
+  url.pathname += `/stock/${encodeURIComponent(product)}`;
+  const response = await fetch(url, { method: "GET", headers: { Accept: "application/json", Authorization: auth(saved) },
+    cache: "no-store", redirect: "manual", signal: AbortSignal.timeout(12_000) });
+  if (response.status === 404) {
+    const message = (await response.text()).slice(0, 1000);
+    if (/estoque\s*\/\s*produto\s+n[aã]o\s+encontrado/i.test(message)) {
+      return { onHand: null, unit: "", warehouses: [] };
+    }
+    throw new Error("API de estoque não localizada nessa filial.");
+  }
+  if (!response.ok) throw new Error(`API de estoque indisponível na filial ${branch} (HTTP ${response.status}).`);
+  const result = await response.json() as { data?: { productCode?: unknown; warehouse?: unknown; onHand?: unknown; unit?: unknown }[] };
+  if (!Array.isArray(result.data) || result.data.length > 200 || result.data.some((row) =>
+    row.productCode !== product || typeof row.warehouse !== "string" || typeof row.onHand !== "number" ||
+    !Number.isFinite(row.onHand) || typeof row.unit !== "string")) {
+    throw new Error("Resposta da API de estoque inválida.");
+  }
+  if (!result.data.length) return { onHand: null, unit: "", warehouses: [] };
+  const seen = new Set<string>();
+  const warehouses = result.data.map((row) => {
+    const code = (row.warehouse as string).trim();
+    if (!code || seen.has(code)) throw new Error("Armazéns duplicados ou inválidos na API de estoque.");
+    seen.add(code);
+    return { code, onHand: row.onHand as number };
+  });
+  const units = new Set(result.data.map((row) => (row.unit as string).trim()).filter(Boolean));
+  if (units.size > 1) throw new Error("Unidades divergentes na API de estoque.");
+  return { onHand: warehouses.reduce((total, row) => total + row.onHand, 0), unit: [...units][0] ?? "", warehouses };
+}
+
+export async function stockForTrackedItems(branch: string, products: string[]): Promise<Record<string, StockBalance>> {
+  if (!fiscalBookBranches.some((code) => code === branch) || !products.length || products.length > 15 ||
+    products.some((code) => !/^[A-Za-z0-9._\/-]{1,60}$/.test(code)) || new Set(products).size !== products.length) {
+    throw new Error("Produtos inválidos para consulta de estoque.");
+  }
+  const saved = await credentials();
+  const balances: Record<string, StockBalance> = Object.create(null);
+  for (let index = 0; index < products.length; index += 4) {
+    const batch = products.slice(index, index + 4);
+    const results = await Promise.allSettled(batch.map((code) => stockForProduct(branch, code, saved)));
+    results.forEach((result, position) => {
+      balances[batch[position]] = result.status === "fulfilled" ? result.value :
+        { onHand: null, unit: "", warehouses: [], error: true };
+    });
+  }
+  return balances;
 }
 
 async function order(branch: string, number: string, saved: FiscalBookCredentials): Promise<Order> {
