@@ -29,7 +29,7 @@ export type TrackedRemittance = {
   key: string; branch: string; invoice: string; series: string; issueDate: string;
   accessKey: string; customerName: string; customerCode: string; customerStore: string;
   contract: string; contractItems: string[]; billingOrders: string[];
-  assignee: string; createdAt: string; note: string; expectedDate: string;
+  assignee: string; createdAt: string; note: string; expectedDate: string; customerOrder: string;
   snapshot: RemittanceSnapshot | null;
 };
 
@@ -190,7 +190,7 @@ export async function lookupFutureRemittance(branch: string, mode: "order" | "in
     invoice: invoice.invoice, series: invoice.series, issueDate: invoice.issueDate, accessKey: invoice.accessKey,
     customerName: invoice.customerName || detail.customerName || "", customerCode: detail.customerCode || "",
     customerStore: detail.customerStore || "", contract: contractNumber, contractItems: selectedItems,
-    billingOrders, assignee: "", createdAt: "", note: "", expectedDate: "",
+    billingOrders, assignee: "", createdAt: "", note: "", expectedDate: "", customerOrder: "",
     snapshot: null,
   };
   record.snapshot = snapshotFor(record, detail, false);
