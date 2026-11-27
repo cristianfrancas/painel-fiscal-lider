@@ -1,6 +1,6 @@
 import { getRemittancesActor } from "@/lib/fiscal-access";
 import { branchAllowed } from "@/lib/portal-access";
-import { lookupFutureRemittance, refreshFutureRemittance } from "@/lib/remittance-api";
+import { lookupFutureRemittance, refreshFutureRemittance, stockForTrackedItems } from "@/lib/remittance-api";
 import { deleteTrackedRemittance, getTrackedRemittance, insertTrackedRemittance, listTrackedRemittances, updateTrackedRemittance } from "@/lib/remittance-store";
 import { listViewerAccounts } from "@/lib/viewer-auth";
 
@@ -40,6 +40,16 @@ export async function POST(request: Request): Promise<Response> {
   if (!validMutation(request)) return Response.json({ error: "Solicitação inválida." }, { status: 403 });
   try {
     const body = await request.json() as Record<string, unknown>;
+    if (body.action === "stock") {
+      if (typeof body.key !== "string" || !Array.isArray(body.products) || !body.products.length || body.products.length > 15 ||
+        body.products.some((code) => typeof code !== "string")) return Response.json({ error: "Consulta de estoque inválida." }, { status: 400 });
+      const tracked = await getTrackedRemittance(body.key, actor);
+      if (!tracked) return Response.json({ error: "Nota não encontrada na sua carteira." }, { status: 404 });
+      const availableCodes = new Set(tracked.snapshot?.items.map((item) => item.productCode?.trim()).filter(Boolean) ?? []);
+      if (body.products.some((code) => !availableCodes.has(code))) return Response.json({ error: "Produto não pertence à nota acompanhada." }, { status: 400 });
+      const stock = await stockForTrackedItems(tracked.branch, body.products as string[]);
+      return Response.json({ stock, checkedAt: new Date().toISOString() }, { headers: noStore });
+    }
     if (body.action === "refresh") {
       if (typeof body.key !== "string") return Response.json({ error: "Nota inválida." }, { status: 400 });
       const tracked = await getTrackedRemittance(body.key, actor);
