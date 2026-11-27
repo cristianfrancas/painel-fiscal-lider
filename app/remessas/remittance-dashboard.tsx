@@ -17,6 +17,7 @@ const status = (item: TrackedRemittance) => {
   if (!snapshot) return "Aguardando consulta";
   if (snapshot.canceled) return "NF cancelada";
   if (snapshot.ambiguous) return "Conferir vínculo";
+  if (snapshot.inconsistent) return "Conferir saldo";
   if (snapshot.items.length && snapshot.items.every((row) => (row.netBalance ?? 0) <= 0.0001)) return "Concluído";
   if (snapshot.items.some((row) => (row.shippedInvoicedQuantity ?? 0) > 0)) return "Parcial";
   return "Sem remessa";
@@ -38,6 +39,8 @@ function BalanceItem({ item }: { item: ContractItem }) {
     <td>{quantity(item.billedInvoicedQuantity)} {item.unit}</td>
     <td>{quantity(item.shippedInvoicedQuantity)} {item.unit}</td>
     <td>{quantity(item.awaitingInvoiceQuantity)} {item.unit}</td>
+    <td>{quantity(item.residueQuantity)} {item.unit}</td>
+    <td>{quantity(item.returnedQuantity)} {item.unit}</td>
     <td><strong>{quantity(item.netBalance)} {item.unit}</strong></td>
     <td>{typeof item.netBalanceValue === "number" ? money(item.netBalanceValue) : "—"}</td>
   </tr>;
@@ -69,7 +72,8 @@ export function RemittanceDashboard({ owner, username, branches }: {
   }), [items, filter]);
   const clients = new Set(items.map((item) => `${item.customerCode}|${item.customerStore}`)).size;
   const open = items.filter((item) => status(item) !== "Concluído").length;
-  const balance = items.reduce((sum, item) => sum + (item.snapshot?.canceled || item.snapshot?.ambiguous ? 0 : item.snapshot?.balanceValue ?? 0), 0);
+  const balance = items.reduce((sum, item) => sum + (item.snapshot?.canceled || item.snapshot?.ambiguous ||
+    item.snapshot?.inconsistent ? 0 : item.snapshot?.balanceValue ?? 0), 0);
 
   useEffect(() => {
     void callApi("GET").then((data) => { setItems(data.items ?? []); setOperators(data.operators ?? []); })
@@ -80,7 +84,8 @@ export function RemittanceDashboard({ owner, username, branches }: {
     setExpectedDate(selected?.expectedDate ?? "");
   }, [selectedKey, selected?.note, selected?.expectedDate]);
   useEffect(() => {
-    if (!selected || selected.snapshot && Date.now() - Date.parse(selected.snapshot.checkedAt) < 15 * 60_000) return;
+    if (!selected || selected.snapshot && typeof selected.snapshot.inconsistent === "boolean" &&
+      Date.now() - Date.parse(selected.snapshot.checkedAt) < 15 * 60_000) return;
     let active = true;
     void callApi("POST", { action: "refresh", key: selected.key }).then((result) => {
       if (active && result.item) replace(result.item);
@@ -177,11 +182,12 @@ export function RemittanceDashboard({ owner, username, branches }: {
         </form>
         {preview && <div className="rem-preview"><div><strong>NF {preview.invoice} · Série {preview.series}</strong><p>{preview.customerName} · Contrato {preview.contract} · Pedido {preview.billingOrders.join(", ")}</p>
           <p>{preview.snapshot?.items.length ?? 0} item(ns) · Saldo líquido do contrato: {money(preview.snapshot?.balanceValue ?? 0)}</p>
-          {preview.snapshot?.ambiguous && <p className="rem-warning">Há mais de uma nota principal ou item não localizado neste contrato. Confira antes de atribuir o saldo a uma NF específica.</p>}</div>
+          {preview.snapshot?.ambiguous && <p className="rem-warning">Há mais de uma nota principal ou item não localizado neste contrato. Confira antes de atribuir o saldo a uma NF específica.</p>}
+          {preview.snapshot?.inconsistent && <p className="rem-warning">O saldo por item não fecha com as quantidades retornadas pelo Protheus. Confira antes de iniciar.</p>}</div>
           <div className="rem-preview-actions">{owner && <label>Responsável<select value={assignee} onChange={(event) => setAssignee(event.target.value)}>
             <option value="">Minha carteira</option>{operators.filter((operator) => operator.branchCodes === null || operator.branchCodes.includes(branch))
               .map((operator) => <option key={operator.username} value={operator.username}>{operator.username}</option>)}</select></label>}
-            <button className="primary-button" type="button" disabled={busy || Boolean(preview.snapshot?.ambiguous)} onClick={() => void add()}>Iniciar acompanhamento</button></div></div>}
+            <button className="primary-button" type="button" disabled={busy || Boolean(preview.snapshot?.ambiguous || preview.snapshot?.inconsistent)} onClick={() => void add()}>Iniciar acompanhamento</button></div></div>}
       </section>
       {error && <p role="alert" className="rem-error">{error}</p>}{message && <p role="status" className="rem-success">{message}</p>}
       <section className="surface-card rem-section">
@@ -201,8 +207,10 @@ export function RemittanceDashboard({ owner, username, branches }: {
           <button className="primary-button" type="button" disabled={busy} onClick={() => void run(() => refresh(selected))}>Atualizar saldo</button></div>
         {selected.snapshot?.canceled && <p className="rem-warning">A nota principal não aparece ativa na SF2. Confira o cancelamento no Protheus.</p>}
         {selected.snapshot?.ambiguous && <p className="rem-warning">O contrato possui outra nota principal para os mesmos itens, ou um item não foi encontrado. Os valores abaixo são do contrato e precisam de conferência antes de atribuir saldo a esta NF.</p>}
-        <div className="rem-table-wrap"><table className="rem-table"><thead><tr><th>Produto</th><th>Contratado</th><th>Faturado</th><th>Remessa com NF</th><th>Remessa sem NF</th><th>Saldo líquido</th><th>Valor do saldo</th></tr></thead>
+        {selected.snapshot?.inconsistent && <p className="rem-warning">Uma linha não fecha com as quantidades informadas pela API. Confira o contrato no Protheus antes de usar o saldo.</p>}
+        <div className="rem-table-wrap"><table className="rem-table"><thead><tr><th>Produto</th><th>Contratado</th><th>Faturado</th><th>Remessa com NF</th><th>Remessa sem NF</th><th>Resíduo</th><th>Devolvido</th><th>Saldo líquido</th><th>Valor do saldo</th></tr></thead>
           <tbody>{selected.snapshot?.items.map((item) => <BalanceItem key={item.contractItem} item={item} />)}</tbody></table></div>
+        <p className="rem-formula">Saldo líquido por item = contratado − remessa com NF − resíduo + devolvido. Uma devolução volta a compor o saldo a entregar.</p>
         <h4 className="rem-subtitle">Pedidos e notas vinculados</h4>
         <div className="rem-orders">{selected.snapshot?.orders.map((entry) => <div key={entry.number} className="rem-order"><div><strong>Pedido {entry.number}</strong><span>{entry.role === "BILLING" ? "Venda futura" : "Remessa"}</span></div>
           <p>Quantidade faturada: {quantity(entry.invoicedQuantity)}</p><p>{entry.invoices?.length ? entry.invoices.map((nf) => `NF ${nf.invoice}/${nf.series} · ${date(nf.issueDate)}`).join(" · ") : "Ainda sem NF"}</p></div>)}</div>
@@ -225,7 +233,7 @@ export function RemittanceDashboard({ owner, username, branches }: {
       .rem-form input{width:170px}.rem-preview{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap;border:1px solid var(--border);border-radius:10px;padding:16px;margin-top:18px}.rem-preview-actions{display:flex;align-items:end;gap:12px;flex-wrap:wrap}
       .rem-error,.rem-success,.rem-warning{padding:12px 15px;border-radius:9px;font-size:14px}.rem-error,.rem-warning{background:#fff0e9;color:#8d281f}.rem-success{background:#e9f7ee;color:#135c38}
       .rem-list{display:grid;gap:8px}.rem-list-item{display:flex;justify-content:space-between;text-align:left;gap:14px;padding:13px 15px;border:1px solid var(--border);border-radius:9px;background:var(--background);color:var(--foreground);cursor:pointer}.rem-list-item.is-selected{border-color:#277753;background:color-mix(in srgb,var(--background) 90%,#277753)}.rem-list-item span:last-child{text-align:right}.rem-list-item small,.rem-secondary{display:block;color:var(--muted-foreground);font-size:13px;margin-top:4px}
-      .rem-table-wrap{overflow-x:auto}.rem-table{width:100%;min-width:820px;border-collapse:collapse;font-size:14px}.rem-table th,.rem-table td{padding:12px;text-align:left;vertical-align:top;border-bottom:1px solid var(--border)}.rem-table th{background:var(--secondary);font-weight:750}
+      .rem-table-wrap{overflow-x:auto}.rem-table{width:100%;min-width:1040px;border-collapse:collapse;font-size:14px}.rem-table th,.rem-table td{padding:12px;text-align:left;vertical-align:top;border-bottom:1px solid var(--border)}.rem-table th{background:var(--secondary);font-weight:750}.rem-formula{font-size:13px;line-height:1.5}
       .rem-subtitle{font-size:17px;font-weight:800;margin:22px 0 10px}.rem-orders{display:grid;grid-template-columns:repeat(auto-fit,minmax(235px,1fr));gap:10px}.rem-order{border:1px solid var(--border);border-radius:9px;padding:13px}.rem-order>div{display:flex;justify-content:space-between;gap:8px}.rem-order span{font-size:13px;color:var(--muted-foreground)}
       .rem-notes{display:grid;gap:12px;margin-top:22px}.rem-notes textarea{width:100%;resize:vertical}.rem-notes input{width:200px}.rem-notes button{justify-self:start}
       .rem-footer{display:flex;gap:16px;align-items:end;flex-wrap:wrap;border-top:1px solid var(--border);padding-top:16px;margin-top:20px;font-size:14px}.rem-remove{color:#a83226;border:0;background:none;text-decoration:underline;cursor:pointer}

@@ -21,7 +21,7 @@ export type Contract = {
   items: ContractItem[]; orders: ContractOrder[];
 };
 export type RemittanceSnapshot = {
-  checkedAt: string; canceled: boolean; ambiguous: boolean;
+  checkedAt: string; canceled: boolean; ambiguous: boolean; inconsistent: boolean;
   items: ContractItem[]; orders: ContractOrder[];
   balanceValue: number; remittedValueAvailable: boolean;
 };
@@ -130,8 +130,15 @@ export function snapshotFor(record: Pick<TrackedRemittance, "contractItems" | "i
   const billing = orders.filter((entry) => entry.role === "BILLING" && (entry.invoices?.length ?? 0) > 0);
   const otherBilling = billing.some((entry) => !record.billingOrders.some((number) => sameNumber(number, entry.number)) ||
     entry.invoices?.some((note) => !sameNumber(note.invoice, record.invoice) || note.series !== record.series));
+  const inconsistent = items.some((item) => {
+    const fields = [item.contractedQuantity, item.shippedInvoicedQuantity, item.residueQuantity,
+      item.returnedQuantity, item.netBalance];
+    return fields.some((value) => typeof value !== "number" || !Number.isFinite(value)) ||
+      Math.abs(item.contractedQuantity! - item.shippedInvoicedQuantity! - item.residueQuantity! +
+        item.returnedQuantity! - item.netBalance!) > 0.001;
+  });
   return {
-    checkedAt: new Date().toISOString(), canceled, ambiguous: otherBilling || items.length !== selected.size,
+    checkedAt: new Date().toISOString(), canceled, ambiguous: otherBilling || items.length !== selected.size, inconsistent,
     items, orders, balanceValue: items.reduce((sum, item) => sum + finite(item.netBalanceValue), 0),
     remittedValueAvailable: items.every((item) => typeof item.netBalanceValue === "number"),
   };
