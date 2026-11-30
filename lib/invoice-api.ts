@@ -5,7 +5,7 @@ export type InvoiceKind = "sf1" | "sf2";
 export type InvoiceHeader = {
   branch: string; invoice: string; series: string; issueDate: string; entryDate?: string;
   accessKey: string; totalValue: number; deleted: boolean; cancelDate?: string;
-  supplierTaxId?: string; customerTaxId?: string;
+  supplierTaxId?: string; customerTaxId?: string; classified?: boolean; preInvoiceItems?: number;
 };
 export type Sf1Header = InvoiceHeader & {
   supplierName?: string; classified: boolean; itemCount: number; preInvoiceItems: number;
@@ -66,8 +66,10 @@ export async function findInvoice(base: string, kind: InvoiceKind, branch: strin
     throw new Error(`Resposta ${kind.toUpperCase()} inválida para a filial ${branch}.`);
   }
   return result.data.map(({ branch: code, invoice: number, series: invoiceSeries, issueDate, entryDate, accessKey, totalValue,
-    deleted, cancelDate, supplierTaxId, customerTaxId }) => ({ branch: code, invoice: number, series: invoiceSeries, issueDate,
-    entryDate, accessKey, totalValue, deleted, cancelDate, supplierTaxId, customerTaxId }));
+    deleted, cancelDate, supplierTaxId, customerTaxId, classified, preInvoiceItems }) => ({ branch: code, invoice: number, series: invoiceSeries, issueDate,
+    entryDate, accessKey, totalValue, deleted, cancelDate, supplierTaxId, customerTaxId,
+    classified: typeof classified === "boolean" ? classified : undefined,
+    preInvoiceItems: Number.isSafeInteger(preInvoiceItems) ? preInvoiceItems : undefined }));
 }
 
 export async function listSf1HeadersPage(base: string, branch: string, from: string, to: string, page: number,
