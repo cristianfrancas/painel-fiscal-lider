@@ -20,7 +20,7 @@ function AccessEditor({ value, onChange, disabled, idPrefix }: { value: PortalAc
     <fieldset disabled={disabled}><legend>Funções liberadas</legend><div className="access-permission-grid">
       {PORTAL_MODULES.map(({ key, label }) => <label key={key} className="access-permission">
         <input type="checkbox" checked={value.modules[key]} disabled={disabled || (key === "ajustes" && !value.modules.apuracao) || (key === "modalidadesCrm" && !value.modules.crm)} onChange={(event) => toggleModule(key, event.target.checked)} />
-        <span>{label}</span>
+        <span>{label}{key === "atualizarSft" && <small className="block">Atualiza todas as filiais com o acesso pessoal do Protheus</small>}</span>
       </label>)}
     </div></fieldset>
     <fieldset disabled={disabled}><legend>Filiais permitidas em todas as funções</legend>

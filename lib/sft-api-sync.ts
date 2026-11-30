@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { fiscalBookBranches, fetchFiscalBookPage, type FiscalBookPeriod } from "@/lib/fiscal-book-api";
+import { fiscalBookBranches, fetchFiscalBookPage, type FiscalBookCredentials, type FiscalBookPeriod } from "@/lib/fiscal-book-api";
 import { todayInBrazil } from "@/lib/fiscal-agenda";
 import { fiscalBookRowsToSftCsv, type FiscalBookRow } from "@/lib/sft-api-format";
 import { getStoredSftCredentials } from "@/lib/sft-api-credentials";
@@ -8,7 +8,7 @@ import { modalityCandidatesFromSft, syncModalityOrders } from "@/lib/modality-or
 
 const maximumCsvBytes = 30 * 1024 * 1024;
 const stagingPrefix = "sft-api/staging";
-type StagedBranch = { month: string; branch: string; runDay: string; rows: FiscalBookRow[] };
+type StagedBranch = { month: string; branch: string; runDay: string; runId?: string; rows: FiscalBookRow[] };
 
 function syncPeriod(month: string): FiscalBookPeriod {
   if (!/^20\d{2}-(0[1-9]|1[0-2])$/.test(month)) throw new Error("Mês inválido para a atualização automática.");
@@ -20,8 +20,9 @@ function syncPeriod(month: string): FiscalBookPeriod {
     dateTo: `${year}${String(monthNumber).padStart(2, "0")}${String(finalDay).padStart(2, "0")}` };
 }
 
-function stagingKey(month: string, branch: string, runDay: string): string {
-  return `${stagingPrefix}/${runDay}/${month}/${branch}.json`;
+function stagingKey(month: string, branch: string, runDay: string, scope = ""): string {
+  if (scope && !/^[a-z0-9._-]{1,80}$/.test(scope)) throw new Error("Identificação da atualização inválida.");
+  return `${stagingPrefix}/${scope ? `${scope}/` : ""}${runDay}/${month}/${branch}.json`;
 }
 
 function configuredBase(): string {
@@ -36,12 +37,12 @@ async function reportSyncProgress(month: string, stage: string, rows?: number): 
     .bind(JSON.stringify({ month, stage, rows, at: new Date().toISOString() })).run();
 }
 
-export async function stageSftBranch(month: string, branch: string): Promise<{ branch: string; rows: number; pages: number; runDay: string }> {
+export async function stageSftBranch(month: string, branch: string, options: { credentials?: FiscalBookCredentials; scope?: string; runId?: string } = {}): Promise<{ branch: string; rows: number; pages: number; runDay: string }> {
   if (!fiscalBookBranches.some((value) => value === branch)) throw new Error("Filial inválida para a API da SFT.");
   if (!env.BUCKET) throw new Error("Armazenamento temporário da SFT indisponível.");
   const base = configuredBase();
   const period = syncPeriod(month);
-  const credentials = await getStoredSftCredentials();
+  const credentials = options.credentials ?? await getStoredSftCredentials();
   if (!credentials) throw new Error("Guarde o acesso do Protheus no painel antes de ativar a atualização diária.");
   const rows: FiscalBookRow[] = [];
   let totalPages = 1;
@@ -61,8 +62,8 @@ export async function stageSftBranch(month: string, branch: string): Promise<{ b
   }
   if (rows.length !== totalItems) throw new Error(`A contagem de itens da filial ${branch} não confere.`);
   const runDay = todayInBrazil();
-  const staged: StagedBranch = { month, branch, runDay, rows };
-  await env.BUCKET.put(stagingKey(month, branch, runDay), JSON.stringify(staged), { httpMetadata: { contentType: "application/json" } });
+  const staged: StagedBranch = { month, branch, runDay, runId: options.runId, rows };
+  await env.BUCKET.put(stagingKey(month, branch, runDay, options.scope), JSON.stringify(staged), { httpMetadata: { contentType: "application/json" } });
   try {
     await syncModalityOrders(month, branch, modalityCandidatesFromSft(rows), base, credentials);
   } catch (error) {
@@ -71,7 +72,7 @@ export async function stageSftBranch(month: string, branch: string): Promise<{ b
   return { branch, rows: rows.length, pages: totalPages, runDay };
 }
 
-export async function commitStagedSft(month: string) {
+export async function commitStagedSft(month: string, options: { scope?: string; actor?: string; runId?: string } = {}) {
   syncPeriod(month);
   if (!env.BUCKET || !env.DB) throw new Error("Armazenamento da SFT indisponível.");
   configuredBase();
@@ -80,10 +81,10 @@ export async function commitStagedSft(month: string) {
   const rows: FiscalBookRow[] = [];
   for (const branch of fiscalBookBranches) {
     await reportSyncProgress(month, `Abrindo filial ${branch}`, rows.length);
-    const object = await env.BUCKET.get(stagingKey(month, branch, runDay));
+    const object = await env.BUCKET.get(stagingKey(month, branch, runDay, options.scope));
     if (!object) throw new Error(`A filial ${branch} ainda não foi consultada hoje; a base não foi alterada.`);
     const item = JSON.parse(await object.text()) as StagedBranch;
-    if (item.month !== month || item.runDay !== runDay || item.branch !== branch || !Array.isArray(item.rows)) {
+    if (item.month !== month || item.runDay !== runDay || item.branch !== branch || item.runId !== options.runId || !Array.isArray(item.rows)) {
       throw new Error("Dados temporários de filial inválidos; a base não foi alterada.");
     }
     rows.push(...item.rows);
@@ -92,11 +93,11 @@ export async function commitStagedSft(month: string) {
   const csv = fiscalBookRowsToSftCsv(rows);
   if (csv.byteLength > maximumCsvBytes) throw new Error("A SFT recebida excede 30 MB; a base não foi alterada.");
   await reportSyncProgress(month, "Validando dados", rows.length);
-  const result = await importUnifiedSft(csv, `SFT-API-${month}.csv`, "atualização automática da API",
+  const result = await importUnifiedSft(csv, `SFT-API-${month}.csv`, options.actor ?? "atualização automática da API",
     async () => reportSyncProgress(month, "Gravando no painel", rows.length));
   await env.DB.prepare("INSERT INTO site_state (key, value) VALUES ('sft_api_last_sync', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
     .bind(JSON.stringify({ month, runDay, completedAt: new Date().toISOString(), rows: rows.length, fiscalRows: result.fiscalRows, documents: result.documents })).run();
-  await Promise.all(fiscalBookBranches.map((branch) => env.BUCKET!.delete(stagingKey(month, branch, runDay))));
+  await Promise.all(fiscalBookBranches.map((branch) => env.BUCKET!.delete(stagingKey(month, branch, runDay, options.scope))));
   await reportSyncProgress(month, "Concluído", rows.length);
   return { month, runDay, rows: rows.length, fiscalRows: result.fiscalRows, documents: result.documents, preservedBranches: result.preservedBranches };
 }
