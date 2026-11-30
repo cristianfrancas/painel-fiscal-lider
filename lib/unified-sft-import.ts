@@ -2,6 +2,7 @@ import { branches, getMergedRecords, saveUnifiedImport } from "@/lib/data-store"
 import { parseUnifiedSft } from "@/lib/parse-unified-sft";
 import { consolidateModalityErrors } from "@/lib/modality-errors";
 import { getTransferConfig } from "@/lib/transfer-store";
+import { consolidateTransferDocuments } from "@/lib/transfers";
 
 export async function importUnifiedSft(buffer: ArrayBuffer, filename: string, uploadedBy: string, onParsed?: (rows: number) => Promise<void>) {
   const [{ records, storageAvailable }, transferConfig] = await Promise.all([getMergedRecords(), getTransferConfig()]);
@@ -21,6 +22,9 @@ export async function importUnifiedSft(buffer: ArrayBuffer, filename: string, up
       updated: cancellationRecords.filter((record) => existingCancellationKeys.has(record.chave)).length,
       uploadedBy,
     }, { month: parsed.fiscalMonth, extraLines: parsed.fiscalLines.filter((line) => !operational.has(line.filial)),
+      documents: consolidateTransferDocuments(parsed.fiscalLines, transferConfig.cfops),
+      branches: [...new Set(parsed.fiscalLines.map((line) => line.filial))],
+      cfopsSignature: JSON.stringify(transferConfig.cfops),
       canceledExtra: parsed.cancellation.records.filter((record) => !operational.has(record.filial)) });
   return { ...result, duplicatesRemoved: parsed.cancellation.duplicatesRemoved,
     fiscalMonth, fiscalRows: fiscalLines.length, fiscalDuplicates: parsed.fiscalDuplicates,

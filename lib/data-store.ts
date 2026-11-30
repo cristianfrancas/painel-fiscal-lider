@@ -8,7 +8,7 @@ import { agendaGroupClosedAt, agendaGroupForState, branchStates, carriedFiscalBa
 import type { NfeKeyRecord } from "@/lib/nfe-keys";
 import { sd2LookupKey, type Sd2ImportInfo, type Sd2OrderContext, type Sd2OrderRecord } from "@/lib/sd2-orders";
 import type { ModalityOrderSnapshot } from "@/lib/modality-order-api";
-import { datedDocumentIdentity } from "@/lib/transfers";
+import { datedDocumentIdentity, type TransferDocument } from "@/lib/transfers";
 
 export const branches: Record<string, string> = {
   ...seed.branches,
@@ -462,7 +462,8 @@ export async function saveUnifiedImport(
   fiscalMonth: string | null,
   fiscalRows: number,
   info: Omit<ImportLog, "id" | "uploadedAt"> & { uploadedBy: string },
-  transfer?: { month: string | null; extraLines: FiscalLine[]; canceledExtra: Cancellation[] },
+  transfer?: { month: string | null; extraLines: FiscalLine[]; canceledExtra: Cancellation[];
+    documents: TransferDocument[]; branches: string[]; cfopsSignature: string },
 ): Promise<ImportLog & { preservedBranches: string[] }> {
   if (!env.DB) throw new Error("Banco de dados indisponível.");
   const uploadedAt = new Date().toISOString();
@@ -551,7 +552,18 @@ export async function saveUnifiedImport(
       statements.push(env.DB.prepare(`INSERT INTO transfer_extra_line_chunks (key, month, chunk_index, payload) VALUES ${group.map(() => "(?, ?, ?, ?)").join(", ")}`)
         .bind(...group.flat()));
     }
-    statements.push(env.DB.prepare("DELETE FROM transfer_month_docs WHERE month = ?").bind(month));
+    // A conciliação precisa receber entradas escrituradas posteriormente, mesmo quando
+    // a competência fiscal já foi fechada e suas linhas originais são preservadas.
+    const previous = await env.DB.prepare("SELECT payload FROM transfer_month_docs WHERE month = ?")
+      .bind(month).first<{ payload: string }>();
+    const old = previous ? JSON.parse(previous.payload) as { cfops?: string; documents?: TransferDocument[]; branches?: string[] } : null;
+    const incomingBranches = new Set(transfer.branches);
+    const preserved = old?.cfops === transfer.cfopsSignature
+      ? (old.documents ?? []).filter((doc) => !incomingBranches.has(doc.filial)) : [];
+    const documents = [...preserved, ...transfer.documents];
+    const coverage = [...new Set([...(old?.cfops === transfer.cfopsSignature ? old.branches ?? [] : []), ...transfer.branches])].sort();
+    statements.push(env.DB.prepare("INSERT INTO transfer_month_docs (month, payload, updated_at) VALUES (?, ?, ?) ON CONFLICT(month) DO UPDATE SET payload=excluded.payload, updated_at=excluded.updated_at")
+      .bind(month, JSON.stringify({ cfops: transfer.cfopsSignature, documents, branches: coverage }), uploadedAt));
   }
   for (const record of transfer?.canceledExtra ?? []) {
     const identity = datedDocumentIdentity(record.filial, record.serie, record.documento, record.dataEmissao);
