@@ -10,6 +10,7 @@ type Run = { branch: string; checkedAt: string; statusCode: string; documentCoun
 type Payload = { records: Invoice[]; hasMore: boolean; branches: { code: string; city: string; displayName: string; uf: string; cnpj: string }[]; cursors: Cursor[]; runs: Run[]; syncConfigured: boolean; manualSyncConfigured: boolean; owner: boolean; access: { fiscal: boolean; transfers: boolean; toolbox: boolean; crm: boolean; orderInvoice: boolean } };
 const brl = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
 const date = (value: string | null) => value ? new Date(`${value.slice(0, 10)}T12:00:00`).toLocaleDateString("pt-BR") : "—";
+const canGiveCiencia = (row: Invoice) => Boolean(row.hasSummary && !row.hasFullXml && !row.canceled && !row.ciencia);
 
 export function XmlReceivedDashboard() {
   const [filters, setFilters] = useState({ branch: "", supplier: "", number: "", key: "", from: "", to: "", status: "" });
@@ -25,6 +26,8 @@ export function XmlReceivedDashboard() {
   const [syncMessage, setSyncMessage] = useState("");
   const [manifestBusy, setManifestBusy] = useState(false);
   const [manifestMessage, setManifestMessage] = useState("");
+  const pageIds = data?.records.map((row) => row.id) ?? [];
+  const selectedForCiencia = data?.records.filter((row) => selected.includes(row.id) && canGiveCiencia(row)).map((row) => row.id) ?? [];
   const load = useCallback(async () => {
     setBusy(true); setError("");
     try {
@@ -39,7 +42,7 @@ export function XmlReceivedDashboard() {
   useEffect(() => { void load(); }, [load]);
 
   async function downloadZip() {
-    if (!selected.length) return;
+    if (!selected.length || selected.length > 20) return;
     setBusy(true); setError("");
     try {
       const response = await fetch("/api/xml-recebidos/download", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: selected }) });
@@ -85,16 +88,20 @@ export function XmlReceivedDashboard() {
     if (!ids.length) return;
     if (!window.confirm(`Registrar Ciência da Operação na SEFAZ para ${ids.length} NF-e? Essa ação fica registrada em cada nota e exige manifestação conclusiva posterior. O XML completo pode levar algum tempo para ser distribuído.`)) return;
     setManifestBusy(true); setManifestMessage("");
+    let accepted = 0;
+    const rejected: { id: string; status: string; message: string }[] = [];
     try {
-      const response = await fetch("/api/xml-recebidos/manifest", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids }), cache: "no-store" });
-      const payload = await response.json() as { error?: string; results?: { id: string; status: string; protocol: string | null; message: string }[] };
-      if (!response.ok) throw new Error(payload.error ?? "A SEFAZ não confirmou a Ciência.");
-      const accepted = payload.results?.filter((item) => item.status === "135" && item.protocol).length ?? 0;
-      const rejected = payload.results?.filter((item) => item.status !== "135" || !item.protocol) ?? [];
+      for (let start = 0; start < ids.length; start += 20) {
+        const batch = ids.slice(start, start + 20);
+        const response = await fetch("/api/xml-recebidos/manifest", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: batch }), cache: "no-store" });
+        const payload = await response.json() as { error?: string; results?: { id: string; status: string; protocol: string | null; message: string }[] };
+        if (!response.ok || payload.results?.length !== batch.length) throw new Error(payload.error ?? "A SEFAZ não confirmou todas as notas do lote. Confira o resultado antes de repetir.");
+        accepted += payload.results.filter((item) => item.status === "135" && item.protocol).length;
+        rejected.push(...payload.results.filter((item) => item.status !== "135" || !item.protocol));
+      }
       setManifestMessage(`${accepted} Ciência(s) registrada(s) na SEFAZ.${rejected.length ? ` ${rejected.length} não registrada(s): ${rejected.map((item) => `${item.id.split(":")[0]} / ${item.id.slice(-9)} — ${item.status} ${item.message}`).join("; ")}` : " A próxima distribuição poderá trazer o XML completo."}`);
-      await load();
-    } catch (reason) { setManifestMessage(reason instanceof Error ? reason.message : "Falha ao registrar Ciência."); }
-    finally { setManifestBusy(false); }
+    } catch (reason) { setManifestMessage(`${accepted} Ciência(s) confirmada(s) antes da interrupção. ${reason instanceof Error ? reason.message : "Falha ao registrar Ciência."}`); }
+    finally { await load(); setManifestBusy(false); }
   }
 
   return <main style={{ maxWidth: 1440, margin: "0 auto", padding: "28px 22px 60px", color: "var(--foreground)" }}>
@@ -126,10 +133,11 @@ export function XmlReceivedDashboard() {
     </form>
     {error && <p role="alert" style={{ background: "#fee2e2", color: "#7f1d1d", padding: 12, borderRadius: 8, marginTop: 16 }}>{error}</p>}
     <section className="xml-card" style={{ marginTop: 18 }}>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}><h2 style={{ fontSize: 18, fontWeight: 700 }}>Documentos encontrados</h2><div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>{data?.owner && <button type="button" onClick={() => void giveCiencia((data?.records ?? []).filter((row) => selected.includes(row.id) && !row.hasFullXml && !row.canceled && !row.ciencia).map((row) => row.id))} disabled={!data?.records.some((row) => selected.includes(row.id) && !row.hasFullXml && !row.canceled && !row.ciencia) || manifestBusy} className="xml-button">{manifestBusy ? "Enviando..." : "Dar Ciência às selecionadas"}</button>}<button type="button" onClick={() => void downloadZip()} disabled={!selected.length || busy} className="xml-button"><FileArchive size={16} /> Baixar ZIP ({selected.length}/20)</button></div></div>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}><h2 style={{ fontSize: 18, fontWeight: 700 }}>Documentos encontrados</h2><div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>{data?.owner && <button type="button" onClick={() => void giveCiencia(selectedForCiencia)} disabled={!selectedForCiencia.length || manifestBusy} className="xml-button">{manifestBusy ? "Enviando..." : `Dar Ciência a ${selectedForCiencia.length} selecionada(s)`}</button>}<button type="button" onClick={() => void downloadZip()} disabled={!selected.length || selected.length > 20 || busy} className="xml-button"><FileArchive size={16} /> Baixar ZIP ({selected.length}/20)</button></div></div>
       {manifestMessage && <p role="status" style={{ marginTop: 12 }}>{manifestMessage}</p>}
-      <div style={{ overflowX: "auto", marginTop: 14 }}><table className="xml-table"><thead><tr><th><input type="checkbox" aria-label="Selecionar página" checked={Boolean(data?.records.length) && selected.length === data?.records.length} onChange={(event) => setSelected(event.target.checked ? (data?.records ?? []).slice(0, 20).map((row) => row.id) : [])} /></th><th>Filial</th><th>NF-e</th><th>Fornecedor</th><th>CNPJ</th><th>Emissão</th><th>Valor</th><th>Situação</th><th>Arquivo</th></tr></thead><tbody>
-        {data?.records.map((row) => <tr key={row.id}><td><input type="checkbox" aria-label={`Selecionar NF-e ${row.invoiceNumber ?? row.accessKey}`} checked={selected.includes(row.id)} onChange={(event) => setSelected((current) => event.target.checked ? current.length < 20 ? [...current, row.id] : current : current.filter((id) => id !== row.id))} /></td><td>{row.branch === "0101" ? "0101 · Matriz" : row.branch}</td><td title={row.accessKey}>{row.invoiceNumber ?? "—"}<small style={{ display: "block", maxWidth: 190, overflow: "hidden", textOverflow: "ellipsis" }}>{row.accessKey}</small></td><td>{row.supplierName ?? "—"}</td><td>{row.supplierCnpj ?? "—"}</td><td>{date(row.issueDate)}</td><td>{row.amountCents === null ? "—" : brl.format(row.amountCents / 100)}</td><td>{row.canceled ? "Cancelada" : row.hasFullXml ? "XML completo" : row.ciencia ? "Ciência registrada · aguardando XML" : row.hasSummary ? "Somente resumo" : "Evento"}</td><td><a href={`/api/xml-recebidos/download?id=${encodeURIComponent(row.id)}`} className="xml-download"><Download size={14} /> Baixar {row.hasFullXml ? "XML" : row.hasSummary ? "resumo" : "evento"}</a>{row.hasFullXml && <a href={`/api/xml-recebidos/danfe?id=${encodeURIComponent(row.id)}`} target="_blank" rel="noopener noreferrer" className="xml-download" style={{ display: "flex", marginTop: 5 }}>Ver DANFE</a>}{data.owner && !row.hasFullXml && !row.canceled && !row.ciencia && <button type="button" onClick={() => void giveCiencia([row.id])} disabled={manifestBusy} className="xml-ciencia">Dar Ciência</button>}{row.ciencia && <small style={{ display: "block", marginTop: 5 }}>Protocolo {JSON.parse(row.ciencia).protocol}</small>}{row.eventCount > 0 && <a href={`/api/xml-recebidos/download?id=${encodeURIComponent(row.id)}&kind=event`} className="xml-download" style={{ display: "flex", marginTop: 5 }}>Evento ({row.eventCount})</a>}</td></tr>)}
+      {selected.length > 0 && <p style={{ marginTop: 10 }}>{selected.length} nota(s) selecionada(s) nesta página{data?.owner ? ` · ${selectedForCiencia.length} apta(s) para Ciência` : ""}. O ZIP aceita até 20 notas por vez; a Ciência é enviada em lotes de até 20.</p>}
+      <div style={{ overflowX: "auto", marginTop: 14 }}><table className="xml-table"><thead><tr><th><input type="checkbox" aria-label="Selecionar todas as notas desta página" checked={pageIds.length > 0 && pageIds.every((id) => selected.includes(id))} disabled={manifestBusy} onChange={(event) => setSelected(event.target.checked ? pageIds : [])} /></th><th>Filial</th><th>NF-e</th><th>Fornecedor</th><th>CNPJ</th><th>Emissão</th><th>Valor</th><th>Situação</th><th>Arquivo</th></tr></thead><tbody>
+        {data?.records.map((row) => <tr key={row.id}><td><input type="checkbox" aria-label={`Selecionar NF-e ${row.invoiceNumber ?? row.accessKey}`} checked={selected.includes(row.id)} disabled={manifestBusy} onChange={(event) => setSelected((current) => event.target.checked ? [...current, row.id] : current.filter((id) => id !== row.id))} /></td><td>{row.branch === "0101" ? "0101 · Matriz" : row.branch}</td><td title={row.accessKey}>{row.invoiceNumber ?? "—"}<small style={{ display: "block", maxWidth: 190, overflow: "hidden", textOverflow: "ellipsis" }}>{row.accessKey}</small></td><td>{row.supplierName ?? "—"}</td><td>{row.supplierCnpj ?? "—"}</td><td>{date(row.issueDate)}</td><td>{row.amountCents === null ? "—" : brl.format(row.amountCents / 100)}</td><td>{row.canceled ? "Cancelada" : row.hasFullXml ? "XML completo" : row.ciencia ? "Ciência registrada · aguardando XML" : row.hasSummary ? "Somente resumo" : "Evento"}</td><td><a href={`/api/xml-recebidos/download?id=${encodeURIComponent(row.id)}`} className="xml-download"><Download size={14} /> Baixar {row.hasFullXml ? "XML" : row.hasSummary ? "resumo" : "evento"}</a>{row.hasFullXml && <a href={`/api/xml-recebidos/danfe?id=${encodeURIComponent(row.id)}`} target="_blank" rel="noopener noreferrer" className="xml-download" style={{ display: "flex", marginTop: 5 }}>Ver DANFE</a>}{data.owner && canGiveCiencia(row) && <button type="button" onClick={() => void giveCiencia([row.id])} disabled={manifestBusy} className="xml-ciencia">Dar Ciência</button>}{row.ciencia && <small style={{ display: "block", marginTop: 5 }}>Protocolo {JSON.parse(row.ciencia).protocol}</small>}{row.eventCount > 0 && <a href={`/api/xml-recebidos/download?id=${encodeURIComponent(row.id)}&kind=event`} className="xml-download" style={{ display: "flex", marginTop: 5 }}>Evento ({row.eventCount})</a>}</td></tr>)}
         {!data?.records.length && <tr><td colSpan={9} style={{ textAlign: "center", padding: 32 }}>{busy ? "Carregando..." : "Nenhum documento real recebido até agora."}</td></tr>}
       </tbody></table></div>
       <div style={{ display: "flex", justifyContent: "flex-end", gap: 12, marginTop: 16 }}><button type="button" disabled={page === 1 || busy} onClick={() => setPage(page - 1)}>Anterior</button><span>Página {page}</span><button type="button" disabled={!data?.hasMore || busy} onClick={() => setPage(page + 1)}>Próxima</button></div>
