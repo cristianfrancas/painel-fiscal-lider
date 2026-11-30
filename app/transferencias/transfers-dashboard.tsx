@@ -5,13 +5,13 @@ import { useRouter } from "next/navigation";
 import { Download, LockKeyhole, Search } from "lucide-react";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { canFetchTransferDanfe, transferExclusionKey, type TransferBranch, type TransferResult, type TransferStatus } from "@/lib/transfers";
+import { canFetchTransferDanfe, reconcileTransfers, transferExclusionKey, type TransferBranch, type TransferResult, type TransferStatus } from "@/lib/transfers";
 import type { TransferData, TransferExclusion } from "@/lib/transfer-store";
 import type { InvoiceHeader, InvoiceKind } from "@/lib/invoice-api";
 import { createTransferWorkbook } from "@/lib/transfer-xlsx";
 import type { PDFDocumentLoadingTask, RenderTask } from "pdfjs-dist";
 
-type Props = { data: TransferData; precomputedResults: TransferResult[]; allowedBranchCodes: string[] | null; exclusions: TransferExclusion[]; isOwner: boolean; canAccessFiscal: boolean; canAccessToolbox: boolean; canAccessCrm: boolean; canAccessOrderInvoice: boolean; canAccessXml: boolean; userEmail: string; signOutPath: string };
+type Props = { data: TransferData; precomputedResults: TransferResult[] | null; allowedBranchCodes: string[] | null; exclusions: TransferExclusion[]; isOwner: boolean; canAccessFiscal: boolean; canAccessToolbox: boolean; canAccessCrm: boolean; canAccessOrderInvoice: boolean; canAccessXml: boolean; userEmail: string; signOutPath: string };
 type Filters = { from: string; to: string; origin: string; destination: string; uf: string; nf: string; key: string; cfop: string; status: string; days: string };
 type DanfePreview = { id: string; file: Blob };
 const initialFilters: Filters = { from: "", to: "", origin: "", destination: "", uf: "", nf: "", key: "", cfop: "", status: "", days: "" };
@@ -71,7 +71,8 @@ export function TransfersDashboard({ data, precomputedResults, allowedBranchCode
   }, [data.remainingMonths, router]);
 
   const branches = useMemo(() => new Map(data.branches.map((branch) => [branch.code, branch])), [data.branches]);
-  const results = precomputedResults;
+  const results = useMemo(() => precomputedResults ?? reconcileTransfers(data.documents, data.branches, data.canceledKeys, data.canceledDocuments, day),
+    [precomputedResults, data.documents, data.branches, data.canceledKeys, data.canceledDocuments, day]);
   const filtered = useMemo(() => results.filter((item) => {
     const destinationCodes = item.destination?.split(", ") ?? [];
     return (!filters.from || (item.dataEmissao ?? "") >= filters.from) && (!filters.to || (item.dataEmissao ?? "") <= filters.to) &&
