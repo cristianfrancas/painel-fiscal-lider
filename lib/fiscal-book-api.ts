@@ -53,9 +53,19 @@ function basicHeader({ username, password }: FiscalBookCredentials): string {
 export async function fetchFiscalBookPage(
   gatewayBaseUrl: string, branch: string, period: FiscalBookPeriod, page: number,
   credentials: FiscalBookCredentials, fetchPage: typeof fetch = fetch,
+  filters?: { invoice?: string; series?: string },
 ): Promise<FiscalBookPage> {
   const authorization = basicHeader(credentials);
-  const response = await fetchPage(fiscalBookUrl(gatewayBaseUrl, branch, period, page), {
+  const url = fiscalBookUrl(gatewayBaseUrl, branch, period, page);
+  if (filters?.invoice) {
+    if (!/^\d{1,12}$/.test(filters.invoice)) throw new Error("Número da NF inválido para a consulta fiscal.");
+    url.searchParams.set("INVOICE", filters.invoice);
+  }
+  if (filters?.series) {
+    if (!/^[A-Za-z0-9]{1,5}$/.test(filters.series)) throw new Error("Série inválida para a consulta fiscal.");
+    url.searchParams.set("SERIES", filters.series);
+  }
+  const response = await fetchPage(url, {
       method: "GET", headers: { Accept: "application/json", Authorization: authorization },
       cache: "no-store", redirect: "manual", signal: AbortSignal.timeout(30_000),
   });
