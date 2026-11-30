@@ -64,6 +64,22 @@ test("valor, CFOP e identificação inconsistentes nunca concluem", () => {
   assert.equal(reconcileTransfers(wrongIssuer, DEFAULT_TRANSFER_BRANCHES, [], [], "2026-11-07")[0].status, "Divergente");
 });
 
+test("entrada da própria empresa com CFOP não configurado aparece como divergência, não como pendência", () => {
+  const accessKey = "43260821615084000229550020000424761900053695";
+  const output = line({ id: "2026-08|out", month: "2026-08", filial: "0102", direction: "Saídas",
+    dataEntrada: "2026-08-28", dataEmissao: "2026-08-28", documento: "000042476", chaveNfe: accessKey,
+    cfop: "6152", accounting: 907500 });
+  const input = line({ id: "2026-11|in", month: "2026-11", filial: "0101", direction: "Entradas",
+    dataEntrada: "2026-11-30", dataEmissao: "2026-08-28", documento: "000042476", chaveNfe: accessKey,
+    cfop: "2915", accounting: 907500 });
+  const documents = consolidateTransferDocuments([output, input], DEFAULT_TRANSFER_CFOPS, DEFAULT_TRANSFER_BRANCHES);
+  const result = reconcileTransfers(documents, DEFAULT_TRANSFER_BRANCHES, [], [], "2026-11-30")[0];
+  assert.equal(result.status, "Divergente");
+  assert.equal(result.destination, "0101");
+  assert.deepEqual(result.cfopsIn, ["2915"]);
+  assert.match(result.reason, /CFOPs/);
+});
+
 test("cancelamento posterior retira a nota de todos os resultados", () => {
   const docs = consolidateTransferDocuments(entries(), DEFAULT_TRANSFER_CFOPS);
   assert.equal(reconcileTransfers(docs, DEFAULT_TRANSFER_BRANCHES, [key()], [], "2026-11-07").length, 0);

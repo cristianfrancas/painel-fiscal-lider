@@ -61,9 +61,10 @@ export function visibleTransferDocuments(documents: TransferDocument[], excluded
   return documents.filter((doc) => doc.direction === "in" || !excluded.has(transferExclusionKey(doc)));
 }
 
-export function consolidateTransferDocuments(lines: FiscalLine[], cfops: TransferCfops): TransferDocument[] {
+export function consolidateTransferDocuments(lines: FiscalLine[], cfops: TransferCfops, branches: TransferBranch[] = []): TransferDocument[] {
   const outgoing = new Set(cfops.outgoing.map(normalizeCfop));
   const incoming = new Set(cfops.incoming.map(normalizeCfop));
+  const companyCnpjs = new Set(branches.map((branch) => branch.cnpj));
   const groups = new Map<string, FiscalLine[]>();
   const seen = new Set<string>();
   for (const line of lines) {
@@ -80,9 +81,10 @@ export function consolidateTransferDocuments(lines: FiscalLine[], cfops: Transfe
     const first = group[0];
     const direction: TransferDirection = first.direction === "Saídas" ? "out" : "in";
     const selected = direction === "out" ? outgoing : incoming;
-    const transferCfops = [...new Set(group.map((line) => normalizeCfop(line.cfop)).filter((code) => selected.has(code)))].sort();
-    if (!transferCfops.length) continue;
     const keys = [...new Set(group.map((line) => line.chaveNfe.trim()).filter(Boolean))];
+    const ownCompanyEntry = direction === "in" && keys.some((key) => validNfeKey(key) && companyCnpjs.has(key.slice(6, 20)));
+    const transferCfops = [...new Set(group.map((line) => normalizeCfop(line.cfop)).filter((code) => ownCompanyEntry || selected.has(code)))].sort();
+    if (!transferCfops.length) continue;
     const emissionDates = [...new Set(group.map((line) => line.dataEmissao).filter((value): value is string => Boolean(value)))];
     const exitDates = [...new Set(group.map((line) => line.dataSaida).filter((value): value is string => Boolean(value)))];
     const entryDates = [...new Set(group.map((line) => line.dataEntrada))];
@@ -187,7 +189,8 @@ export function reconcileTransfers(
       documentIdentity(output.filial, output.serie, output.documento).split("|").slice(1).join("|")) {
       status = "Divergente"; reason = "Número ou série da entrada não corresponde à saída.";
     }
-    else if (!compatibleCfops(output, input, origin, destination)) { status = "Divergente"; reason = "CFOPs de saída e entrada incompatíveis com a transferência entre as UFs."; }
+    else if (!compatibleCfops(output, input, origin, destination)) { status = "Divergente";
+      reason = `CFOPs incompatíveis com a transferência entre as UFs: saída ${output.transferCfops.join(", ")}; entrada ${input.transferCfops.join(", ")}.`; }
     else if (input.amount !== output.amount) { status = "Divergente"; reason = "Valor contábil da entrada difere do valor da saída."; }
     else if (input.dataEntrada < outDate!) { status = "Divergente"; reason = "Data de entrada anterior à saída da nota."; }
     else { status = "Concluída"; reason = keyRecoveredFromEntry

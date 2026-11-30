@@ -117,8 +117,9 @@ export async function saveTransferBranch(branch: TransferBranch): Promise<void> 
     .bind(clean.code, clean.cnpj, clean.city, clean.uf, clean.ie, clean.active ? 1 : 0).run();
 }
 
-async function readMonthTransferLines(month: string, cfops: TransferCfops): Promise<{ lines: FiscalLine[]; branches: string[] }> {
+async function readMonthTransferLines(month: string, cfops: TransferCfops, transferBranches: TransferBranch[]): Promise<{ lines: FiscalLine[]; branches: string[] }> {
   const selected = new Set([...cfops.outgoing, ...cfops.incoming].map(normalizeCfop));
+  const companyCnpjs = new Set(transferBranches.map((branch) => branch.cnpj));
   const lines: FiscalLine[] = [];
   const branches = new Set<string>();
   for (const table of ["fiscal_line_chunks", "transfer_extra_line_chunks"] as const) {
@@ -130,7 +131,8 @@ async function readMonthTransferLines(month: string, cfops: TransferCfops): Prom
       for (const chunk of result.results) {
         const parsed = JSON.parse(chunk.payload) as FiscalLine[];
         for (const line of parsed) branches.add(line.filial);
-        lines.push(...parsed.filter((line) => selected.has(normalizeCfop(line.cfop))));
+        lines.push(...parsed.filter((line) => selected.has(normalizeCfop(line.cfop)) ||
+          (line.direction === "Entradas" && validNfeKey(line.chaveNfe) && companyCnpjs.has(line.chaveNfe.slice(6, 20)))));
       }
       nextIndex = result.results.at(-1)!.chunkIndex + 1;
       if (result.results.length < 20) break;
@@ -166,8 +168,8 @@ export async function getTransferData(maxBackfillMonths = 2): Promise<TransferDa
     const missing = liveMonths.filter((month) => !cached.has(month));
     let lastUpdatedAt = cacheRows.results.map((row) => row.updatedAt).sort().at(-1) ?? null;
     for (const month of missing.slice(0, maxBackfillMonths)) {
-      const source = await readMonthTransferLines(month, config.cfops);
-      const payload = JSON.stringify({ cfops: signature, documents: consolidateTransferDocuments(source.lines, config.cfops), branches: source.branches });
+      const source = await readMonthTransferLines(month, config.cfops, config.branches);
+      const payload = JSON.stringify({ cfops: signature, documents: consolidateTransferDocuments(source.lines, config.cfops, config.branches), branches: source.branches });
       const updatedAt = new Date().toISOString();
       await env.DB.prepare("INSERT INTO transfer_month_docs (month, payload, updated_at) VALUES (?, ?, ?) ON CONFLICT(month) DO UPDATE SET payload=excluded.payload, updated_at=excluded.updated_at")
         .bind(month, payload, updatedAt).run();

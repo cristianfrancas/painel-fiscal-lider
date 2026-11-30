@@ -22,7 +22,7 @@ export async function importUnifiedSft(buffer: ArrayBuffer, filename: string, up
       updated: cancellationRecords.filter((record) => existingCancellationKeys.has(record.chave)).length,
       uploadedBy,
     }, { month: parsed.fiscalMonth, extraLines: parsed.fiscalLines.filter((line) => !operational.has(line.filial)),
-      documents: consolidateTransferDocuments(parsed.fiscalLines, transferConfig.cfops),
+      documents: consolidateTransferDocuments(parsed.fiscalLines, transferConfig.cfops, transferConfig.branches),
       branches: [...new Set(parsed.fiscalLines.map((line) => line.filial))],
       cfopsSignature: JSON.stringify(transferConfig.cfops),
       canceledExtra: parsed.cancellation.records.filter((record) => !operational.has(record.filial)) });
