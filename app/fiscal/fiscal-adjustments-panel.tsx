@@ -2,22 +2,19 @@
 
 import { useState } from "react";
 import { brl, monthLabel } from "@/lib/dashboard";
-import { fiscalAdjustmentParticipants, simulateFiscalAdjustments, type FiscalAdjustmentBranch } from "@/lib/fiscal-adjustments";
+import { simulateFiscalAdjustments, type FiscalAdjustmentBranch } from "@/lib/fiscal-adjustments";
 
 const money = (cents: number) => brl.format(cents / 100);
 
 export function FiscalAdjustmentsPanel({ month, branches }: { month: string; branches: FiscalAdjustmentBranch[] }) {
   const [simulatedFor, setSimulatedFor] = useState<string | null>(null);
-  const participants = fiscalAdjustmentParticipants(branches);
-  const excluded = branches.filter((branch) => !participants.some((item) => item.code === branch.code));
-  const fingerprint = JSON.stringify([month, participants.map((row) => [row.code, row.entradas, row.saidas, row.resultado])]);
-  const simulation = simulatedFor === fingerprint ? simulateFiscalAdjustments(participants) : null;
+  const fingerprint = JSON.stringify([month, branches.map((row) => [row.code, row.entradas, row.saidas, row.resultado])]);
+  const simulation = simulatedFor === fingerprint ? simulateFiscalAdjustments(branches) : null;
 
   return <div className="space-y-5">
     <section className="surface-card">
       <div className="surface-heading"><div><p className="section-eyebrow">AJUSTES FISCAIS · {monthLabel(month).toUpperCase()}</p><h3>Simulação proporcional de ICMS</h3><p className="toolbox-muted mt-2">A origem é a filial com maior saldo credor. O resultado atual considera saldo anterior, ICMS das entradas e saídas e DIFAL; a meta de pagamento de cada filial é rateada pelo valor contábil das saídas (faturamento).</p></div></div>
       <p className="toolbox-muted mt-3">Este cenário é apenas gerencial: não modifica a Apuração, o SPED, os saldos, as guias ou a Agenda Fiscal. Os valores não confirmam a possibilidade legal de transferência, especialmente entre estados; valide o procedimento com o responsável tributário antes de qualquer lançamento.</p>
-      {excluded.length > 0 && <p className="toolbox-muted mt-3 rounded-xl border border-amber-400/60 p-3">Fora desta simulação por enquanto: {excluded.map((row) => `${row.code} · ${row.name}`).join(", ")}. Essas filiais continuam na Apuração Fiscal original e não entram no total nem nos ajustes simulados.</p>}
       <button type="button" className="primary-button mt-4" onClick={() => setSimulatedFor(fingerprint)}>Simular ajustes fiscais</button>
     </section>
     {simulation?.status === "blocked" && <p className="storage-warning" role="status">{simulation.reason} Nenhum lançamento foi feito.</p>}

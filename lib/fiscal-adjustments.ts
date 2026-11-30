@@ -6,13 +6,6 @@ export type FiscalAdjustmentBranch = {
   resultado: number | null;
 };
 
-// Londrina fica fora somente desta simulação até nova orientação do administrador.
-const PAUSED_BRANCH_CODES = new Set(["0112"]);
-
-export function fiscalAdjustmentParticipants(branches: FiscalAdjustmentBranch[]): FiscalAdjustmentBranch[] {
-  return branches.filter((branch) => !PAUSED_BRANCH_CODES.has(branch.code));
-}
-
 export type FiscalAdjustmentRow = FiscalAdjustmentBranch & {
   resultado: number;
   payableShare: number;
