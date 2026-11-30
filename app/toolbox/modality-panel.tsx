@@ -39,7 +39,7 @@ export function ModalityPanel({ data, branches, fiscalMonths, isOwner }: Props) 
   const filtered = data.alerts.filter((item) =>
     item.month === month && (filial === "all" || item.filial === filial) &&
     (!query || `${item.documento} ${ordersFor(item).join(" ")} ${sellersFor(item).map((seller) => `${seller.code} ${seller.name}`).join(" ")} ${item.cliente} ${item.cfops.join(" ")}`.toLocaleLowerCase("pt-BR").includes(query.trim().toLocaleLowerCase("pt-BR"))));
-  const scripts = useMemo(() => buildModalityScripts(data.alerts, data.sd2.ordersByDocument, branches, month), [data.alerts, data.sd2.ordersByDocument, branches, month]);
+  const scripts = useMemo(() => isOwner ? buildModalityScripts(data.alerts, data.sd2.ordersByDocument, branches, month) : [], [isOwner, data.alerts, data.sd2.ordersByDocument, branches, month]);
   const allScriptsReady = scripts.length > 0 && scripts.every((script) => Boolean(script.text));
 
   async function uploadSd2() {
@@ -125,12 +125,12 @@ export function ModalityPanel({ data, branches, fiscalMonths, isOwner }: Props) 
       {feedback && <p className={`${feedback.ok ? "upload-success" : "upload-error"} mt-4`} role={feedback.ok ? "status" : "alert"}>{feedback.text}</p>}
     </section>
 
-    <section className="surface-card">
+    {isOwner && <section className="surface-card">
       <div className="surface-heading"><div><p className="section-eyebrow">TEXTOS POR FILIAL</p><h3>Solicitação de correção pronta para copiar</h3><p className="toolbox-muted mt-2">Os itens repetidos foram consolidados. O cruzamento usa filial + NF + série para não misturar documentos iguais de filiais diferentes.</p></div><button type="button" className="toolbox-action" disabled={!allScriptsReady} onClick={downloadAll}><Download size={15} /> Baixar todos</button></div>
       {!month || !scripts.length ? <p className="empty-note">Não há erros de modalidade para gerar textos neste mês.</p> : !data.sd2.import && !data.sd2.apiUpdatedAt ? <p className="storage-warning">Consulte os pedidos pela API para liberar os textos.</p> : <div className="modality-script-grid">{scripts.map((script) => <article key={script.filial} className="modality-script-card">
         <div className="modality-script-heading"><div><p className="section-eyebrow">FILIAL {script.filial}</p><h4>{script.branchName}</h4><p>{integer.format(script.documents.length)} nota(s) · {integer.format(script.orders.length)} pedido(s)</p></div>{script.text && <div className="flex flex-wrap gap-2"><button type="button" className="toolbox-action" onClick={() => void copyScript(script.filial, script.text)}>{copied === script.filial ? <Check size={15} /> : <Copy size={15} />}{copied === script.filial ? "Copiado" : "Copiar texto"}</button><button type="button" className="toolbox-action" onClick={() => downloadText(`ERRO_MODALIDADE_${month}_${script.filial}.txt`, script.text)}><Download size={15} /> TXT</button></div>}</div>
         {script.missingDocuments.length ? <p className="storage-warning" role="alert">Pedido não localizado para {script.missingDocuments.join(", ")}. O texto será liberado quando a API ou a SD2 contiver todas as notas desta filial.</p> : <pre className="modality-script-text">{script.text}</pre>}
       </article>)}</div>}
-    </section>
+    </section>}
   </div>;
 }
