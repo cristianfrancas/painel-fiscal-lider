@@ -5,13 +5,13 @@ import { useRouter } from "next/navigation";
 import { Download, LockKeyhole, Search } from "lucide-react";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { canFetchTransferDanfe, reconcileTransfers, transferExclusionKey, type TransferBranch, type TransferResult, type TransferStatus } from "@/lib/transfers";
+import { canFetchTransferDanfe, transferExclusionKey, type TransferBranch, type TransferResult, type TransferStatus } from "@/lib/transfers";
 import type { TransferData, TransferExclusion } from "@/lib/transfer-store";
 import type { InvoiceHeader, InvoiceKind } from "@/lib/invoice-api";
 import { createTransferWorkbook } from "@/lib/transfer-xlsx";
 import type { PDFDocumentLoadingTask, RenderTask } from "pdfjs-dist";
 
-type Props = { data: TransferData; precomputedResults: TransferResult[] | null; allowedBranchCodes: string[] | null; exclusions: TransferExclusion[]; isOwner: boolean; canAccessFiscal: boolean; canAccessToolbox: boolean; canAccessCrm: boolean; canAccessOrderInvoice: boolean; canAccessXml: boolean; userEmail: string; signOutPath: string };
+type Props = { data: TransferData; precomputedResults: TransferResult[]; allowedBranchCodes: string[] | null; exclusions: TransferExclusion[]; isOwner: boolean; canAccessFiscal: boolean; canAccessToolbox: boolean; canAccessCrm: boolean; canAccessOrderInvoice: boolean; canAccessXml: boolean; userEmail: string; signOutPath: string };
 type Filters = { from: string; to: string; origin: string; destination: string; uf: string; nf: string; key: string; cfop: string; status: string; days: string };
 type DanfePreview = { id: string; file: Blob };
 const initialFilters: Filters = { from: "", to: "", origin: "", destination: "", uf: "", nf: "", key: "", cfop: "", status: "", days: "" };
@@ -61,19 +61,17 @@ export function TransfersDashboard({ data, precomputedResults, allowedBranchCode
   const [incomingText, setIncomingText] = useState(data.cfops.incoming.join(", "));
   const [branchForm, setBranchForm] = useState<TransferBranch>({ code: "", cnpj: "", city: "", uf: "", ie: "", active: true });
   useEffect(() => {
-    const timer = window.setInterval(() => { const next = todayBrazil(); setDay((previous) => previous === next ? previous : next); }, 60_000);
+    const timer = window.setInterval(() => { const next = todayBrazil(); if (next !== day) { setDay(next); router.refresh(); } }, 60_000);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [day, router]);
   useEffect(() => {
     if (!data.remainingMonths) return;
     const timer = window.setTimeout(() => router.refresh(), 900);
     return () => window.clearTimeout(timer);
-  }, [data.remainingMonths, data.documents.length, router]);
+  }, [data.remainingMonths, router]);
 
   const branches = useMemo(() => new Map(data.branches.map((branch) => [branch.code, branch])), [data.branches]);
-  const results = useMemo(() => (precomputedResults ?? reconcileTransfers(data.documents, data.branches, data.canceledKeys, data.canceledDocuments, day))
-    .filter((item) => allowedBranchCodes === null || allowedBranchCodes.includes(item.origin)),
-    [data.documents, data.branches, data.canceledKeys, data.canceledDocuments, day, allowedBranchCodes, precomputedResults]);
+  const results = precomputedResults;
   const filtered = useMemo(() => results.filter((item) => {
     const destinationCodes = item.destination?.split(", ") ?? [];
     return (!filters.from || (item.dataEmissao ?? "") >= filters.from) && (!filters.to || (item.dataEmissao ?? "") <= filters.to) &&
@@ -196,6 +194,7 @@ export function TransfersDashboard({ data, precomputedResults, allowedBranchCode
       {data.storageAvailable && <>
         {data.remainingMonths > 0 && <p className="storage-warning" role="status">Carregando histórico: faltam {data.remainingMonths} competência(s). Os indicadores abaixo serão atualizados automaticamente.</p>}
         <p className="toolbox-muted">Base disponível: {data.months.length ? `${data.months.at(-1)} a ${data.months[0]}` : "sem linhas fiscais armazenadas"}. {data.history ? `Histórico isolado: ${data.history.filename}, ${data.history.months.length} mês(es). ` : ""}Entradas não encontradas são classificadas apenas com os dados disponíveis; a SFT mensal continua sendo atualizada no ADM. O valor é a soma do Vlr Contábil dos itens com CFOP de transferência.</p>
+        {data.lastUpdatedAt && <p className="toolbox-muted">Última atualização da SFT de transferências: {new Date(data.lastUpdatedAt).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}. Entradas escrituradas depois desse horário aparecem após a próxima atualização da SFT.</p>}
         {missingBranches.length > 0 && <p className="storage-warning" role="status">Sem linhas da SFT para {coverageMonth}: {missingBranches.map(branchLabel).join("; ")}. A ausência de entrada dessas filiais ainda não pode ser verificada nessa competência.</p>}
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {[ ["Transferências emitidas", totals.all], ["Concluídas", totals.completed], ["Em trânsito", totals.transit], ["Pendentes vencidas", totals.overdue], ["Divergentes", totals.divergent], ["Valor pendente vencido", money(totals.overdueValue)] ].map(([label, value]) => <div className="metric-card" key={label}><p className="metric-label">{label}</p><p className="metric-value">{value}</p></div>)}

@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { getMergedRecords } from "@/lib/data-store";
+import { getTransferCancellationRecords } from "@/lib/data-store";
 import type { FiscalLine } from "@/lib/parse-unified-sft";
 import { mergeTransferDocuments, parseTransferHistory, type HistoryMonth, type TransferHistoryInfo } from "@/lib/transfer-history";
 import {
@@ -11,7 +11,7 @@ import {
 export type TransferData = {
   branches: TransferBranch[]; cfops: TransferCfops; documents: TransferDocument[];
   canceledKeys: string[]; canceledDocuments: string[]; months: string[]; coverage: Record<string, string[]>;
-  remainingMonths: number; storageAvailable: boolean;
+  remainingMonths: number; storageAvailable: boolean; lastUpdatedAt: string | null;
   history: TransferHistoryInfo | null;
 };
 
@@ -141,14 +141,14 @@ async function readMonthTransferLines(month: string, cfops: TransferCfops): Prom
 
 export async function getTransferData(maxBackfillMonths = 2): Promise<TransferData> {
   const config = await getTransferConfig();
-  const empty = { ...config, documents: [], canceledKeys: [], canceledDocuments: [], months: [], coverage: {}, remainingMonths: 0, storageAvailable: false, history: null };
+  const empty = { ...config, documents: [], canceledKeys: [], canceledDocuments: [], months: [], coverage: {}, remainingMonths: 0, storageAvailable: false, lastUpdatedAt: null, history: null };
   if (!config.storageAvailable || !env.DB) return empty;
   try {
     const [sourceMonths, cacheRows, canceledExtra, cancellations, historyMonths, historyImport, excludedRows] = await Promise.all([
       env.DB.prepare("SELECT month FROM fiscal_line_chunks UNION SELECT month FROM transfer_extra_line_chunks ORDER BY month DESC").all<{ month: string }>(),
-      env.DB.prepare("SELECT month, payload FROM transfer_month_docs ORDER BY month DESC").all<{ month: string; payload: string }>(),
+      env.DB.prepare("SELECT month, payload, updated_at AS updatedAt FROM transfer_month_docs ORDER BY month DESC").all<{ month: string; payload: string; updatedAt: string }>(),
       env.DB.prepare("SELECT key, nfe_key AS nfeKey FROM transfer_canceled_documents").all<{ key: string; nfeKey: string }>(),
-      getMergedRecords(),
+      getTransferCancellationRecords(),
       env.DB.prepare("SELECT month, payload FROM transfer_history_months ORDER BY month DESC").all<{ month: string; payload: string }>(),
       env.DB.prepare("SELECT filename, imported_at AS importedAt, source_rows AS sourceRows, transfer_rows AS transferRows, documents, canceled_payload AS canceledPayload FROM transfer_history_import WHERE id = 1")
         .first<Omit<TransferHistoryInfo, "months"> & { canceledPayload: string }>(),
@@ -164,12 +164,15 @@ export async function getTransferData(maxBackfillMonths = 2): Promise<TransferDa
     const history = new Map(historyMonths.results.map((row) => [row.month, JSON.parse(row.payload) as HistoryMonth]));
     const months = [...new Set([...liveMonths, ...history.keys()])].sort().reverse();
     const missing = liveMonths.filter((month) => !cached.has(month));
+    let lastUpdatedAt = cacheRows.results.map((row) => row.updatedAt).sort().at(-1) ?? null;
     for (const month of missing.slice(0, maxBackfillMonths)) {
       const source = await readMonthTransferLines(month, config.cfops);
       const payload = JSON.stringify({ cfops: signature, documents: consolidateTransferDocuments(source.lines, config.cfops), branches: source.branches });
+      const updatedAt = new Date().toISOString();
       await env.DB.prepare("INSERT INTO transfer_month_docs (month, payload, updated_at) VALUES (?, ?, ?) ON CONFLICT(month) DO UPDATE SET payload=excluded.payload, updated_at=excluded.updated_at")
-        .bind(month, payload, new Date().toISOString()).run();
+        .bind(month, payload, updatedAt).run();
       cached.set(month, payload);
+      lastUpdatedAt = updatedAt;
     }
     const canceledKeys = new Set<string>();
     const canceledDocuments = new Set<string>();
@@ -200,6 +203,7 @@ export async function getTransferData(maxBackfillMonths = 2): Promise<TransferDa
       canceledKeys: [...canceledKeys], canceledDocuments: [...canceledDocuments], months,
       coverage: Object.fromEntries(months.map((month) => [month, [...new Set([...(parsedMonths[month].branches ?? []), ...(history.get(month)?.branches ?? [])])].sort()])),
       remainingMonths: Math.max(0, missing.length - maxBackfillMonths), storageAvailable: true,
+      lastUpdatedAt,
       history: historyImport ? { filename: historyImport.filename, importedAt: historyImport.importedAt,
         sourceRows: historyImport.sourceRows, transferRows: historyImport.transferRows, documents: historyImport.documents,
         months: [...history.keys()].sort() } : null,

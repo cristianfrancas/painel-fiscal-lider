@@ -51,6 +51,34 @@ export async function getMergedRecords(): Promise<{
   }
 }
 
+export async function getTransferCancellationRecords(): Promise<{
+  records: Pick<Cancellation, "filial" | "serie" | "documento" | "dataEmissao" | "dataCancelamento" | "chaveNfe">[];
+  storageAvailable: boolean;
+}> {
+  if (!env.DB) return { records: [], storageAvailable: false };
+  try {
+    const [state, uploaded] = await Promise.all([
+      env.DB.prepare("SELECT value FROM site_state WHERE key = 'data_cleared' LIMIT 1").first<{ value: string }>(),
+      env.DB.prepare(`SELECT key,
+        json_extract(payload, '$.filial') AS filial,
+        json_extract(payload, '$.serie') AS serie,
+        json_extract(payload, '$.documento') AS documento,
+        json_extract(payload, '$.dataEmissao') AS dataEmissao,
+        json_extract(payload, '$.dataCancelamento') AS dataCancelamento,
+        json_extract(payload, '$.chaveNfe') AS chaveNfe
+        FROM uploaded_documents`).all<Pick<Cancellation, "filial" | "serie" | "documento" | "dataEmissao" | "dataCancelamento" | "chaveNfe"> & { key: string }>(),
+    ]);
+    const merged = new Map<string, Pick<Cancellation, "filial" | "serie" | "documento" | "dataEmissao" | "dataCancelamento" | "chaveNfe">>(
+      state?.value === "1" ? [] : (seed.records as Cancellation[]).map((record) => [record.chave, record]),
+    );
+    for (const row of uploaded.results) merged.set(row.key, row);
+    return { records: [...merged.values()].filter((record) => Boolean(record.dataCancelamento)), storageAvailable: true };
+  } catch (error) {
+    console.error("Não foi possível ler os cancelamentos das transferências:", error);
+    return { records: [], storageAvailable: false };
+  }
+}
+
 export type CancellationExclusion = {
   key: string;
   record: Pick<Cancellation, "filial" | "nomeFilial" | "documento" | "serie" | "dataCancelamento">;
