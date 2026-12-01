@@ -19,7 +19,7 @@ const bookkeepingLabel = (value: Bookkeeping | null) => {
   if (value.status === "unbooked") return "Não escriturado";
   if (value.status === "review") return "A conferir";
   const day = value.entryDate && /^\d{8}$/.test(value.entryDate) ? `${value.entryDate.slice(6, 8)}/${value.entryDate.slice(4, 6)}/${value.entryDate.slice(0, 4)}` : value.entryDate && /^\d{4}-\d{2}-\d{2}$/.test(value.entryDate) ? date(value.entryDate) : null;
-  const time = value.entryTime?.replace(/^(\d{2})(\d{2})$/, "$1:$2").slice(0, 5);
+  const time = value.entryTime?.replace(/^(\d{2}):?(\d{2})(?::?\d{2})?$/, "$1:$2");
   return day && time ? `Escriturado · ${day} ${time}` : "Escriturado";
 };
 
