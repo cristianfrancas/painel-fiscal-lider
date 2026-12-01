@@ -20,6 +20,18 @@ const cents = (value: string): number | null => {
   const result = Number(whole) * 100 + Number(fraction.padEnd(2, "0"));
   return Number.isSafeInteger(result) ? result : null;
 };
+export type NfseAmounts = { grossAmountCents: number | null; netAmountCents: number | null };
+export function parseNfseAmounts(xml: string): NfseAmounts {
+  const parsed = obj(parser.parse(xml));
+  const nfse = obj(parsed.NFSe ?? parsed.CompNFSe);
+  const inf = obj(nfse.infNFSe ?? at(nfse, "NFSe", "infNFSe"));
+  if (!Object.keys(inf).length) throw new Error("XML da NFS-e sem infNFSe.");
+  return {
+    grossAmountCents: cents(str(at(inf, "valores", "vServPrest", "vServ")
+      ?? at(inf, "DPS", "infDPS", "valores", "vServPrest", "vServ"))),
+    netAmountCents: cents(str(at(inf, "valores", "vLiq"))),
+  };
+}
 const normalizeNsu = (value: unknown): string => {
   const raw = str(value);
   if (!/^\d{1,15}$/.test(raw)) throw new Error("O ADN retornou NSU inválido.");

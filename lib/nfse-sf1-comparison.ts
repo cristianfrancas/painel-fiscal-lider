@@ -2,7 +2,7 @@ import { normalizeNumber } from "./nfe-keys.ts";
 import type { Sf1Header } from "./invoice-api.ts";
 
 export type ReceivedNfseNote = { id: string; invoiceNumber: string | null; supplierCnpj: string | null;
-  issueDate: string | null; amountCents: number | null; canceled: number };
+  issueDate: string | null; grossAmountCents: number | null; netAmountCents: number | null; canceled: number };
 export type NfseComparison = { note: ReceivedNfseNote; status: "booked" | "unbooked" | "review";
   detail: string; sf1: Sf1Header | null };
 
@@ -21,8 +21,8 @@ export function compareNfseWithSf1(notes: ReceivedNfseNote[], headers: Sf1Header
   return notes.filter((note) => !note.canceled).map((note) => {
     const number = normalizeNumber(note.invoiceNumber ?? "");
     const supplier = digits(note.supplierCnpj);
-    if (!number || supplier.length !== 14 || !note.issueDate || note.amountCents === null) return {
-      note, status: "review" as const, sf1: null, detail: "A NFS-e não traz todos os dados necessários para conferir número, prestador, data e valor.",
+    if (!number || supplier.length !== 14 || !note.issueDate) return {
+      note, status: "review" as const, sf1: null, detail: "A NFS-e não traz todos os dados necessários para conferir número, prestador e data.",
     };
     const sameNumberAndSupplier = active.filter((row) => normalizeNumber(row.invoice) === number && digits(row.supplierTaxId) === supplier);
     const sameDate = sameNumberAndSupplier.filter((row) => normalizeSf1Date(row.issueDate) === note.issueDate);
@@ -41,12 +41,20 @@ export function compareNfseWithSf1(notes: ReceivedNfseNote[], headers: Sf1Header
       note, status: "review" as const, sf1: sameDate[0], detail: "Há mais de uma entrada ativa com o mesmo número, prestador e emissão.",
     };
     const sf1 = sameDate[0];
-    if (Math.abs(Math.round(sf1.totalValue * 100) - note.amountCents) > 1) return {
-      note, status: "review" as const, sf1, detail: "Número, prestador e emissão coincidem, mas o valor difere.",
+    const values = [note.grossAmountCents, note.netAmountCents].filter((value): value is number => value !== null);
+    if (!values.length) return {
+      note, status: "review" as const, sf1, detail: "Número, prestador e emissão coincidem, mas o XML não informa valores verificáveis.",
+    };
+    const sf1Cents = Math.round(sf1.totalValue * 100);
+    const matchingAmount = values.find((value) => Math.abs(sf1Cents - value) <= 1);
+    if (matchingAmount === undefined) return {
+      note, status: "review" as const, sf1, detail: "Número, prestador e emissão coincidem, mas o valor da SF1 difere dos valores bruto e líquido da NFS-e.",
     };
     if (sf1.itemCount === 0 || !sf1.classified || sf1.preInvoiceItems > 0) return {
       note, status: "review" as const, sf1, detail: "Entrada localizada na SF1, mas sem itens classificados ou ainda como pré-nota.",
     };
-    return { note, status: "booked" as const, sf1, detail: "Filial, número, CNPJ, emissão e valor coincidem; itens classificados na SF1." };
+    const valueType = note.grossAmountCents !== null && Math.abs(sf1Cents - note.grossAmountCents) <= 1 ? "bruto" : "líquido";
+    return { note, status: "booked" as const, sf1,
+      detail: `Filial, número, CNPJ, emissão e valor ${valueType} coincidem; itens classificados na SF1.` };
   });
 }
