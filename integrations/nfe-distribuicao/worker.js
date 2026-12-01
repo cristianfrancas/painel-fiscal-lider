@@ -33,27 +33,35 @@ async function syncNfse(env, requestedBranch, scheduledGroup) {
       }
       if (!locked.ok) throw new Error(`Painel recusou bloqueio NFS-e: HTTP ${locked.status}`);
       claim = await locked.json();
-      const url = new URL(`/contribuintes/DFe/${claim.lastNsu}`, nfseBase);
-      url.searchParams.set("cnpjConsulta", claim.cnpj);
-      url.searchParams.set("lote", "true");
-      const response = await env.NFE_CERT.fetch(new Request(url, { method: "GET", headers: { Accept: "application/json" } }));
-      if (![200, 404].includes(response.status)) {
-        const body = await response.text();
-        let reason = `ADN HTTP ${response.status}`;
-        try {
-          const details = JSON.parse(body);
-          const first = details.Erros?.[0];
-          if (first) reason += `: ${String(first.Codigo ?? "")} ${String(first.Descricao ?? "")}`.slice(0, 150);
-        } catch { /* Resposta fora do formato esperado; não exibir dados do serviço. */ }
-        throw new Error(reason);
+      let lastNsu = claim.lastNsu;
+      let documents = 0, events = 0, scanned = 0, batches = 0, latestStatus = "";
+      const deadline = Date.now() + 45_000;
+      for (let page = 0; page < 10; page += 1) {
+        const url = new URL(`/contribuintes/DFe/${lastNsu}`, nfseBase);
+        url.searchParams.set("cnpjConsulta", claim.cnpj);
+        url.searchParams.set("lote", "true");
+        const response = await env.NFE_CERT.fetch(new Request(url, { method: "GET", headers: { Accept: "application/json" } }));
+        if (![200, 404].includes(response.status)) {
+          const body = await response.text();
+          let reason = `ADN HTTP ${response.status}`;
+          try {
+            const details = JSON.parse(body);
+            const first = details.Erros?.[0];
+            if (first) reason += `: ${String(first.Codigo ?? "")} ${String(first.Descricao ?? "")}`.slice(0, 150);
+          } catch { /* Resposta fora do formato esperado; não exibir dados do serviço. */ }
+          throw new Error(reason);
+        }
+        const json = await response.json();
+        if (!json || typeof json !== "object" || JSON.stringify(json).length > 11_500_000) throw new Error("Resposta do ADN inválida ou excessiva");
+        const stored = await fetch(endpoint, { method: "POST", headers: { ...headers, "Content-Type": "application/json" },
+          body: JSON.stringify({ branch: claim.branch, requestNsu: lastNsu, lease: claim.lease, httpStatus: response.status, response: json }) });
+        if (!stored.ok) throw new Error(`Painel recusou lote NFS-e: HTTP ${stored.status}: ${(await stored.text()).slice(0, 180)}`);
+        const saved = await stored.json();
+        batches++; documents += saved.documents ?? 0; events += saved.events ?? 0; scanned += saved.scanned ?? 0;
+        latestStatus = saved.status; lastNsu = saved.lastNsu;
+        if (saved.status === "NENHUM_DOCUMENTO_LOCALIZADO" || Date.now() >= deadline) break;
       }
-      const json = await response.json();
-      if (!json || typeof json !== "object" || JSON.stringify(json).length > 11_500_000) throw new Error("Resposta do ADN inválida ou excessiva");
-      const stored = await fetch(endpoint, { method: "POST", headers: { ...headers, "Content-Type": "application/json" },
-        body: JSON.stringify({ branch: claim.branch, requestNsu: claim.lastNsu, lease: claim.lease, httpStatus: response.status, response: json }) });
-      if (!stored.ok) throw new Error(`Painel recusou lote NFS-e: HTTP ${stored.status}: ${(await stored.text()).slice(0, 180)}`);
-      const saved = await stored.json();
-      success++; results.push({ branch: branch.branch, status: saved.status, documents: saved.documents, events: saved.events, nextCheckAt: saved.nextCheckAt });
+      success++; results.push({ branch: branch.branch, status: latestStatus, documents, events, scanned, batches, lastNsu });
     } catch (error) {
       failures++; const message = error instanceof Error ? error.message : "Falha na consulta NFS-e";
       results.push({ branch: branch.branch, status: "error", message });

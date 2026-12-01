@@ -7,7 +7,7 @@ type Note = { id: string; branch: string; accessKey: string; supplierName: strin
   invoiceNumber: string | null; issueDate: string | null; amountCents: number | null; canceled: number; eventCount: number };
 type Cursor = { branch: string; cnpj: string; lastNsu: string; lastCheckedAt: string | null; nextCheckAt: string | null; lastStatus: string | null; lastError: string | null };
 type Run = { branch: string; checkedAt: string; status: string; documentCount: number; message: string | null };
-type Payload = { records: Note[]; hasMore: boolean; summary: { total: number; canceled: number };
+type Payload = { records: Note[]; hasMore: boolean; summary: { total: number; canceled: number }; periodStart: string;
   branches: { code: string; displayName: string; uf: string; cnpj: string }[]; cursors: Cursor[]; runs: Run[];
   owner: boolean; syncConfigured: boolean };
 const money = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
@@ -50,11 +50,13 @@ export function NfseReceivedDashboard() {
     try {
       const response = await fetch("/api/xml-recebidos/nfse/sync", { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ branch: syncBranch }) });
-      const result = await response.json() as { error?: string; results?: { status: string; documents?: number; events?: number; message?: string }[] };
+      const result = await response.json() as { error?: string; results?: { status: string; documents?: number; events?: number; lastNsu?: string; message?: string }[] };
       if (!response.ok) throw new Error(result.error ?? "Não foi possível consultar o ADN.");
       const item = result.results?.[0];
-      setSyncMessage(item?.status === "DOCUMENTOS_LOCALIZADOS" ? `${item.documents ?? 0} NFS-e e ${item.events ?? 0} evento(s) recebidos.`
-        : item?.status === "NENHUM_DOCUMENTO_LOCALIZADO" ? "Consulta concluída: nenhum documento novo."
+      setSyncMessage(item?.status === "DOCUMENTOS_LOCALIZADOS" ? item.documents || item.events
+        ? `${item.documents ?? 0} NFS-e e ${item.events ?? 0} evento(s) do período recebidos.`
+        : `NSU atualizado até ${item.lastNsu ?? "—"}. Nenhuma NFS-e dos últimos dois meses neste lote.`
+        : item?.status === "NENHUM_DOCUMENTO_LOCALIZADO" ? "Consulta concluída: nenhum documento novo no ADN."
         : item?.status === "cooldown" || item?.status === "skipped" ? `Consulta em espera. ${item.message ?? ""}`
         : item?.message ?? "Consulta concluída.");
       await load();
@@ -86,7 +88,7 @@ export function NfseReceivedDashboard() {
       <div><span>Canceladas</span><strong>{integer.format(data?.summary?.canceled ?? 0)}</strong></div>
       <div><span>Última consulta</span><strong className="nfse-date">{latest ? new Date(latest).toLocaleString("pt-BR") : "Ainda não realizada"}</strong></div></div>
     <section className="nfse-card"><h2>Distribuição nacional</h2>
-      <p>O ADN fornece NFS-e em que a filial consta como tomadora. Cada CNPJ tem seu próprio NSU. A disponibilidade depende do compartilhamento da nota pela prefeitura com o ADN.</p>
+      <p>Mostramos notas emitidas desde {date(data?.periodStart ?? null)} e as novas daqui para frente. O ADN exige percorrer os NSUs anteriores para alcançar esse período; notas antigas não entram na lista. Cada filial tem seu próprio NSU.</p>
       {data?.owner && <div className="nfse-sync"><label>Filial<select value={syncBranch} onChange={(event) => setSyncBranch(event.target.value)}>
         {data.branches.map((branch) => <option key={branch.code} value={branch.code}>{branch.code} · {branch.displayName}</option>)}</select></label>
         <button type="button" className="nfse-button" disabled={!data.syncConfigured || syncBusy || Boolean(data.cursors.find((item) => item.branch === syncBranch)?.nextCheckAt && new Date(data.cursors.find((item) => item.branch === syncBranch)!.nextCheckAt!).getTime() > Date.now())}

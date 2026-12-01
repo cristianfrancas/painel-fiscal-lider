@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { parseNfseDistribution } from "@/lib/nfse-distribution";
 import { getTransferConfig } from "@/lib/transfer-store";
+import { nfseRecentStart, selectRecentNfseDocs } from "@/lib/nfse-period";
 
 export const dynamic = "force-dynamic";
 
@@ -80,10 +81,22 @@ export async function POST(request: Request): Promise<Response> {
     if ((cursor?.lastNsu ?? "0") !== String(BigInt(body.requestNsu))) return Response.json({ error: "Cursor NSU alterado." }, { status: 409 });
     const result = await parseNfseDistribution(body.response, branch.cnpj, body.requestNsu);
     const now = new Date(); const timestamp = now.toISOString();
+    const cutoff = nfseRecentStart(now);
+    const recentNotes = result.documents.filter((doc) => doc.kind === "nfse" && doc.issueDate && doc.issueDate >= cutoff);
+    const recentKeys = new Set(recentNotes.map((doc) => doc.accessKey));
+    const eventKeys = [...new Set(result.documents.filter((doc) => doc.kind === "event" && !recentKeys.has(doc.accessKey)).map((doc) => doc.accessKey))];
+    if (eventKeys.length) {
+      const known = await env.DB.prepare(`SELECT access_key AS accessKey FROM received_nfse_documents
+        WHERE branch = ? AND issue_date >= ? AND access_key IN (${eventKeys.map(() => "?").join(",")})`)
+        .bind(branch.code, cutoff, ...eventKeys).all<{ accessKey: string }>();
+      for (const item of known.results) recentKeys.add(item.accessKey);
+    }
+    const kept = selectRecentNfseDocs(result.documents, cutoff, recentKeys);
+    const historicalIgnored = result.documents.length - kept.length;
     const nextCheckAt = result.status === "NENHUM_DOCUMENTO_LOCALIZADO" ? new Date(now.getTime() + 65 * 60_000).toISOString() : null;
     try {
       const statements: D1PreparedStatement[] = [];
-      for (const doc of result.documents) {
+      for (const doc of kept) {
         const documentId = `${branch.code}:${doc.accessKey}`;
         const objectKey = `received-nfse/${branch.cnpj}/${doc.nsu}.xml`;
         await env.BUCKET.put(objectKey, doc.xml, { httpMetadata: { contentType: "application/xml; charset=utf-8" } });
@@ -107,12 +120,13 @@ export async function POST(request: Request): Promise<Response> {
         next_check_at=excluded.next_check_at, last_status=excluded.last_status, last_error=NULL`)
         .bind(branch.cnpj, branch.code, result.lastNsu, timestamp, nextCheckAt, result.status));
       statements.push(env.DB.prepare("INSERT INTO received_nfse_sync_runs (id, branch, cnpj, request_nsu, returned_nsu, status, document_count, checked_at, message) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-        .bind(crypto.randomUUID(), branch.code, branch.cnpj, body.requestNsu, result.lastNsu, result.status, result.documents.length, timestamp,
-          result.ignored ? `${result.ignored} documento(s) de outro tomador ignorado(s).` : null));
+        .bind(crypto.randomUUID(), branch.code, branch.cnpj, body.requestNsu, result.lastNsu, result.status, kept.length, timestamp,
+          historicalIgnored || result.ignored ? `${historicalIgnored} fora do período; ${result.ignored} de outro tomador ignorado(s).` : null));
       for (let start = 0; start < statements.length; start += 100) await env.DB.batch(statements.slice(start, start + 100));
     } catch (error) { throw error; }
-    return Response.json({ status: result.status, documents: result.documents.filter((doc) => doc.kind === "nfse").length,
-      events: result.documents.filter((doc) => doc.kind === "event").length, lastNsu: result.lastNsu, nextCheckAt });
+    return Response.json({ status: result.status, documents: kept.filter((doc) => doc.kind === "nfse").length,
+      events: kept.filter((doc) => doc.kind === "event").length, scanned: result.documents.length,
+      lastNsu: result.lastNsu, nextCheckAt });
   } catch (error) {
     console.error("Falha ao registrar distribuição NFS-e:", error);
     return Response.json({ error: error instanceof Error ? error.message.slice(0, 200) : "Resposta inválida." }, { status: 422 });

@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { getXmlActor } from "@/lib/fiscal-access";
 import { branchAllowed } from "@/lib/portal-access";
+import { nfseRecentStart } from "@/lib/nfse-period";
 
 export const dynamic = "force-dynamic";
 
@@ -9,8 +10,8 @@ export async function GET(request: Request): Promise<Response> {
   if (!actor || !env.DB || !env.BUCKET) return new Response(null, { status: 403 });
   const id = new URL(request.url).searchParams.get("id") ?? "";
   if (!/^\d{4}:\d{50}$/.test(id)) return new Response(null, { status: 400 });
-  const note = await env.DB.prepare("SELECT branch, access_key AS accessKey FROM received_nfse_documents WHERE id = ?")
-    .bind(id).first<{ branch: string; accessKey: string }>();
+  const note = await env.DB.prepare("SELECT branch, access_key AS accessKey FROM received_nfse_documents WHERE id = ? AND issue_date >= ?")
+    .bind(id, nfseRecentStart()).first<{ branch: string; accessKey: string }>();
   if (!note || !branchAllowed(actor.portalAccess, note.branch)) return new Response(null, { status: 404 });
   const objectKey = `received-nfse/danfse/${note.accessKey}.pdf`;
   const cached = await env.BUCKET.get(objectKey);

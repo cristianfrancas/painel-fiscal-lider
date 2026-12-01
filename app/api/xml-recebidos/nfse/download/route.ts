@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { zipSync } from "fflate";
 import { getXmlActor } from "@/lib/fiscal-access";
 import { branchAllowed } from "@/lib/portal-access";
+import { nfseRecentStart } from "@/lib/nfse-period";
 
 export const dynamic = "force-dynamic";
 type FileRow = { id: string; branch: string; accessKey: string; objectKey: string; kind: string; nsu: string };
@@ -10,7 +11,7 @@ const validId = (value: unknown): value is string => typeof value === "string" &
 async function files(ids: string[]): Promise<FileRow[]> {
   const rows = await env.DB!.prepare(`SELECT d.id, d.branch, d.access_key AS accessKey, f.object_key AS objectKey,
     f.kind, f.nsu FROM received_nfse_documents d JOIN received_nfse_files f ON f.document_id = d.id AND f.kind = 'nfse'
-    WHERE d.id IN (${ids.map(() => "?").join(",")}) ORDER BY CAST(f.nsu AS INTEGER) DESC`).bind(...ids).all<FileRow>();
+    WHERE d.issue_date >= ? AND d.id IN (${ids.map(() => "?").join(",")}) ORDER BY CAST(f.nsu AS INTEGER) DESC`).bind(nfseRecentStart(), ...ids).all<FileRow>();
   const latest = new Map<string, FileRow>();
   for (const row of rows.results) if (!latest.has(row.id)) latest.set(row.id, row);
   return [...latest.values()];

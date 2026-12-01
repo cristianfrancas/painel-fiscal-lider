@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { getXmlActor } from "@/lib/fiscal-access";
 import { branchAllowed } from "@/lib/portal-access";
 import { getTransferConfig } from "@/lib/transfer-store";
+import { nfseRecentStart } from "@/lib/nfse-period";
 
 export const dynamic = "force-dynamic";
 
@@ -23,7 +24,8 @@ export async function GET(request: Request): Promise<Response> {
       || (number && !/^\d{1,15}$/.test(number)) || (key && !/^\d{1,50}$/.test(key))
       || (from && !/^20\d{2}-\d{2}-\d{2}$/.test(from)) || (to && !/^20\d{2}-\d{2}-\d{2}$/.test(to))
       || !["", "active", "canceled"].includes(status)) return Response.json({ error: "Filtros inválidos." }, { status: 400 });
-    const where: string[] = []; const binds: (string | number)[] = [];
+    const cutoff = nfseRecentStart();
+    const where: string[] = ["issue_date >= ?"]; const binds: (string | number)[] = [cutoff];
     if (actor.portalAccess.branchCodes !== null) {
       where.push(`branch IN (${actor.portalAccess.branchCodes.map(() => "?").join(",") || "''"})`);
       binds.push(...actor.portalAccess.branchCodes);
@@ -39,7 +41,7 @@ export async function GET(request: Request): Promise<Response> {
     if (from) { where.push("issue_date >= ?"); binds.push(from); }
     if (to) { where.push("issue_date <= ?"); binds.push(to); }
     if (status) { where.push("canceled = ?"); binds.push(status === "canceled" ? 1 : 0); }
-    const scope: string[] = []; const scopeBinds: string[] = [];
+    const scope: string[] = ["issue_date >= ?"]; const scopeBinds: string[] = [cutoff];
     if (actor.portalAccess.branchCodes !== null) {
       scope.push(`branch IN (${actor.portalAccess.branchCodes.map(() => "?").join(",") || "''"})`);
       scopeBinds.push(...actor.portalAccess.branchCodes);
@@ -58,7 +60,7 @@ export async function GET(request: Request): Promise<Response> {
       env.DB.prepare("SELECT branch, checked_at AS checkedAt, status, document_count AS documentCount, message FROM received_nfse_sync_runs ORDER BY checked_at DESC LIMIT 30").all(),
       getTransferConfig(),
     ]);
-    return Response.json({ records: documents.results.slice(0, 50), hasMore: documents.results.length > 50, summary,
+    return Response.json({ records: documents.results.slice(0, 50), hasMore: documents.results.length > 50, summary, periodStart: cutoff,
       branches: config.branches.filter((item) => item.active && branchAllowed(actor.portalAccess, item.code))
         .map(({ code, city, uf, cnpj }) => ({ code, city, uf, cnpj, displayName: code === "0101" ? "Matriz" : city })),
       cursors: cursors.results.filter((item) => branchAllowed(actor.portalAccess, (item as { branch: string }).branch)),
