@@ -14,6 +14,7 @@ const labels: Record<string, string> = {
   nao_localizada: "Não localizada na SF1", cancelada: "Cancelada",
 };
 const isoToday = () => { const now = new Date(); return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`; };
+const isoLast30Days = () => { const day = new Date(); day.setDate(day.getDate() - 30); return `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`; };
 const displayDate = (value: string | null | undefined) => {
   if (!value) return "—";
   const normalized = /^\d{8}$/.test(value) ? `${value.slice(0, 4)}-${value.slice(4, 6)}-${value.slice(6)}` : value.slice(0, 10);
@@ -23,7 +24,7 @@ const displayDate = (value: string | null | undefined) => {
 export function XmlSf1Comparison({ branches, refreshVersion, active }: { branches: Branch[]; refreshVersion: string; active: boolean }) {
   const today = isoToday();
   const [branch, setBranch] = useState("0101");
-  const [from, setFrom] = useState(`${today.slice(0, 7)}-01`);
+  const [from, setFrom] = useState(isoLast30Days);
   const [to, setTo] = useState(today);
   const [result, setResult] = useState<Result | null>(null);
   const [status, setStatus] = useState("");
@@ -80,7 +81,7 @@ export function XmlSf1Comparison({ branches, refreshVersion, active }: { branche
       <label>Emissão até<input type="date" value={to} onChange={(event) => setTo(event.target.value)} required /></label>
       <button type="submit" disabled={busy || !branches.length}>{busy ? "Atualizando conferência..." : "Atualizar conferência"}</button>
     </form>
-    <p className="compare-auto-note">A conferência é carregada ao abrir a página e atualizada após uma nova busca de XML. Os resultados anteriores continuam visíveis durante a atualização.</p>
+    <p className="compare-auto-note">A conferência abre com os últimos 30 dias e é atualizada após uma nova busca de XML. Os resultados anteriores continuam visíveis durante a atualização.</p>
     {error && <p role="alert" className="compare-error">{error}</p>}
     {result && <>
       <p className="compare-meta">Consulta feita em {new Date(result.checkedAt).toLocaleString("pt-BR")} · {result.branch} · {result.xmlCount} NF-e recebidas · {result.sf1Count} registros ativos na SF1{busy ? " · Atualizando..." : ""}</p>
