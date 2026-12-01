@@ -23,6 +23,7 @@ globalThis.fetch = async (input, init = {}) => {
     return Response.json({ ok: true });
   }
   if (init.method === "POST") {
+    if (url.pathname === "/api/xml-recebidos/collector/escrituracao") return Response.json({ months: [], errors: [] });
     if (url.pathname === "/api/xml-recebidos/collector/ciencia") {
       calls.push(`ciencia:${JSON.parse(init.body).branch}`);
       return Response.json({ processed: 0, accepted: 0, rejected: 0, hasMore: false });

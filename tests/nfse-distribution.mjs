@@ -1,0 +1,21 @@
+import assert from "node:assert/strict";
+import { gzipSync } from "fflate";
+import { parseNfseDistribution } from "../lib/nfse-distribution.ts";
+
+const cnpj = "21615084000148";
+const key = "1234567890".repeat(5);
+const xml = `<NFSe><infNFSe><nNFSe>123</nNFSe><dhProc>2026-11-28T10:00:00-03:00</dhProc><emit><CNPJ>12345678000195</CNPJ><xNome>Prestador</xNome></emit><DPS><infDPS><dhEmi>2026-11-27T10:00:00-03:00</dhEmi><toma><CNPJ>${cnpj}</CNPJ></toma></infDPS></DPS><valores><vLiq>142.35</vLiq></valores></infNFSe></NFSe>`;
+const archive = (value) => Buffer.from(gzipSync(new TextEncoder().encode(value))).toString("base64");
+const batch = (items, status = "DOCUMENTOS_LOCALIZADOS") => ({ StatusProcessamento: status, TipoAmbiente: "PRODUCAO", LoteDFe: items });
+const note = { NSU: 1, ChaveAcesso: key, TipoDocumento: "NFSE", ArquivoXml: archive(xml) };
+const event = { NSU: 2, ChaveAcesso: key, TipoDocumento: "EVENTO", TipoEvento: "101101", ArquivoXml: archive("<evento><infEvento><e101101><xDesc>Cancelamento de NFS-e</xDesc></e101101></infEvento></evento>") };
+const parsed = await parseNfseDistribution(batch([note, event]), cnpj, "0");
+assert.equal(parsed.lastNsu, "2");
+assert.equal(parsed.documents[0].invoiceNumber, "123");
+assert.equal(parsed.documents[0].issueDate, "2026-11-27");
+assert.equal(parsed.documents[0].amountCents, 14235);
+assert.equal(parsed.documents[1].canceled, true);
+assert.equal((await parseNfseDistribution(batch([], "NENHUM_DOCUMENTO_LOCALIZADO"), cnpj, "0")).documents.length, 0);
+await assert.rejects(() => parseNfseDistribution(batch([note]), cnpj, "1"), /Sequência de NSU/);
+await assert.rejects(() => parseNfseDistribution(batch([note], "REJEICAO"), cnpj, "0"), /recusou/);
+console.log("Distribuição NFS-e: NSU, tomador, valores, cancelamento e recusas conferidos.");

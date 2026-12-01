@@ -447,3 +447,57 @@ export const receivedXmlSyncRuns = sqliteTable("received_xml_sync_runs", {
   checkedAt: text("checked_at").notNull(),
   message: text("message"),
 }, (table) => [index("idx_received_xml_runs_checked").on(table.checkedAt)]);
+
+// A distribuição nacional de NFS-e tem um NSU próprio por CNPJ; nunca usa
+// os cursores ou os arquivos da distribuição de NF-e da SEFAZ.
+export const receivedNfseDocuments = sqliteTable("received_nfse_documents", {
+  id: text("id").primaryKey(),
+  branch: text("branch").notNull(),
+  recipientCnpj: text("recipient_cnpj").notNull(),
+  accessKey: text("access_key").notNull(),
+  supplierName: text("supplier_name"),
+  supplierCnpj: text("supplier_cnpj"),
+  invoiceNumber: text("invoice_number"),
+  issueDate: text("issue_date"),
+  amountCents: integer("amount_cents"),
+  canceled: integer("canceled").notNull().default(0),
+  firstSeenAt: text("first_seen_at").notNull(),
+  lastSeenAt: text("last_seen_at").notNull(),
+}, (table) => [
+  index("idx_received_nfse_branch_date").on(table.branch, table.issueDate),
+  index("idx_received_nfse_supplier").on(table.supplierCnpj),
+  index("idx_received_nfse_number").on(table.invoiceNumber),
+]);
+
+export const receivedNfseFiles = sqliteTable("received_nfse_files", {
+  id: text("id").primaryKey(),
+  documentId: text("document_id").notNull(),
+  branch: text("branch").notNull(),
+  nsu: text("nsu").notNull(),
+  kind: text("kind").notNull(),
+  eventType: text("event_type"),
+  objectKey: text("object_key").notNull(),
+  receivedAt: text("received_at").notNull(),
+}, (table) => [index("idx_received_nfse_files_doc").on(table.documentId, table.kind)]);
+
+export const receivedNfseCursors = sqliteTable("received_nfse_cursors", {
+  cnpj: text("cnpj").primaryKey(),
+  branch: text("branch").notNull(),
+  lastNsu: text("last_nsu").notNull().default("0"),
+  lastCheckedAt: text("last_checked_at"),
+  nextCheckAt: text("next_check_at"),
+  lastStatus: text("last_status"),
+  lastError: text("last_error"),
+});
+
+export const receivedNfseSyncRuns = sqliteTable("received_nfse_sync_runs", {
+  id: text("id").primaryKey(),
+  branch: text("branch").notNull(),
+  cnpj: text("cnpj").notNull(),
+  requestNsu: text("request_nsu").notNull(),
+  returnedNsu: text("returned_nsu"),
+  status: text("status").notNull(),
+  documentCount: integer("document_count").notNull(),
+  checkedAt: text("checked_at").notNull(),
+  message: text("message"),
+}, (table) => [index("idx_received_nfse_runs_checked").on(table.checkedAt)]);

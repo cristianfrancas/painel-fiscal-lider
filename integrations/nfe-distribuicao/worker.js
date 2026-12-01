@@ -3,6 +3,79 @@
 import { sendManifest } from "./manifest.js";
 const sefazUrl = "https://www1.nfe.fazenda.gov.br/NFeDistribuicaoDFe/NFeDistribuicaoDFe.asmx";
 const soapAction = "http://www.portalfiscal.inf.br/nfe/wsdl/NFeDistribuicaoDFe/nfeDistDFeInteresse";
+const nfseBase = "https://adn.nfse.gov.br";
+
+async function syncNfse(env, requestedBranch, scheduledGroup) {
+  if (!env.NFE_CERT || !env.COLLECTOR_TOKEN || !env.PANEL_URL) throw new Error("NFS-e sem certificado, token ou URL do painel");
+  const base = new URL(env.PANEL_URL);
+  if (base.protocol !== "https:") throw new Error("O painel deve usar HTTPS");
+  const endpoint = new URL("/api/xml-recebidos/nfse/collector", base);
+  const headers = { Authorization: `Bearer ${env.COLLECTOR_TOKEN}` };
+  const state = await fetch(endpoint, { headers });
+  if (!state.ok) throw new Error(`Painel recusou cursores NFS-e: HTTP ${state.status}`);
+  const { branches } = await state.json();
+  if (!Array.isArray(branches) || branches.length > 30) throw new Error("Cadastro NFS-e inválido");
+  const selected = requestedBranch ? branches.filter((item) => item.branch === requestedBranch)
+    : env.TEST_BRANCH ? branches.filter((item) => item.branch === env.TEST_BRANCH)
+    : [...branches].sort((a, b) => a.branch.localeCompare(b.branch)).filter((_, index) => index % 2 === scheduledGroup);
+  if (requestedBranch && selected.length !== 1) throw new Error("Filial NFS-e não encontrada no painel");
+  let success = 0, skipped = 0, failures = 0;
+  const results = [];
+  for (const branch of selected) {
+    if (branch.nextCheckAt && new Date(branch.nextCheckAt).getTime() > Date.now()) {
+      skipped++; results.push({ branch: branch.branch, status: "cooldown", nextCheckAt: branch.nextCheckAt }); continue;
+    }
+    let claim;
+    try {
+      const locked = await fetch(endpoint, { method: "PUT", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify({ branch: branch.branch }) });
+      if (locked.status === 409 || locked.status === 429) {
+        skipped++; results.push({ branch: branch.branch, status: "skipped", message: (await locked.json()).error }); continue;
+      }
+      if (!locked.ok) throw new Error(`Painel recusou bloqueio NFS-e: HTTP ${locked.status}`);
+      claim = await locked.json();
+      const url = new URL(`/contribuintes/DFe/${claim.lastNsu}`, nfseBase);
+      url.searchParams.set("cnpjConsulta", claim.cnpj);
+      url.searchParams.set("lote", "true");
+      const response = await env.NFE_CERT.fetch(new Request(url, { method: "GET", headers: { Accept: "application/json" } }));
+      if (![200, 404].includes(response.status)) {
+        const body = await response.text();
+        let reason = `ADN HTTP ${response.status}`;
+        try {
+          const details = JSON.parse(body);
+          const first = details.Erros?.[0];
+          if (first) reason += `: ${String(first.Codigo ?? "")} ${String(first.Descricao ?? "")}`.slice(0, 150);
+        } catch { /* Resposta fora do formato esperado; não exibir dados do serviço. */ }
+        throw new Error(reason);
+      }
+      const json = await response.json();
+      if (!json || typeof json !== "object" || JSON.stringify(json).length > 11_500_000) throw new Error("Resposta do ADN inválida ou excessiva");
+      const stored = await fetch(endpoint, { method: "POST", headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ branch: claim.branch, requestNsu: claim.lastNsu, lease: claim.lease, httpStatus: response.status, response: json }) });
+      if (!stored.ok) throw new Error(`Painel recusou lote NFS-e: HTTP ${stored.status}: ${(await stored.text()).slice(0, 180)}`);
+      const saved = await stored.json();
+      success++; results.push({ branch: branch.branch, status: saved.status, documents: saved.documents, events: saved.events, nextCheckAt: saved.nextCheckAt });
+    } catch (error) {
+      failures++; const message = error instanceof Error ? error.message : "Falha na consulta NFS-e";
+      results.push({ branch: branch.branch, status: "error", message });
+      console.error(`NFS-e ${branch.branch}:`, error);
+    } finally {
+      if (claim?.lease) await fetch(endpoint, { method: "DELETE", headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ cnpj: claim.cnpj, lease: claim.lease }) }).catch((error) => console.error(`Falha ao liberar consulta NFS-e ${branch.branch}:`, error));
+    }
+  }
+  console.log(`Distribuição NFS-e: ${success} filiais consultadas, ${skipped} aguardando, ${failures} falhas`);
+  return { success, skipped, failures, results };
+}
+
+async function danfse(env, accessKey) {
+  if (!env.NFE_CERT || !/^\d{50}$/.test(accessKey)) throw new Error("Certificado ou chave NFS-e inválida");
+  const target = new URL(`/danfse/danfse/${accessKey}`, nfseBase);
+  const response = await env.NFE_CERT.fetch(new Request(target, { method: "GET", headers: { Accept: "application/pdf" } }));
+  if (!response.ok) throw new Error(`ADN não disponibilizou o DANFSe (HTTP ${response.status})`);
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  if (bytes.length < 5 || bytes.length > 8_000_000 || new TextDecoder().decode(bytes.slice(0, 5)) !== "%PDF-") throw new Error("ADN retornou DANFSe inválido");
+  return new Response(bytes, { headers: { "Content-Type": "application/pdf", "Cache-Control": "no-store" } });
+}
 
 function envelope(cnpj, nsu) {
   if (!/^\d{14}$/.test(cnpj) || !/^\d{15}$/.test(nsu)) throw new Error("CNPJ ou NSU inválido");
@@ -167,16 +240,29 @@ async function syncModalities(env, scheduledTime) {
 export default {
   async scheduled(event, env) {
     if (event.cron === "15 10-21 * * *") await syncModalities(env, event.scheduledTime);
-    else if (event.cron === "45 * * * *") { await sync(env, undefined, 0); await refreshBookkeeping(env, 0); }
-    else if (event.cron === "50 * * * *") { await sync(env, undefined, 1); await refreshBookkeeping(env, 1); }
+    else if (event.cron === "45 * * * *" || event.cron === "50 * * * *") {
+      const group = event.cron === "45 * * * *" ? 0 : 1;
+      const jobs = await Promise.allSettled([(async () => { await sync(env, undefined, group); await refreshBookkeeping(env, group); })(),
+        ...(env.NFSE_AUTOSYNC === "1" ? [syncNfse(env, undefined, group)] : [])]);
+      for (const result of jobs) if (result.status === "rejected") console.error("Rotina horária XML:", result.reason);
+    }
     else if (event.cron === "0 10 * * *") await autoCiencia(env, 0);
     else if (event.cron === "2 10 * * *") await autoCiencia(env, 1);
   },
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (request.method !== "POST" || !["/manual-sync", "/manifest"].includes(url.pathname)) return new Response("Não encontrado.", { status: 404 });
+    if (request.method !== "POST" || !["/manual-sync", "/manifest", "/nfse/manual-sync", "/nfse/danfse"].includes(url.pathname)) return new Response("Não encontrado.", { status: 404 });
     if (!env.COLLECTOR_TOKEN || request.headers.get("authorization") !== `Bearer ${env.COLLECTOR_TOKEN}`) return new Response(null, { status: 401 });
     const body = await request.json().catch(() => null);
+    if (url.pathname === "/nfse/danfse") {
+      try { return await danfse(env, body?.accessKey); }
+      catch (error) { return Response.json({ error: error instanceof Error ? error.message : "DANFSe indisponível" }, { status: 502 }); }
+    }
+    if (url.pathname === "/nfse/manual-sync") {
+      if (!body || typeof body.branch !== "string" || !/^\d{4}$/.test(body.branch)) return new Response(null, { status: 400 });
+      try { return Response.json(await syncNfse(env, body.branch), { headers: { "Cache-Control": "no-store" } }); }
+      catch (error) { return Response.json({ error: error instanceof Error ? error.message : "Falha na consulta NFS-e" }, { status: 502 }); }
+    }
     if (url.pathname === "/manifest") {
       if (!Array.isArray(body?.documents) || body.documents.length < 1 || body.documents.length > 20 || body.documents.some((doc) => !/^\d{44}$/.test(doc?.accessKey) || !/^\d{14}$/.test(doc?.cnpj))) return new Response(null, { status: 400 });
       try { return Response.json({ results: await sendManifest(env, body.documents) }, { headers: { "Cache-Control": "no-store" } }); }
