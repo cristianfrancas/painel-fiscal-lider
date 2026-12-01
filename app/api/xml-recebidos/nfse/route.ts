@@ -38,7 +38,10 @@ export async function GET(request: Request): Promise<Response> {
       binds.push(`%${name}%`); if (cnpj) binds.push(`%${cnpj}%`);
     }
     if (number) { where.push("invoice_number = ?"); binds.push(String(BigInt(number))); }
-    if (key) { where.push("access_key LIKE ?"); binds.push(`${key}%`); }
+    if (key) {
+      where.push(key.length === 50 ? "access_key = ?" : "access_key LIKE ?");
+      binds.push(key.length === 50 ? key : `${key}%`);
+    }
     if (from) { where.push("issue_date >= ?"); binds.push(from); }
     if (to) { where.push("issue_date <= ?"); binds.push(to); }
     if (status) { where.push("canceled = ?"); binds.push(status === "canceled" ? 1 : 0); }
