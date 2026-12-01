@@ -5,32 +5,50 @@ import { nfseRecentStart } from "@/lib/nfse-period";
 
 export const dynamic = "force-dynamic";
 
+type FileRow = { branch: string; accessKey: string; objectKey: string };
+
 export async function GET(request: Request): Promise<Response> {
   const actor = await getXmlActor();
-  if (!actor || !env.DB || !env.BUCKET) return new Response(null, { status: 403 });
-  const id = new URL(request.url).searchParams.get("id") ?? "";
+  if (!actor) return new Response(null, { status: 403 });
+  if (!env.DB || !env.BUCKET) return Response.json({ error: "Armazenamento indisponível." }, { status: 503 });
+  const query = new URL(request.url).searchParams;
+  const id = query.get("id") ?? "";
   if (!/^\d{4}:\d{50}$/.test(id)) return new Response(null, { status: 400 });
-  const note = await env.DB.prepare("SELECT branch, access_key AS accessKey FROM received_nfse_documents WHERE id = ? AND issue_date >= ?")
-    .bind(id, nfseRecentStart()).first<{ branch: string; accessKey: string }>();
+  const note = await env.DB.prepare(`SELECT d.branch, d.access_key AS accessKey, f.object_key AS objectKey
+    FROM received_nfse_documents d JOIN received_nfse_files f ON f.document_id = d.id AND f.kind = 'nfse'
+    WHERE d.id = ? AND d.issue_date >= ? ORDER BY CAST(f.nsu AS INTEGER) DESC LIMIT 1`)
+    .bind(id, nfseRecentStart()).first<FileRow>();
   if (!note || !branchAllowed(actor.portalAccess, note.branch)) return new Response(null, { status: 404 });
-  const objectKey = `received-nfse/danfse/${note.accessKey}.pdf`;
-  const cached = await env.BUCKET.get(objectKey);
-  if (cached) return new Response(cached.body, { headers: { "Content-Type": "application/pdf",
-    "Content-Disposition": `inline; filename="${note.branch}_${note.accessKey}_DANFSe.pdf"`, "Cache-Control": "private, max-age=3600" } });
-  if (!env.XML_WORKER_URL || !env.XML_COLLECTOR_TOKEN) return Response.json({ error: "DANFSe ainda não configurado." }, { status: 503 });
-  try {
-    const target = new URL("/nfse/danfse", env.XML_WORKER_URL);
-    if (target.protocol !== "https:") throw new Error("Conector sem HTTPS.");
-    const response = await fetch(target, { method: "POST", headers: { Authorization: `Bearer ${env.XML_COLLECTOR_TOKEN}`,
-      "Content-Type": "application/json" }, body: JSON.stringify({ accessKey: note.accessKey }), signal: AbortSignal.timeout(60_000) });
-    if (!response.ok) return Response.json({ error: "O ADN ainda não disponibilizou o DANFSe desta nota." }, { status: 502 });
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    if (bytes.length < 5 || bytes.length > 8_000_000 || new TextDecoder().decode(bytes.slice(0, 5)) !== "%PDF-") throw new Error("PDF inválido.");
-    await env.BUCKET.put(objectKey, bytes, { httpMetadata: { contentType: "application/pdf" } });
-    return new Response(bytes, { headers: { "Content-Type": "application/pdf",
-      "Content-Disposition": `inline; filename="${note.branch}_${note.accessKey}_DANFSe.pdf"`, "Cache-Control": "private, max-age=3600" } });
-  } catch (error) {
-    console.error("Falha ao consultar DANFSe:", error);
-    return Response.json({ error: "Não foi possível obter o DANFSe agora." }, { status: 502 });
+  const cachedKey = `received-nfse/danfse/${note.accessKey}.pdf`;
+  let pdf = await env.BUCKET.get(cachedKey);
+  if (!pdf) {
+    const apiKey = env.MEUDANFE_API_KEY?.trim();
+    if (!apiKey) return Response.json({ error: "A conversão para DANFSe não está configurada." }, { status: 503 });
+    const xml = await env.BUCKET.get(note.objectKey);
+    if (!xml) return Response.json({ error: "XML da NFS-e não encontrado." }, { status: 404 });
+    if (xml.size > 5_000_000) return Response.json({ error: "XML grande demais para conversão." }, { status: 413 });
+    try {
+      const response = await fetch("https://api.meudanfe.com.br/v2/fd/convert/xml-to-da", {
+        method: "POST", headers: { "Api-Key": apiKey, Accept: "application/json", "Content-Type": "text/plain; charset=utf-8" },
+        body: await xml.text(), redirect: "manual", signal: AbortSignal.timeout(30_000),
+      });
+      if (!response.ok) throw new Error(`Meu Danfe respondeu HTTP ${response.status}.`);
+      const result = await response.json() as { data?: unknown; format?: unknown; type?: unknown };
+      if (result.format !== "BASE64" || result.type !== "NFSE" || typeof result.data !== "string" ||
+        result.data.length > 14_000_000 || !/^[A-Za-z0-9+/=]+$/.test(result.data)) throw new Error("Resposta de conversão inválida.");
+      const bytes = Uint8Array.from(atob(result.data), (character) => character.charCodeAt(0));
+      if (bytes.byteLength > 10_000_000 || new TextDecoder().decode(bytes.slice(0, 5)) !== "%PDF-") throw new Error("PDF devolvido é inválido.");
+      await env.BUCKET.put(cachedKey, bytes, { httpMetadata: { contentType: "application/pdf" } });
+      pdf = await env.BUCKET.get(cachedKey);
+    } catch (error) {
+      console.error("Falha ao converter XML de NFS-e em DANFSe:", error);
+      return Response.json({ error: error instanceof Error && error.message.startsWith("Meu Danfe respondeu HTTP ")
+        ? error.message : "Não foi possível gerar o DANFSe agora." }, { status: 502 });
+    }
   }
+  if (!pdf) return Response.json({ error: "Não foi possível abrir o DANFSe gerado." }, { status: 502 });
+  const disposition = query.get("download") === "1" ? "attachment" : "inline";
+  return new Response(pdf.body, { headers: { "Content-Type": "application/pdf",
+    "Content-Disposition": `${disposition}; filename="DANFSe_${note.accessKey}.pdf"`,
+    "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" } });
 }

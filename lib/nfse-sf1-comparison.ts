@@ -1,0 +1,44 @@
+import { normalizeNumber } from "./nfe-keys.ts";
+import type { Sf1Header } from "./invoice-api.ts";
+
+export type ReceivedNfseNote = { id: string; invoiceNumber: string | null; supplierCnpj: string | null;
+  issueDate: string | null; amountCents: number | null; canceled: number };
+export type NfseComparison = { note: ReceivedNfseNote; status: "booked" | "unbooked" | "review";
+  detail: string; sf1: Sf1Header | null };
+
+const digits = (value: string | null | undefined) => (value ?? "").replace(/\D/g, "");
+
+export function compareNfseWithSf1(notes: ReceivedNfseNote[], headers: Sf1Header[]): NfseComparison[] {
+  const active = headers.filter((row) => !row.deleted);
+  return notes.filter((note) => !note.canceled).map((note) => {
+    const number = normalizeNumber(note.invoiceNumber ?? "");
+    const supplier = digits(note.supplierCnpj);
+    if (!number || supplier.length !== 14 || !note.issueDate || note.amountCents === null) return {
+      note, status: "review" as const, sf1: null, detail: "A NFS-e não traz todos os dados necessários para conferir número, prestador, data e valor.",
+    };
+    const sameNumberAndSupplier = active.filter((row) => normalizeNumber(row.invoice) === number && digits(row.supplierTaxId) === supplier);
+    const sameDate = sameNumberAndSupplier.filter((row) => row.issueDate?.slice(0, 10) === note.issueDate);
+    const missingSupplier = active.find((row) => normalizeNumber(row.invoice) === number &&
+      row.issueDate?.slice(0, 10) === note.issueDate && !digits(row.supplierTaxId));
+    if (!sameDate.length && sameNumberAndSupplier.length) return {
+      note, status: "review" as const, sf1: sameNumberAndSupplier[0], detail: "Número e CNPJ coincidem, mas a emissão na SF1 é diferente.",
+    };
+    if (!sameDate.length && missingSupplier) return {
+      note, status: "review" as const, sf1: missingSupplier, detail: "Número e emissão coincidem, mas a SF1 não informa o CNPJ do prestador.",
+    };
+    if (!sameDate.length) return {
+      note, status: "unbooked" as const, sf1: null, detail: "NFS-e não localizada na SF1 ativa da filial no período de emissão.",
+    };
+    if (sameDate.length > 1) return {
+      note, status: "review" as const, sf1: sameDate[0], detail: "Há mais de uma entrada ativa com o mesmo número, prestador e emissão.",
+    };
+    const sf1 = sameDate[0];
+    if (Math.abs(Math.round(sf1.totalValue * 100) - note.amountCents) > 1) return {
+      note, status: "review" as const, sf1, detail: "Número, prestador e emissão coincidem, mas o valor difere.",
+    };
+    if (sf1.itemCount === 0 || !sf1.classified || sf1.preInvoiceItems > 0) return {
+      note, status: "review" as const, sf1, detail: "Entrada localizada na SF1, mas sem itens classificados ou ainda como pré-nota.",
+    };
+    return { note, status: "booked" as const, sf1, detail: "Filial, número, CNPJ, emissão e valor coincidem; itens classificados na SF1." };
+  });
+}

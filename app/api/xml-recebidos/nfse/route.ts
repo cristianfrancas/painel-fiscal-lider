@@ -19,11 +19,12 @@ export async function GET(request: Request): Promise<Response> {
     const from = (query.get("from") ?? "").trim();
     const to = (query.get("to") ?? "").trim();
     const status = (query.get("status") ?? "").trim();
+    const bookkeeping = (query.get("bookkeeping") ?? "").trim();
     const page = Math.max(1, Math.min(2000, Number(query.get("page") ?? 1) || 1));
     if ((branch && (!/^\d{4}$/.test(branch) || !branchAllowed(actor.portalAccess, branch))) || supplier.length > 100
       || (number && !/^\d{1,15}$/.test(number)) || (key && !/^\d{1,50}$/.test(key))
       || (from && !/^20\d{2}-\d{2}-\d{2}$/.test(from)) || (to && !/^20\d{2}-\d{2}-\d{2}$/.test(to))
-      || !["", "active", "canceled"].includes(status)) return Response.json({ error: "Filtros inválidos." }, { status: 400 });
+      || !["", "active", "canceled"].includes(status) || !["", "booked", "unbooked", "review", "pending"].includes(bookkeeping)) return Response.json({ error: "Filtros inválidos." }, { status: 400 });
     const cutoff = nfseRecentStart();
     const where: string[] = ["issue_date >= ?"]; const binds: (string | number)[] = [cutoff];
     if (actor.portalAccess.branchCodes !== null) {
@@ -41,21 +42,32 @@ export async function GET(request: Request): Promise<Response> {
     if (from) { where.push("issue_date >= ?"); binds.push(from); }
     if (to) { where.push("issue_date <= ?"); binds.push(to); }
     if (status) { where.push("canceled = ?"); binds.push(status === "canceled" ? 1 : 0); }
+    if (bookkeeping) {
+      where.push("canceled = 0");
+      where.push(bookkeeping === "pending" ? "b.value IS NULL" : "json_extract(b.value, '$.status') = ?");
+      if (bookkeeping !== "pending") binds.push(bookkeeping);
+    }
     const scope: string[] = ["issue_date >= ?"]; const scopeBinds: string[] = [cutoff];
     if (actor.portalAccess.branchCodes !== null) {
       scope.push(`branch IN (${actor.portalAccess.branchCodes.map(() => "?").join(",") || "''"})`);
       scopeBinds.push(...actor.portalAccess.branchCodes);
     }
     const [documents, summary, cursors, runs, config] = await Promise.all([
-      env.DB.prepare(`SELECT id, branch, access_key AS accessKey, supplier_name AS supplierName,
+      env.DB.prepare(`SELECT received_nfse_documents.id, branch, access_key AS accessKey, supplier_name AS supplierName,
         supplier_cnpj AS supplierCnpj, invoice_number AS invoiceNumber, issue_date AS issueDate,
-        amount_cents AS amountCents, canceled, first_seen_at AS firstSeenAt,
+        amount_cents AS amountCents, canceled, first_seen_at AS firstSeenAt, b.value AS bookkeeping,
         (SELECT COUNT(*) FROM received_nfse_files WHERE document_id = received_nfse_documents.id AND kind = 'event') AS eventCount
-        FROM received_nfse_documents ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+        FROM received_nfse_documents LEFT JOIN site_state AS b ON b.key = 'nfse_sf1:' || received_nfse_documents.id
+        ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
         ORDER BY COALESCE(issue_date, first_seen_at) DESC, id DESC LIMIT 51 OFFSET ?`)
         .bind(...binds, (page - 1) * 50).all(),
-      env.DB.prepare(`SELECT COUNT(*) AS total, COALESCE(SUM(canceled), 0) AS canceled
-        FROM received_nfse_documents ${scope.length ? `WHERE ${scope.join(" AND ")}` : ""}`).bind(...scopeBinds).first(),
+      env.DB.prepare(`SELECT COUNT(*) AS total, COALESCE(SUM(canceled), 0) AS canceled, MAX(issue_date) AS latestIssueDate,
+        COALESCE(SUM(CASE WHEN canceled = 0 AND json_extract(b.value, '$.status') = 'booked' THEN 1 ELSE 0 END), 0) AS booked,
+        COALESCE(SUM(CASE WHEN canceled = 0 AND json_extract(b.value, '$.status') = 'unbooked' THEN 1 ELSE 0 END), 0) AS unbooked,
+        COALESCE(SUM(CASE WHEN canceled = 0 AND json_extract(b.value, '$.status') = 'review' THEN 1 ELSE 0 END), 0) AS review,
+        COALESCE(SUM(CASE WHEN canceled = 0 AND b.value IS NULL THEN 1 ELSE 0 END), 0) AS pending
+        FROM received_nfse_documents LEFT JOIN site_state AS b ON b.key = 'nfse_sf1:' || received_nfse_documents.id
+        ${scope.length ? `WHERE ${scope.join(" AND ")}` : ""}`).bind(...scopeBinds).first(),
       env.DB.prepare("SELECT branch, cnpj, last_nsu AS lastNsu, last_checked_at AS lastCheckedAt, next_check_at AS nextCheckAt, last_status AS lastStatus, last_error AS lastError FROM received_nfse_cursors ORDER BY branch").all(),
       env.DB.prepare("SELECT branch, checked_at AS checkedAt, status, document_count AS documentCount, message FROM received_nfse_sync_runs ORDER BY checked_at DESC LIMIT 30").all(),
       getTransferConfig(),

@@ -36,7 +36,7 @@ async function syncNfse(env, requestedBranch, scheduledGroup) {
       let lastNsu = claim.lastNsu;
       let documents = 0, events = 0, scanned = 0, batches = 0, latestStatus = "";
       const deadline = Date.now() + 45_000;
-      for (let page = 0; page < 10; page += 1) {
+      for (let page = 0; page < 60; page += 1) {
         const url = new URL(`/contribuintes/DFe/${lastNsu}`, nfseBase);
         url.searchParams.set("cnpjConsulta", claim.cnpj);
         url.searchParams.set("lote", "true");
@@ -73,16 +73,6 @@ async function syncNfse(env, requestedBranch, scheduledGroup) {
   }
   console.log(`Distribuição NFS-e: ${success} filiais consultadas, ${skipped} aguardando, ${failures} falhas`);
   return { success, skipped, failures, results };
-}
-
-async function danfse(env, accessKey) {
-  if (!env.NFE_CERT || !/^\d{50}$/.test(accessKey)) throw new Error("Certificado ou chave NFS-e inválida");
-  const target = new URL(`/danfse/danfse/${accessKey}`, nfseBase);
-  const response = await env.NFE_CERT.fetch(new Request(target, { method: "GET", headers: { Accept: "application/pdf" } }));
-  if (!response.ok) throw new Error(`ADN não disponibilizou o DANFSe (HTTP ${response.status})`);
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  if (bytes.length < 5 || bytes.length > 8_000_000 || new TextDecoder().decode(bytes.slice(0, 5)) !== "%PDF-") throw new Error("ADN retornou DANFSe inválido");
-  return new Response(bytes, { headers: { "Content-Type": "application/pdf", "Cache-Control": "no-store" } });
 }
 
 function envelope(cnpj, nsu) {
@@ -191,7 +181,7 @@ async function autoCiencia(env, scheduledGroup) {
   console.log(`Ciência automática: ${accepted} registradas, ${rejected} recusadas, ${failures} falhas nas filiais do grupo ${scheduledGroup}`);
 }
 
-async function refreshBookkeeping(env, scheduledGroup) {
+async function refreshBookkeeping(env, scheduledGroup, kind = "nfe") {
   if (!env.COLLECTOR_TOKEN || !env.PANEL_URL) throw new Error("Conferência XML/SF1 sem token ou URL do painel");
   const base = new URL(env.PANEL_URL);
   if (base.protocol !== "https:") throw new Error("O painel deve usar HTTPS");
@@ -202,7 +192,7 @@ async function refreshBookkeeping(env, scheduledGroup) {
   if (!Array.isArray(branches) || branches.length > 30) throw new Error("Cadastro de filiais inválido");
   const selected = env.TEST_BRANCH ? branches.filter((branch) => branch.branch === env.TEST_BRANCH)
     : [...branches].sort((a, b) => a.branch.localeCompare(b.branch)).filter((_, index) => index % 2 === scheduledGroup);
-  const target = new URL("/api/xml-recebidos/collector/escrituracao", base);
+  const target = new URL(kind === "nfse" ? "/api/xml-recebidos/nfse/collector/escrituracao" : "/api/xml-recebidos/collector/escrituracao", base);
   let compared = 0, failures = 0;
   for (let start = 0; start < selected.length; start += 2) {
     const results = await Promise.allSettled(selected.slice(start, start + 2).map(async (branch) => {
@@ -251,7 +241,7 @@ export default {
     else if (event.cron === "45 * * * *" || event.cron === "50 * * * *") {
       const group = event.cron === "45 * * * *" ? 0 : 1;
       const jobs = await Promise.allSettled([(async () => { await sync(env, undefined, group); await refreshBookkeeping(env, group); })(),
-        ...(env.NFSE_AUTOSYNC === "1" ? [syncNfse(env, undefined, group)] : [])]);
+        ...(env.NFSE_AUTOSYNC === "1" ? [(async () => { await syncNfse(env, undefined, group); await refreshBookkeeping(env, group, "nfse"); })()] : [])]);
       for (const result of jobs) if (result.status === "rejected") console.error("Rotina horária XML:", result.reason);
     }
     else if (event.cron === "0 10 * * *") await autoCiencia(env, 0);
@@ -259,13 +249,9 @@ export default {
   },
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (request.method !== "POST" || !["/manual-sync", "/manifest", "/nfse/manual-sync", "/nfse/danfse"].includes(url.pathname)) return new Response("Não encontrado.", { status: 404 });
+    if (request.method !== "POST" || !["/manual-sync", "/manifest", "/nfse/manual-sync"].includes(url.pathname)) return new Response("Não encontrado.", { status: 404 });
     if (!env.COLLECTOR_TOKEN || request.headers.get("authorization") !== `Bearer ${env.COLLECTOR_TOKEN}`) return new Response(null, { status: 401 });
     const body = await request.json().catch(() => null);
-    if (url.pathname === "/nfse/danfse") {
-      try { return await danfse(env, body?.accessKey); }
-      catch (error) { return Response.json({ error: error instanceof Error ? error.message : "DANFSe indisponível" }, { status: 502 }); }
-    }
     if (url.pathname === "/nfse/manual-sync") {
       if (!body || typeof body.branch !== "string" || !/^\d{4}$/.test(body.branch)) return new Response(null, { status: 400 });
       try { return Response.json(await syncNfse(env, body.branch), { headers: { "Cache-Control": "no-store" } }); }
