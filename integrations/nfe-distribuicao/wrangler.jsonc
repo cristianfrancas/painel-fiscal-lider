@@ -4,7 +4,7 @@
   "compatibility_date": "2026-11-20",
   "compatibility_flags": ["nodejs_compat"],
   "triggers": { "crons": ["45 * * * *", "50 * * * *", "0 10 * * *", "2 10 * * *", "15 10-21 * * *"] },
-  "vars": { "PANEL_URL": "https://painel-lider-drywall-2026.cristian-silva808424.chatgpt.site", "NFSE_AUTOSYNC": "0" },
+  "vars": { "PANEL_URL": "https://painel-lider-drywall-2026.cristian-silva808424.chatgpt.site", "NFSE_AUTOSYNC": "1" },
   "mtls_certificates": [
     { "binding": "NFE_CERT", "certificate_id": "79a1cf51-6aa2-4a5b-a7ea-1cdeecb59bd9" }
   ]
