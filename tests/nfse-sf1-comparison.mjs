@@ -8,6 +8,8 @@ const header = { branch: "0101", invoice: "123", series: "NFS", issueDate: "2026
   supplierTaxId: "12.345.678/0001-90", classified: true, itemCount: 1, preInvoiceItems: 0 };
 const status = (n, rows) => compareNfseWithSf1([n], rows)[0];
 assert.equal(status(note, [header]).status, "booked");
+assert.equal(status(note, [{ ...header, issueDate: "20261130" }]).status, "booked");
+assert.equal(status(note, [{ ...header, issueDate: "30/11/2026" }]).status, "booked");
 assert.equal(status(note, []).status, "unbooked");
 assert.equal(status(note, [{ ...header, totalValue: 110 }]).status, "review");
 assert.equal(status(note, [{ ...header, classified: false }]).status, "review");

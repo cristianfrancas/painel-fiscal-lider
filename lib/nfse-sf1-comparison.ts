@@ -7,6 +7,14 @@ export type NfseComparison = { note: ReceivedNfseNote; status: "booked" | "unboo
   detail: string; sf1: Sf1Header | null };
 
 const digits = (value: string | null | undefined) => (value ?? "").replace(/\D/g, "");
+export const normalizeSf1Date = (value: string | null | undefined): string | null => {
+  const raw = (value ?? "").trim();
+  if (/^20\d{2}-\d{2}-\d{2}/.test(raw)) return raw.slice(0, 10);
+  if (/^20\d{6}$/.test(raw)) return `${raw.slice(0, 4)}-${raw.slice(4, 6)}-${raw.slice(6, 8)}`;
+  if (/^20\d{2}\/\d{2}\/\d{2}$/.test(raw)) return raw.replaceAll("/", "-");
+  if (/^\d{2}\/\d{2}\/20\d{2}$/.test(raw)) return `${raw.slice(6)}-${raw.slice(3, 5)}-${raw.slice(0, 2)}`;
+  return null;
+};
 
 export function compareNfseWithSf1(notes: ReceivedNfseNote[], headers: Sf1Header[]): NfseComparison[] {
   const active = headers.filter((row) => !row.deleted);
@@ -17,9 +25,9 @@ export function compareNfseWithSf1(notes: ReceivedNfseNote[], headers: Sf1Header
       note, status: "review" as const, sf1: null, detail: "A NFS-e não traz todos os dados necessários para conferir número, prestador, data e valor.",
     };
     const sameNumberAndSupplier = active.filter((row) => normalizeNumber(row.invoice) === number && digits(row.supplierTaxId) === supplier);
-    const sameDate = sameNumberAndSupplier.filter((row) => row.issueDate?.slice(0, 10) === note.issueDate);
+    const sameDate = sameNumberAndSupplier.filter((row) => normalizeSf1Date(row.issueDate) === note.issueDate);
     const missingSupplier = active.find((row) => normalizeNumber(row.invoice) === number &&
-      row.issueDate?.slice(0, 10) === note.issueDate && !digits(row.supplierTaxId));
+      normalizeSf1Date(row.issueDate) === note.issueDate && !digits(row.supplierTaxId));
     if (!sameDate.length && sameNumberAndSupplier.length) return {
       note, status: "review" as const, sf1: sameNumberAndSupplier[0], detail: "Número e CNPJ coincidem, mas a emissão na SF1 é diferente.",
     };

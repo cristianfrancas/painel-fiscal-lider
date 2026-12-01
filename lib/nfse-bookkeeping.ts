@@ -3,7 +3,7 @@ import { listSf1HeadersPage, type Sf1Header } from "@/lib/invoice-api";
 import { getStoredSftCredentials } from "@/lib/sft-api-credentials";
 import { getTransferConfig } from "@/lib/transfer-store";
 import { nfseRecentStart } from "@/lib/nfse-period";
-import { compareNfseWithSf1, type ReceivedNfseNote } from "@/lib/nfse-sf1-comparison";
+import { compareNfseWithSf1, normalizeSf1Date, type ReceivedNfseNote } from "@/lib/nfse-sf1-comparison";
 
 type MonthResult = { month: string; compared: number; booked: number; unbooked: number; review: number };
 
@@ -47,7 +47,7 @@ export async function refreshNfseBookkeeping(branch: string): Promise<{
       for (const row of compareNfseWithSf1(notes.results, sf1)) {
         result.compared++; result[row.status]++;
         const value = JSON.stringify({ status: row.status, detail: row.detail,
-          entryDate: row.sf1?.entryDate ?? null, checkedAt });
+          entryDate: normalizeSf1Date(row.sf1?.entryDate), checkedAt });
         statements.push(env.DB.prepare("INSERT INTO site_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
           .bind(`nfse_sf1:${row.note.id}`, value));
       }
