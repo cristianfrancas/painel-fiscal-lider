@@ -1,5 +1,5 @@
 // Conector independente: requer binding mTLS NFE_CERT e segredo COLLECTOR_TOKEN.
-// Nunca recebe PFX, senha ou XML pelo navegador. Ciência ocorre só após pedido autenticado do administrador.
+// Nunca recebe PFX, senha ou XML pelo navegador. O painel autoriza e audita a Ciência.
 import { sendManifest } from "./manifest.js";
 const sefazUrl = "https://www1.nfe.fazenda.gov.br/NFeDistribuicaoDFe/NFeDistribuicaoDFe.asmx";
 const soapAction = "http://www.portalfiscal.inf.br/nfe/wsdl/NFeDistribuicaoDFe/nfeDistDFeInteresse";
@@ -18,7 +18,7 @@ async function recordAttempt(base, headers, claim, stage, details = {}) {
   if (!response.ok) throw new Error(`Painel recusou auditoria ${stage}: HTTP ${response.status}`);
 }
 
-async function sync(env, requestedBranch) {
+async function sync(env, requestedBranch, scheduledGroup) {
   if (!env.NFE_CERT || !env.COLLECTOR_TOKEN || !env.PANEL_URL) throw new Error("Conector sem certificado, token ou URL do painel");
   const base = new URL(env.PANEL_URL);
   if (base.protocol !== "https:") throw new Error("O painel deve usar HTTPS");
@@ -28,7 +28,8 @@ async function sync(env, requestedBranch) {
   const { branches } = await state.json();
   if (!Array.isArray(branches) || branches.length > 30) throw new Error("Cadastro de filiais inválido");
   const selected = requestedBranch ? branches.filter((branch) => branch.branch === requestedBranch)
-    : env.TEST_BRANCH ? branches.filter((branch) => branch.branch === env.TEST_BRANCH) : branches;
+    : env.TEST_BRANCH ? branches.filter((branch) => branch.branch === env.TEST_BRANCH)
+    : scheduledGroup === undefined ? branches : [...branches].sort((a, b) => a.branch.localeCompare(b.branch)).filter((_, index) => index % 2 === scheduledGroup);
   if (requestedBranch && selected.length !== 1) throw new Error("Filial não encontrada no Painel");
   if (env.TEST_BRANCH && selected.length !== 1) throw new Error("Filial de teste não encontrada no Painel");
   let success = 0, failures = 0, skipped = 0;
@@ -79,6 +80,36 @@ async function sync(env, requestedBranch) {
   return { success, skipped, failures, results };
 }
 
+async function autoCiencia(env, scheduledGroup) {
+  if (!env.COLLECTOR_TOKEN || !env.PANEL_URL) throw new Error("Ciência automática sem token ou URL do painel");
+  const base = new URL(env.PANEL_URL);
+  if (base.protocol !== "https:") throw new Error("O painel deve usar HTTPS");
+  const headers = { Authorization: `Bearer ${env.COLLECTOR_TOKEN}` };
+  const state = await fetch(new URL("/api/xml-recebidos/collector", base), { headers });
+  if (!state.ok) throw new Error(`Painel recusou filiais da Ciência: HTTP ${state.status}`);
+  const { branches } = await state.json();
+  if (!Array.isArray(branches) || branches.length > 30) throw new Error("Cadastro de filiais inválido");
+  const selected = env.TEST_BRANCH ? branches.filter((branch) => branch.branch === env.TEST_BRANCH)
+    : [...branches].sort((a, b) => a.branch.localeCompare(b.branch)).filter((_, index) => index % 2 === scheduledGroup);
+  let accepted = 0, rejected = 0, failures = 0;
+  for (const branch of selected) {
+    for (let batch = 0; batch < 5; batch += 1) {
+      try {
+        const response = await fetch(new URL("/api/xml-recebidos/collector/ciencia", base), {
+          method: "POST", headers: { ...headers, "Content-Type": "application/json" },
+          body: JSON.stringify({ branch: branch.branch }), signal: AbortSignal.timeout(120_000),
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(`${branch.branch}: HTTP ${response.status} ${String(result.error ?? "").slice(0, 160)}`);
+        accepted += result.accepted ?? 0;
+        rejected += result.rejected ?? 0;
+        if (!result.hasMore || !result.processed) break;
+      } catch (error) { failures++; console.error(`Ciência automática ${branch.branch}:`, error); break; }
+    }
+  }
+  console.log(`Ciência automática: ${accepted} registradas, ${rejected} recusadas, ${failures} falhas nas filiais do grupo ${scheduledGroup}`);
+}
+
 async function syncModalities(env, scheduledTime) {
   if (!env.COLLECTOR_TOKEN || !env.PANEL_URL) throw new Error("Atualização de Modalidades sem token ou URL do painel");
   const when = new Date(scheduledTime);
@@ -107,7 +138,10 @@ async function syncModalities(env, scheduledTime) {
 export default {
   async scheduled(event, env) {
     if (event.cron === "15 10-21 * * *") await syncModalities(env, event.scheduledTime);
-    else await sync(env);
+    else if (event.cron === "0 10 * * *") await sync(env, undefined, 0);
+    else if (event.cron === "5 10 * * *") await sync(env, undefined, 1);
+    else if (event.cron === "10 10 * * *") await autoCiencia(env, 0);
+    else if (event.cron === "12 10 * * *") await autoCiencia(env, 1);
   },
   async fetch(request, env) {
     const url = new URL(request.url);

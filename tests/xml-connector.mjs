@@ -23,6 +23,10 @@ globalThis.fetch = async (input, init = {}) => {
     return Response.json({ ok: true });
   }
   if (init.method === "POST") {
+    if (url.pathname === "/api/xml-recebidos/collector/ciencia") {
+      calls.push(`ciencia:${JSON.parse(init.body).branch}`);
+      return Response.json({ processed: 0, accepted: 0, rejected: 0, hasMore: false });
+    }
     const value = JSON.parse(init.body);
     calls.push(`save:${value.branch}:${value.requestNsu}`);
     if (failSave) return Response.json({ error: "Falha ao processar lote" }, { status: 422 });
@@ -42,11 +46,16 @@ try {
       return new Response("<retDistDFeInt/>");
     },
   } };
-  await worker.scheduled(null, env);
+  await worker.scheduled({ cron: "0 10 * * *" }, env);
+  await worker.scheduled({ cron: "5 10 * * *" }, env);
   assert.equal(requests.length, 2);
   assert.match(requests[0], /<CNPJ>21615084000148<\/CNPJ><distNSU><ultNSU>000000000000123<\/ultNSU>/);
   assert.match(requests[1], /<CNPJ>21615084000229<\/CNPJ><distNSU><ultNSU>000000000000045<\/ultNSU>/);
   assert.deepEqual(calls, ["lock:0101", "audit:0101:response:", "save:0101:000000000000123", "audit:0101:saved:", "unlock:21615084000148", "lock:0102", "audit:0102:response:", "save:0102:000000000000045", "audit:0102:saved:", "unlock:21615084000229"]);
+  calls.length = 0;
+  await worker.scheduled({ cron: "10 10 * * *" }, env);
+  await worker.scheduled({ cron: "12 10 * * *" }, env);
+  assert.deepEqual(calls, ["ciencia:0101", "ciencia:0102"]);
   requests.length = 0;
   const manual = await worker.fetch(new Request("https://connector.example/manual-sync", { method: "POST", headers: { Authorization: "Bearer secret" }, body: JSON.stringify({ branch: "0102" }) }), env);
   assert.equal(manual.status, 200);
