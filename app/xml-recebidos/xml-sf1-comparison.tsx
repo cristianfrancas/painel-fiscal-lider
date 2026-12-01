@@ -9,9 +9,9 @@ type Result = { branch: string; from: string; to: string; checkedAt: string; xml
 
 const brl = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
 const labels: Record<string, string> = {
-  conferida: "Conferida", pre_nota: "Pré-nota", sem_itens: "Sem itens", valor_divergente: "Valor divergente",
+  conferida: "Escriturada", pre_nota: "Pré-nota", sem_itens: "Sem itens", valor_divergente: "Valor divergente",
   fornecedor_divergente: "Fornecedor divergente", sf1_duplicada: "Duplicada na SF1", chave_pendente: "Chave a conferir",
-  nao_localizada: "Não localizada na SF1", cancelada: "Cancelada",
+  nao_localizada: "Não escriturada", cancelada: "Cancelada",
 };
 const isoToday = () => { const now = new Date(); return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`; };
 const isoLast30Days = () => { const day = new Date(); day.setDate(day.getDate() - 30); return `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`; };
@@ -74,7 +74,7 @@ export function XmlSf1Comparison({ branches, refreshVersion, active }: { branche
   return <section className="compare-card" style={{ marginTop: 18 }}>
     <h2>Conferência XML × Protheus (SF1)</h2>
     <p>Compare as NF-e recebidas pela SEFAZ com as entradas da filial no Protheus. A correspondência é pela chave de acesso; número, série e fornecedor servem apenas para sugerir uma conferência. Nenhum lançamento é alterado.</p>
-    <p><strong>Verde:</strong> entrada conferida na SF1. <strong>Vermelho:</strong> entrada não localizada. <strong>Amarelo:</strong> registro encontrado que precisa de conferência. Notas canceladas ficam sem destaque.</p>
+    <p><strong>Verde:</strong> escriturada e conferida na SF1. <strong>Vermelho:</strong> não escriturada na base consultada. <strong>Amarelo:</strong> registro encontrado que precisa de conferência. Notas canceladas ficam sem destaque.</p>
     <form onSubmit={(event) => { event.preventDefault(); void compare(); }} className="compare-form">
       <label>Filial<select value={branch} onChange={(event) => setBranch(event.target.value)}>{branches.map((item) => <option key={item.code} value={item.code}>{item.code} · {item.displayName}/{item.uf}</option>)}</select></label>
       <label>Emissão desde<input type="date" value={from} onChange={(event) => setFrom(event.target.value)} required /></label>
@@ -85,7 +85,7 @@ export function XmlSf1Comparison({ branches, refreshVersion, active }: { branche
     {error && <p role="alert" className="compare-error">{error}</p>}
     {result && <>
       <p className="compare-meta">Consulta feita em {new Date(result.checkedAt).toLocaleString("pt-BR")} · {result.branch} · {result.xmlCount} NF-e recebidas · {result.sf1Count} registros ativos na SF1{busy ? " · Atualizando..." : ""}</p>
-      <div className="compare-overview"><div><span>Conferidas</span><strong>{matched}</strong></div><div><span>Não localizadas</span><strong>{missing}</strong></div><div><span>Precisam de conferência</span><strong>{review}</strong></div><div><span>Total de XMLs</span><strong>{result.xmlCount}</strong></div></div>
+      <div className="compare-overview"><div><span>Escrituradas</span><strong>{matched}</strong></div><div><span>Não escrituradas</span><strong>{missing}</strong></div><div><span>Precisam de conferência</span><strong>{review}</strong></div><div><span>Total de XMLs</span><strong>{result.xmlCount}</strong></div></div>
       <div className="compare-counts">{counts.map((item) => <button type="button" key={item.key} onClick={() => { setStatus(status === item.key ? "" : item.key); setVisible(100); }} aria-pressed={status === item.key}><strong>{item.count}</strong><span>{item.label}</span></button>)}</div>
       {status && <button type="button" className="compare-clear" onClick={() => setStatus("")}>Mostrar todas as situações</button>}
       <div className="compare-filters" aria-label="Filtros da conferência">
