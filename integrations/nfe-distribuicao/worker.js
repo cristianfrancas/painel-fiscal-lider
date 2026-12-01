@@ -138,10 +138,10 @@ async function syncModalities(env, scheduledTime) {
 export default {
   async scheduled(event, env) {
     if (event.cron === "15 10-21 * * *") await syncModalities(env, event.scheduledTime);
-    else if (event.cron === "0 10 * * *") await sync(env, undefined, 0);
-    else if (event.cron === "5 10 * * *") await sync(env, undefined, 1);
-    else if (event.cron === "10 10 * * *") await autoCiencia(env, 0);
-    else if (event.cron === "12 10 * * *") await autoCiencia(env, 1);
+    else if (event.cron === "45 * * * *") await sync(env, undefined, 0);
+    else if (event.cron === "50 * * * *") await sync(env, undefined, 1);
+    else if (event.cron === "0 10 * * *") await autoCiencia(env, 0);
+    else if (event.cron === "2 10 * * *") await autoCiencia(env, 1);
   },
   async fetch(request, env) {
     const url = new URL(request.url);

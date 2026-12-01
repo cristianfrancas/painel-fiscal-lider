@@ -46,15 +46,15 @@ try {
       return new Response("<retDistDFeInt/>");
     },
   } };
-  await worker.scheduled({ cron: "0 10 * * *" }, env);
-  await worker.scheduled({ cron: "5 10 * * *" }, env);
+  await worker.scheduled({ cron: "45 * * * *" }, env);
+  await worker.scheduled({ cron: "50 * * * *" }, env);
   assert.equal(requests.length, 2);
   assert.match(requests[0], /<CNPJ>21615084000148<\/CNPJ><distNSU><ultNSU>000000000000123<\/ultNSU>/);
   assert.match(requests[1], /<CNPJ>21615084000229<\/CNPJ><distNSU><ultNSU>000000000000045<\/ultNSU>/);
   assert.deepEqual(calls, ["lock:0101", "audit:0101:response:", "save:0101:000000000000123", "audit:0101:saved:", "unlock:21615084000148", "lock:0102", "audit:0102:response:", "save:0102:000000000000045", "audit:0102:saved:", "unlock:21615084000229"]);
   calls.length = 0;
-  await worker.scheduled({ cron: "10 10 * * *" }, env);
-  await worker.scheduled({ cron: "12 10 * * *" }, env);
+  await worker.scheduled({ cron: "0 10 * * *" }, env);
+  await worker.scheduled({ cron: "2 10 * * *" }, env);
   assert.deepEqual(calls, ["ciencia:0101", "ciencia:0102"]);
   requests.length = 0;
   const manual = await worker.fetch(new Request("https://connector.example/manual-sync", { method: "POST", headers: { Authorization: "Bearer secret" }, body: JSON.stringify({ branch: "0102" }) }), env);
