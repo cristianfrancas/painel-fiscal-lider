@@ -110,6 +110,35 @@ async function autoCiencia(env, scheduledGroup) {
   console.log(`Ciência automática: ${accepted} registradas, ${rejected} recusadas, ${failures} falhas nas filiais do grupo ${scheduledGroup}`);
 }
 
+async function refreshBookkeeping(env, scheduledGroup) {
+  if (!env.COLLECTOR_TOKEN || !env.PANEL_URL) throw new Error("Conferência XML/SF1 sem token ou URL do painel");
+  const base = new URL(env.PANEL_URL);
+  if (base.protocol !== "https:") throw new Error("O painel deve usar HTTPS");
+  const headers = { Authorization: `Bearer ${env.COLLECTOR_TOKEN}` };
+  const state = await fetch(new URL("/api/xml-recebidos/collector", base), { headers });
+  if (!state.ok) throw new Error(`Painel recusou filiais da conferência: HTTP ${state.status}`);
+  const { branches } = await state.json();
+  if (!Array.isArray(branches) || branches.length > 30) throw new Error("Cadastro de filiais inválido");
+  const selected = env.TEST_BRANCH ? branches.filter((branch) => branch.branch === env.TEST_BRANCH)
+    : [...branches].sort((a, b) => a.branch.localeCompare(b.branch)).filter((_, index) => index % 2 === scheduledGroup);
+  const target = new URL("/api/xml-recebidos/collector/escrituracao", base);
+  let compared = 0, failures = 0;
+  for (let start = 0; start < selected.length; start += 2) {
+    const results = await Promise.allSettled(selected.slice(start, start + 2).map(async (branch) => {
+      const response = await fetch(target, { method: "POST", headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ branch: branch.branch }), signal: AbortSignal.timeout(180_000) });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(`${branch.branch}: HTTP ${response.status} ${String(result.error ?? result.errors?.[0]?.message ?? "").slice(0, 160)}`);
+      if (result.errors?.length) console.error(`Conferência XML/SF1 ${branch.branch}: meses com falha: ${JSON.stringify(result.errors).slice(0, 400)}`);
+      return (result.months ?? []).reduce((sum, month) => sum + (month.compared ?? 0), 0);
+    }));
+    for (const result of results) result.status === "fulfilled" ? compared += result.value
+      : (failures++, console.error("Conferência XML/SF1:", result.reason));
+  }
+  console.log(`Conferência XML/SF1: ${compared} XMLs comparados, ${failures} filiais com falha`);
+  if (failures) throw new Error("Uma ou mais filiais falharam na conferência XML/SF1");
+}
+
 async function syncModalities(env, scheduledTime) {
   if (!env.COLLECTOR_TOKEN || !env.PANEL_URL) throw new Error("Atualização de Modalidades sem token ou URL do painel");
   const when = new Date(scheduledTime);
@@ -140,6 +169,8 @@ export default {
     if (event.cron === "15 10-21 * * *") await syncModalities(env, event.scheduledTime);
     else if (event.cron === "45 * * * *") await sync(env, undefined, 0);
     else if (event.cron === "50 * * * *") await sync(env, undefined, 1);
+    else if (event.cron === "55 * * * *") await refreshBookkeeping(env, 0);
+    else if (event.cron === "5 * * * *") await refreshBookkeeping(env, 1);
     else if (event.cron === "0 10 * * *") await autoCiencia(env, 0);
     else if (event.cron === "2 10 * * *") await autoCiencia(env, 1);
   },
