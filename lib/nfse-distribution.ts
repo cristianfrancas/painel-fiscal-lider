@@ -84,8 +84,7 @@ export async function parseNfseDistribution(response: unknown, recipientCnpj: st
       const inf = obj(nfse.infNFSe ?? at(nfse, "NFSe", "infNFSe"));
       if (!Object.keys(inf).length) throw new Error("XML da NFS-e sem infNFSe.");
       const recipient = str(at(inf, "DPS", "infDPS", "toma", "CNPJ") ?? at(inf, "toma", "CNPJ"));
-      if (!/^\d{14}$/.test(recipient)) throw new Error("XML da NFS-e sem CNPJ do tomador.");
-      if (recipient !== recipientCnpj) { ignored++; continue; }
+      if (!/^\d{14}$/.test(recipient) || recipient !== recipientCnpj) { ignored++; continue; }
       const supplierCnpj = str(at(inf, "emit", "CNPJ") ?? at(inf, "DPS", "infDPS", "prest", "CNPJ")) || null;
       const supplierName = str(at(inf, "emit", "xNome") ?? at(inf, "DPS", "infDPS", "prest", "xNome")) || null;
       const invoiceNumber = str(inf.nNFSe) || null;
