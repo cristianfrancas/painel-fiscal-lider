@@ -21,6 +21,7 @@ export const PORTAL_MODULES = [
   { key: "difal", label: "Simular DIFAL", href: "/difal", description: "Prévia por pedido", icon: "calculator" },
   { key: "remessas", label: "Saldo de Remessas", href: "/remessas", description: "Acompanhe vendas futuras da sua carteira", icon: "transfer" },
   { key: "atualizarSft", label: "Atualizar SFT pela API", href: "/atualizar-sft", description: "Consultar o Protheus e atualizar o painel", icon: "files" },
+  { key: "pricing", label: "Pricing Intelligence", href: "/pricing", description: "Produtos, preços e mercado", icon: "chart" },
 ] as const;
 
 export type PortalModule = typeof PORTAL_MODULES[number]["key"];
@@ -54,7 +55,7 @@ export function legacyPortalAccess(legacy: LegacyAccess): PortalAccess {
       parcelamentos: legacy.toolboxAccess, retidos: legacy.toolboxAccess,
       transferencias: legacy.transfersAccess, pedidoNf: legacy.orderInvoiceAccess,
       crm: legacy.crmAccess, modalidadesCrm: legacy.crmModalitiesAccess,
-      xml: legacy.xmlAccess, difal: false, remessas: false, atualizarSft: false,
+      xml: legacy.xmlAccess, difal: false, remessas: false, atualizarSft: false, pricing: false,
     },
     branchCodes: manager ? legacy.crmBranches.map(branchCodeForName).filter((code): code is string => Boolean(code)) : null,
   };
@@ -70,9 +71,9 @@ export function parsePortalAccess(saved: string | null, legacy: LegacyAccess): P
     if (!value.modules || typeof value.modules !== "object") throw new Error("Funções inválidas");
     const modules = value.modules as Record<string, unknown>;
     // Permissões criadas depois do cadastro começam desligadas, sem apagar acessos antigos.
-    if (PORTAL_MODULES.some(({ key }) => key !== "remessas" && key !== "atualizarSft" && typeof modules[key] !== "boolean")) throw new Error("Funções incompletas");
+    if (PORTAL_MODULES.some(({ key }) => key !== "remessas" && key !== "atualizarSft" && key !== "pricing" && typeof modules[key] !== "boolean")) throw new Error("Funções incompletas");
     if (value.branchCodes !== null && (!Array.isArray(value.branchCodes) || value.branchCodes.some((code) => typeof code !== "string" || !BRANCH_NAMES[code]))) throw new Error("Filiais inválidas");
-    return { modules: Object.fromEntries(PORTAL_MODULES.map(({ key }) => [key, key === "remessas" || key === "atualizarSft" ? modules[key] === true : modules[key]])) as PortalPermissions,
+    return { modules: Object.fromEntries(PORTAL_MODULES.map(({ key }) => [key, key === "remessas" || key === "atualizarSft" || key === "pricing" ? modules[key] === true : modules[key]])) as PortalPermissions,
       branchCodes: value.branchCodes as string[] | null };
   } catch {
     // Uma configuração gravada mas inválida não deve conceder acesso irrestrito.

@@ -1,0 +1,1 @@
+ALTER TABLE `pricing_price_observations` ADD `our_base_price_cents` integer;

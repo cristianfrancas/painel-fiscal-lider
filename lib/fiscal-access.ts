@@ -56,6 +56,11 @@ export async function getSftUpdateActor(): Promise<FiscalActor | null> {
   return actor?.portalAccess.modules.atualizarSft && !actor.mustChangePassword ? actor : null;
 }
 
+export async function getPricingActor(): Promise<FiscalActor | null> {
+  const actor = await getPortalActor();
+  return actor?.portalAccess.modules.pricing && !actor.mustChangePassword ? actor : null;
+}
+
 export async function getFiscalActor(): Promise<FiscalActor | null> {
   const actor = await getPortalActor();
   return actor?.fiscalAccess ? actor : null;

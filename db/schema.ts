@@ -501,3 +501,48 @@ export const receivedNfseSyncRuns = sqliteTable("received_nfse_sync_runs", {
   checkedAt: text("checked_at").notNull(),
   message: text("message"),
 }, (table) => [index("idx_received_nfse_runs_checked").on(table.checkedAt)]);
+
+export const pricingCompetitors = sqliteTable("pricing_competitors", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  website: text("website").notNull(),
+  city: text("city").notNull().default(""),
+  state: text("state").notNull().default(""),
+  region: text("region").notNull().default(""),
+  segment: text("segment").notNull().default(""),
+  channel: text("channel").notNull().default("varejo"),
+  zipCode: text("zip_code").notNull().default(""),
+  branchCodes: text("branch_codes").notNull().default("[]"),
+  frequency: text("frequency").notNull().default("manual"),
+  active: integer("active").notNull().default(1),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+  updatedBy: text("updated_by").notNull(),
+});
+
+export const pricingProductLinks = sqliteTable("pricing_product_links", {
+  id: text("id").primaryKey(),
+  competitorId: text("competitor_id").notNull(),
+  branch: text("branch").notNull(),
+  productCode: text("product_code").notNull(),
+  productUrl: text("product_url").notNull(),
+  classification: text("classification").notNull().default("pendente"),
+  note: text("note").notNull().default(""),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+  updatedBy: text("updated_by").notNull(),
+}, (table) => [index("idx_pricing_links_product").on(table.branch, table.productCode)]);
+
+export const pricingPriceObservations = sqliteTable("pricing_price_observations", {
+  id: text("id").primaryKey(),
+  linkId: text("link_id").notNull(),
+  priceCents: integer("price_cents"),
+  ourBasePriceCents: integer("our_base_price_cents"),
+  currency: text("currency").notNull().default("BRL"),
+  productName: text("product_name"),
+  availability: text("availability"),
+  status: text("status").notNull(),
+  message: text("message"),
+  sourceUrl: text("source_url").notNull(),
+  observedAt: text("observed_at").notNull(),
+}, (table) => [index("idx_pricing_observations_link_date").on(table.linkId, table.observedAt)]);
