@@ -189,11 +189,23 @@ export async function listSf2KeysPage(base: string, branch: string, month: strin
   url.searchParams.set("PAGE", String(page));
   url.searchParams.set("PAGESIZE", "200");
   const result = await readResponse(url, credentials, fetcher) as InvoicePage | null;
-  if (!result || !Array.isArray(result.data) || !result.meta || result.meta.apiVersion !== "1.0.0" ||
-    result.meta.view !== "HEADERS" || result.meta.page !== page || result.meta.pageSize !== 200 ||
-    !Number.isSafeInteger(result.meta.totalPages) || result.meta.totalPages < 0 || result.meta.totalPages > 20000 ||
-    !Number.isSafeInteger(result.meta.totalItems) || result.data.length > 200) {
-    throw new Error(`Metadados da SF2 inválidos para a filial ${branch}, página ${page}.`);
+  if (!result || !Array.isArray(result.data) || !result.meta) {
+    throw new Error(`Resposta da SF2 sem lista ou metadados para a filial ${branch}, página ${page}.`);
+  }
+  const meta = result.meta;
+  const issues = [
+    meta.apiVersion !== "1.0.0" && `versão ${String(meta.apiVersion ?? "ausente").slice(0, 20)}`,
+    meta.view !== "HEADERS" && `visão ${String(meta.view ?? "ausente").slice(0, 20)}`,
+    meta.page !== page && `página ${String(meta.page ?? "ausente").slice(0, 20)}`,
+    meta.pageSize !== 200 && `tamanho ${String(meta.pageSize ?? "ausente").slice(0, 20)}`,
+    (!Number.isSafeInteger(meta.totalPages) || meta.totalPages < 0 || meta.totalPages > 20000) &&
+      `total de páginas ${String(meta.totalPages ?? "ausente").slice(0, 20)}`,
+    !Number.isSafeInteger(meta.totalItems) && `total de registros ${String(meta.totalItems ?? "ausente").slice(0, 20)}`,
+    result.data.length > 200 && `linhas na página ${result.data.length}`,
+  ].filter(Boolean);
+  if (issues.length) {
+    console.error("Metadados incompatíveis da SF2", { branch, page, issues });
+    throw new Error(`Metadados da SF2 inválidos para a filial ${branch}, página ${page}: ${issues.join(", ")}.`);
   }
   if (result.meta.branch && result.meta.branch !== branch || result.data.some((row) => !row || row.branch !== branch)) {
     throw new Error(`A SF2 retornou registros de outra filial para ${branch}, página ${page}.`);

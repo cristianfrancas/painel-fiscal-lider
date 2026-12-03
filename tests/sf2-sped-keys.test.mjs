@@ -34,3 +34,14 @@ test("recusa dados de outra filial mesmo sem chave", async () => {
     /outra filial/,
   );
 });
+
+test("informa qual metadado da SF2 está incompatível", async () => {
+  const reply = async () => Response.json({ data: [], meta: {
+    apiVersion: "1.0.0", branch: "0111", view: "ITEMS", page: 1, pageSize: 50,
+    totalItems: 0, totalPages: 0,
+  } });
+  await assert.rejects(
+    listSf2KeysPage(base, "0111", "2026-08", 1, credentials, reply),
+    /visão ITEMS, tamanho 50/,
+  );
+});
