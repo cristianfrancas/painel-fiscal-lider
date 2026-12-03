@@ -6,9 +6,23 @@ const soapAction = "http://www.portalfiscal.inf.br/nfe/wsdl/NFeRecepcaoEvento4/n
 const nfeNs = "http://www.portalfiscal.inf.br/nfe";
 const c14n = "http://www.w3.org/TR/2001/REC-xml-c14n-20010315";
 
-function eventXml({ accessKey, cnpj }, signingKey, signingCert, timestamp) {
-  if (!/^\d{44}$/.test(accessKey) || !/^\d{14}$/.test(cnpj) || cnpj.slice(0, 8) !== "21615084") throw new Error("Nota ou filial inválida para Ciência da Operação.");
-  const unsigned = `<evento xmlns="${nfeNs}" versao="1.00"><infEvento Id="ID210210${accessKey}01"><cOrgao>91</cOrgao><tpAmb>1</tpAmb><CNPJ>${cnpj}</CNPJ><chNFe>${accessKey}</chNFe><dhEvento>${timestamp}</dhEvento><tpEvento>210210</tpEvento><nSeqEvento>1</nSeqEvento><verEvento>1.00</verEvento><detEvento versao="1.00"><descEvento>Ciencia da Operacao</descEvento></detEvento></infEvento></evento>`;
+export function normalizeNonRealizedJustification(value) {
+  if (typeof value !== "string") throw new Error("Informe a justificativa da operação não realizada.");
+  const reason = value.trim();
+  if (Array.from(reason).length < 15 || Array.from(reason).length > 255 || /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/u.test(reason))
+    throw new Error("A justificativa deve ter de 15 a 255 caracteres válidos.");
+  return reason;
+}
+
+const escapeXml = (value) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
+
+function eventXml({ accessKey, cnpj }, signingKey, signingCert, timestamp, type = "210210", justification = "") {
+  if (!/^\d{44}$/.test(accessKey) || !/^\d{14}$/.test(cnpj) || cnpj.slice(0, 8) !== "21615084") throw new Error("Nota ou filial inválida para manifestação.");
+  if (type !== "210210" && type !== "210240") throw new Error("Tipo de manifestação inválido.");
+  const detail = type === "210240"
+    ? `<descEvento>Operacao nao Realizada</descEvento><xJust>${escapeXml(normalizeNonRealizedJustification(justification))}</xJust>`
+    : "<descEvento>Ciencia da Operacao</descEvento>";
+  const unsigned = `<evento xmlns="${nfeNs}" versao="1.00"><infEvento Id="ID${type}${accessKey}01"><cOrgao>91</cOrgao><tpAmb>1</tpAmb><CNPJ>${cnpj}</CNPJ><chNFe>${accessKey}</chNFe><dhEvento>${timestamp}</dhEvento><tpEvento>${type}</tpEvento><nSeqEvento>1</nSeqEvento><verEvento>1.00</verEvento><detEvento versao="1.00">${detail}</detEvento></infEvento></evento>`;
   const signature = new SignedXml({ privateKey: signingKey, publicCert: signingCert,
     canonicalizationAlgorithm: c14n, signatureAlgorithm: "http://www.w3.org/2000/09/xmldsig#rsa-sha1" });
   signature.addReference({ xpath: "//*[local-name(.)='infEvento']", digestAlgorithm: "http://www.w3.org/2000/09/xmldsig#sha1",
@@ -23,6 +37,13 @@ export function buildManifestEnvelope(documents, signingKey, signingCert, now = 
   const events = documents.map((doc) => eventXml(doc, signingKey, signingCert, timestamp)).join("");
   const lot = String(now.getTime()).slice(-15);
   const data = `<envEvento xmlns="${nfeNs}" versao="1.00"><idLote>${lot}</idLote>${events}</envEvento>`;
+  return `<?xml version="1.0" encoding="UTF-8"?><soap:Envelope xmlns:soap="http://www.w3.org/2003/05/soap-envelope"><soap:Body><nfeDadosMsg xmlns="http://www.portalfiscal.inf.br/nfe/wsdl/NFeRecepcaoEvento4">${data}</nfeDadosMsg></soap:Body></soap:Envelope>`;
+}
+
+export function buildNonRealizedEnvelope(document, signingKey, signingCert, now = new Date()) {
+  const timestamp = now.toISOString().replace(/\.\d{3}Z$/, "+00:00");
+  const event = eventXml(document, signingKey, signingCert, timestamp, "210240", document.justification);
+  const data = `<envEvento xmlns="${nfeNs}" versao="1.00"><idLote>${String(now.getTime()).slice(-15)}</idLote>${event}</envEvento>`;
   return `<?xml version="1.0" encoding="UTF-8"?><soap:Envelope xmlns:soap="http://www.w3.org/2003/05/soap-envelope"><soap:Body><nfeDadosMsg xmlns="http://www.portalfiscal.inf.br/nfe/wsdl/NFeRecepcaoEvento4">${data}</nfeDadosMsg></soap:Body></soap:Envelope>`;
 }
 
@@ -44,12 +65,12 @@ function findLocal(node, name, depth = 0) {
 }
 
 export function parseManifestResponse(xml, requested) {
-  if (typeof xml !== "string" || xml.length > 1_000_000 || !xml.includes("retEnvEvento")) throw new Error("Resposta de Ciência da Operação inválida.");
+  if (typeof xml !== "string" || xml.length > 1_000_000 || !xml.includes("retEnvEvento")) throw new Error("Resposta da manifestação inválida.");
   const parsed = new XMLParser({ ignoreAttributes: true, parseTagValue: false, processEntities: false }).parse(xml);
   const envelope = getLocal(parsed, "Envelope");
   const body = getLocal(envelope, "Body");
   const batch = findLocal(body, "retEnvEvento");
-  if (!batch) throw new Error("A SEFAZ não devolveu o lote da Ciência.");
+  if (!batch) throw new Error("A SEFAZ não devolveu o lote da manifestação.");
   const batchStatus = String(getLocal(batch, "cStat") ?? "");
   const events = getLocal(batch, "retEvento");
   const list = Array.isArray(events) ? events : events ? [events] : [];
@@ -80,4 +101,19 @@ export async function sendManifest(env, documents) {
     throw new Error(`Serviço de manifestação da SEFAZ recusou a chamada (HTTP ${response.status})${reason ? `: ${reason}` : ""}.`);
   }
   return parseManifestResponse(await response.text(), documents);
+}
+
+export async function sendNonRealizedManifest(env, document) {
+  if (!env.NFE_CERT || !env.NFE_SIGNING_KEY || !env.NFE_SIGNING_CERT) throw new Error("Assinatura da manifestação não configurada no conector.");
+  const body = buildNonRealizedEnvelope(document, env.NFE_SIGNING_KEY, env.NFE_SIGNING_CERT);
+  const response = await env.NFE_CERT.fetch(new Request(eventUrl, { method: "POST", headers: {
+    "Content-Type": "application/soap+xml; charset=utf-8; action=\"" + soapAction + "\"",
+  }, body }));
+  if (!response.ok) {
+    const fault = (await response.text()).slice(0, 12_000);
+    const reason = fault.match(/<(?:\w+:)?(?:faultstring|Text)\b[^>]*>([^<]+)/i)?.[1]?.replace(/[\r\n\t]+/g, " ").slice(0, 180);
+    throw new Error(`Serviço de manifestação da SEFAZ recusou a chamada (HTTP ${response.status})${reason ? `: ${reason}` : ""}.`);
+  }
+  const [result] = parseManifestResponse(await response.text(), [document]);
+  return result;
 }

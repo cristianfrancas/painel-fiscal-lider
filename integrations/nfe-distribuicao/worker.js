@@ -1,6 +1,6 @@
 // Conector independente: requer binding mTLS NFE_CERT e segredo COLLECTOR_TOKEN.
 // Nunca recebe PFX, senha ou XML pelo navegador. O painel autoriza e audita a Ciência.
-import { sendManifest } from "./manifest.js";
+import { sendManifest, sendNonRealizedManifest } from "./manifest.js";
 const sefazUrl = "https://www1.nfe.fazenda.gov.br/NFeDistribuicaoDFe/NFeDistribuicaoDFe.asmx";
 const soapAction = "http://www.portalfiscal.inf.br/nfe/wsdl/NFeDistribuicaoDFe/nfeDistDFeInteresse";
 const nfseBase = "https://adn.nfse.gov.br";
@@ -249,7 +249,7 @@ export default {
   },
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (request.method !== "POST" || !["/manual-sync", "/manifest", "/nfse/manual-sync"].includes(url.pathname)) return new Response("Não encontrado.", { status: 404 });
+    if (request.method !== "POST" || !["/manual-sync", "/manifest", "/manifest/non-realized", "/nfse/manual-sync"].includes(url.pathname)) return new Response("Não encontrado.", { status: 404 });
     if (!env.COLLECTOR_TOKEN || request.headers.get("authorization") !== `Bearer ${env.COLLECTOR_TOKEN}`) return new Response(null, { status: 401 });
     const body = await request.json().catch(() => null);
     if (url.pathname === "/nfse/manual-sync") {
@@ -261,6 +261,12 @@ export default {
       if (!Array.isArray(body?.documents) || body.documents.length < 1 || body.documents.length > 20 || body.documents.some((doc) => !/^\d{44}$/.test(doc?.accessKey) || !/^\d{14}$/.test(doc?.cnpj))) return new Response(null, { status: 400 });
       try { return Response.json({ results: await sendManifest(env, body.documents) }, { headers: { "Cache-Control": "no-store" } }); }
       catch (error) { console.error("Falha na Ciência da Operação:", error); return Response.json({ error: error instanceof Error ? error.message : "Falha na Ciência da Operação." }, { status: 502 }); }
+    }
+    if (url.pathname === "/manifest/non-realized") {
+      if (!body || !/^\d{44}$/.test(body.accessKey) || !/^21615084\d{6}$/.test(body.cnpj)
+        || typeof body.justification !== "string" || body.justification.length > 1024) return new Response(null, { status: 400 });
+      try { return Response.json({ result: await sendNonRealizedManifest(env, body) }, { headers: { "Cache-Control": "no-store" } }); }
+      catch (error) { console.error("Falha na Operação não Realizada:", error); return Response.json({ error: error instanceof Error ? error.message : "Falha na manifestação." }, { status: 502 }); }
     }
     if (!body || typeof body.branch !== "string" || !/^\d{4}$/.test(body.branch)) return new Response(null, { status: 400 });
     try { return Response.json(await sync(env, body.branch), { headers: { "Cache-Control": "no-store" } }); }

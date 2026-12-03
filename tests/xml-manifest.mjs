@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import { SignedXml } from "xml-crypto";
-import { buildManifestEnvelope, parseManifestResponse } from "../integrations/nfe-distribuicao/manifest.js";
+import { buildManifestEnvelope, buildNonRealizedEnvelope, normalizeNonRealizedJustification, parseManifestResponse } from "../integrations/nfe-distribuicao/manifest.js";
 
 const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048, publicKeyEncoding: { type: "spki", format: "pem" }, privateKeyEncoding: { type: "pkcs8", format: "pem" } });
 const documents = [
@@ -28,4 +28,18 @@ assert.equal(result[0].protocol, "123456789012345");
 assert.equal(result[1].status, "573");
 assert.equal(result[1].protocol, null);
 assert.throws(() => parseManifestResponse("<soap:Envelope/>", documents));
-console.log("Ciência: assinatura e interpretação de resposta verificadas.");
+const refusal = buildNonRealizedEnvelope({ ...documents[0], justification: "Mercadoria recusada & não entregue" }, privateKey, undefined, new Date("2026-12-02T10:00:00Z"));
+assert.match(refusal, /<tpEvento>210240<\/tpEvento>/);
+assert.match(refusal, /<descEvento>Operacao nao Realizada<\/descEvento><xJust>Mercadoria recusada &amp; não entregue<\/xJust>/);
+const signedRefusal = refusal.match(/<evento .*?<\/evento>/)?.[0];
+assert.ok(signedRefusal);
+const refusalSignature = signedRefusal.match(/<Signature[\s\S]*?<\/Signature>/)?.[0];
+assert.ok(refusalSignature);
+const refusalVerifier = new SignedXml({ publicCert: publicKey });
+refusalVerifier.loadSignature(refusalSignature);
+assert.equal(refusalVerifier.checkSignature(signedRefusal), true);
+assert.equal(normalizeNonRealizedJustification("  Mercadoria não foi entregue  "), "Mercadoria não foi entregue");
+assert.throws(() => normalizeNonRealizedJustification("Curto"));
+assert.throws(() => normalizeNonRealizedJustification("A".repeat(256)));
+assert.throws(() => normalizeNonRealizedJustification("Motivo com controle \u0001 inválido"));
+console.log("Ciência e Operação não Realizada: assinatura, justificativa e resposta verificadas.");

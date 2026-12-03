@@ -28,6 +28,7 @@ export async function POST(request: Request): Promise<Response> {
     WHERE i.branch = ? AND i.recipient_cnpj = ? AND i.has_summary = 1 AND i.has_full_xml = 0 AND i.canceled = 0
       AND substr(i.access_key, 7, 14) <> i.recipient_cnpj
       AND NOT EXISTS (SELECT 1 FROM site_state AS s WHERE s.key = 'xml_ciencia:' || i.id)
+      AND NOT EXISTS (SELECT 1 FROM site_state AS s WHERE s.key = 'xml_nao_realizada:' || i.id)
       AND NOT EXISTS (SELECT 1 FROM site_state AS s WHERE s.key = 'xml_ciencia_retry:' || i.id AND s.value > ?)
     ORDER BY i.first_seen_at, i.id LIMIT ?`;
   const now = new Date().toISOString();
