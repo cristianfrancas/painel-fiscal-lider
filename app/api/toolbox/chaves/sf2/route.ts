@@ -35,7 +35,7 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json({ ok: true, imported: safe.length, skipped: result.skipped, conflicts, totalPages: result.totalPages, totalItems: result.totalItems },
       { headers: { "cache-control": "no-store" } });
   } catch (error) {
-    return Response.json({ error: error instanceof Error && /^(API SF2:|Resposta SF2)/.test(error.message) ? error.message : "Não foi possível importar as chaves pela SF2." },
+    return Response.json({ error: error instanceof Error && /^(API SF2:|Metadados da SF2|A SF2 retornou)/.test(error.message) ? error.message : "Não foi possível importar as chaves pela SF2." },
       { status: 502, headers: { "cache-control": "no-store" } });
   }
 }

@@ -1,5 +1,5 @@
-import { fiscalBookBranches, type FiscalBookCredentials } from "@/lib/fiscal-book-api";
-import { normalizeNumber, nfeKeyId, validNfeKey, type NfeKeyRecord } from "@/lib/nfe-keys";
+import { fiscalBookBranches, type FiscalBookCredentials } from "./fiscal-book-api.ts";
+import { normalizeNumber, nfeKeyId, validNfeKey, type NfeKeyRecord } from "./nfe-keys.ts";
 
 export type InvoiceKind = "sf1" | "sf2";
 export type InvoiceHeader = {
@@ -192,16 +192,23 @@ export async function listSf2KeysPage(base: string, branch: string, month: strin
   if (!result || !Array.isArray(result.data) || !result.meta || result.meta.apiVersion !== "1.0.0" ||
     result.meta.view !== "HEADERS" || result.meta.page !== page || result.meta.pageSize !== 200 ||
     !Number.isSafeInteger(result.meta.totalPages) || result.meta.totalPages < 0 || result.meta.totalPages > 20000 ||
-    !Number.isSafeInteger(result.meta.totalItems) || result.data.length > 200 ||
-    result.data.some((row) => !validHeader(row, branch))) throw new Error(`Resposta SF2 inválida para a filial ${branch}, página ${page}.`);
+    !Number.isSafeInteger(result.meta.totalItems) || result.data.length > 200) {
+    throw new Error(`Metadados da SF2 inválidos para a filial ${branch}, página ${page}.`);
+  }
+  if (result.meta.branch && result.meta.branch !== branch || result.data.some((row) => !row || row.branch !== branch)) {
+    throw new Error(`A SF2 retornou registros de outra filial para ${branch}, página ${page}.`);
+  }
   const records: NfeKeyRecord[] = [];
   let skipped = 0;
   for (const row of result.data) {
-    const chave = row.accessKey.trim();
-    const serie = normalizeNumber(row.series);
-    const numero = normalizeNumber(row.invoice);
-    if (!validNfeKey(chave) || normalizeNumber(chave.slice(22, 25)) !== serie ||
-      normalizeNumber(chave.slice(25, 34)) !== numero || row.deleted || row.cancelDate) { skipped += 1; continue; }
+    // A SF2 também contém documentos sem chave, sem série ou com número não numérico.
+    // Eles não são NF-e aptas a preencher o C100 do SPED.
+    const chave = typeof row.accessKey === "string" ? row.accessKey.trim() : "";
+    const serie = typeof row.series === "string" ? normalizeNumber(row.series) : "";
+    const numero = typeof row.invoice === "string" ? normalizeNumber(row.invoice) : "";
+    if (!validNfeKey(chave) || !serie || !numero ||
+      normalizeNumber(chave.slice(22, 25)) !== serie || normalizeNumber(chave.slice(25, 34)) !== numero ||
+      row.deleted !== false || row.cancelDate) { skipped += 1; continue; }
     records.push({ key: nfeKeyId(branch, serie, numero), filial: branch, serie, numero, chave });
   }
   return { records, totalPages: result.meta.totalPages, totalItems: result.meta.totalItems, skipped };
