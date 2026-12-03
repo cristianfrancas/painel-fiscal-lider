@@ -11,7 +11,7 @@ function fetchPage(rows, branch = "0111") {
     assert.equal(url.pathname, `/rest/06/0111/API_V2_NFOU/api/v2/invoices-out`);
     assert.equal(url.searchParams.get("VIEW"), "HEADERS");
     return Response.json({ data: rows, meta: {
-      apiVersion: "1.0.0", branch, view: "HEADERS", page: 1, pageSize: 200,
+      apiVersion: "1.1.0", branch, view: "HEADERS", page: 1, pageSize: 200,
       totalItems: rows.length, totalPages: 1,
     } });
   };

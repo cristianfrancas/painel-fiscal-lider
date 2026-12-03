@@ -12,6 +12,7 @@ export type Sf1Header = InvoiceHeader & {
 };
 type InvoiceResponse<T = InvoiceHeader> = { apiVersion: string; data: T[] };
 type InvoicePage<T = InvoiceHeader> = { data: T[]; meta: { apiVersion: string; branch?: string; page: number; pageSize: number; totalItems: number; totalPages: number; view: string } };
+function sf2Version(version: string): boolean { return version === "1.0.0" || version === "1.1.0"; }
 type Sf2OrderItem = { branch: string; invoice: string; series: string; issueDate: string; salesOrder: string;
   item: string; customerName: string; deleted: boolean; cancelDate: string };
 export type OrderInvoice = { invoice: string; series: string; issueDate: string; customerName: string; items: number; canceled: boolean };
@@ -61,7 +62,8 @@ export async function findInvoice(base: string, kind: InvoiceKind, branch: strin
   url.searchParams.set("DELETED", "N");
   const result = await readResponse(url, credentials, fetcher) as InvoiceResponse | null;
   if (result === null) return [];
-  if (result.apiVersion !== "1.0.0" || !Array.isArray(result.data) || result.data.length > 20 ||
+  if (!(kind === "sf2" ? sf2Version(result.apiVersion) : result.apiVersion === "1.0.0") ||
+    !Array.isArray(result.data) || result.data.length > 20 ||
     result.data.some((row) => !validHeader(row, branch) || normalizeNumber(row.invoice) !== normalizeNumber(invoice) || row.series.trim() !== series)) {
     throw new Error(`Resposta ${kind.toUpperCase()} inválida para a filial ${branch}.`);
   }
@@ -123,7 +125,7 @@ export async function findInvoiceOrders(base: string, branch: string, invoice: s
   const result = await readResponse(url, credentials, fetcher) as InvoiceResponse<InvoiceHeader & {
     customerName: string; seller?: string; items: { salesOrder: string }[] }> | null;
   if (result === null) return [];
-  if (result.apiVersion !== "1.0.0" || !Array.isArray(result.data) || result.data.length > 20 ||
+  if (!sf2Version(result.apiVersion) || !Array.isArray(result.data) || result.data.length > 20 ||
     result.data.some((row) => !validHeader(row, branch) || normalizeNumber(row.invoice) !== normalizeNumber(invoice) ||
       !Array.isArray(row.items) || row.items.length > 999 || row.items.some((item) => typeof item.salesOrder !== "string"))) {
     throw new Error(`Resposta SF2 inválida para a filial ${branch}.`);
@@ -154,7 +156,7 @@ export async function findOrderInvoicesPage(base: string, branch: string, order:
   url.searchParams.set("PAGE", String(page));
   url.searchParams.set("PAGESIZE", "200");
   const result = await readResponse(url, credentials, fetcher) as InvoicePage<Sf2OrderItem> | null;
-  if (!result || !Array.isArray(result.data) || !result.meta || result.meta.apiVersion !== "1.0.0" ||
+  if (!result || !Array.isArray(result.data) || !result.meta || !sf2Version(result.meta.apiVersion) ||
     result.meta.view !== "ITEMS" || result.meta.page !== page || result.meta.pageSize !== 200 ||
     !Number.isSafeInteger(result.meta.totalPages) || result.meta.totalPages < 0 || result.meta.totalPages > 100 ||
     !Number.isSafeInteger(result.meta.totalItems) || result.data.length > 200 ||
@@ -194,7 +196,7 @@ export async function listSf2KeysPage(base: string, branch: string, month: strin
   }
   const meta = result.meta;
   const issues = [
-    meta.apiVersion !== "1.0.0" && `versão ${String(meta.apiVersion ?? "ausente").slice(0, 20)}`,
+    !sf2Version(meta.apiVersion) && `versão ${String(meta.apiVersion ?? "ausente").slice(0, 20)}`,
     meta.view !== "HEADERS" && `visão ${String(meta.view ?? "ausente").slice(0, 20)}`,
     meta.page !== page && `página ${String(meta.page ?? "ausente").slice(0, 20)}`,
     meta.pageSize !== 200 && `tamanho ${String(meta.pageSize ?? "ausente").slice(0, 20)}`,
