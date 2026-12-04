@@ -16,6 +16,7 @@ APIs Protheus inspecionadas no código ADVPL recebido:
 | SC5/SC6 | `API_V2_SO` | pedidos, itens, preços e cliente | preço pedido não equivale sempre ao realizado |
 | SF2/SD2 | `API_V2_NF_OUT` | notas e itens de saída | requer tratamento de cancelamentos, devoluções e venda futura para análise histórica |
 | SF1/SD1 | `API_V2_NF_IN` | notas e itens de entrada | aquisição isolada não estabelece custo médio atual |
+| SA5/SD1 | `API_V2_PRDSUP` | última compra por produto, fornecedor, data e preço unitário | última compra não equivale a custo médio ou margem |
 | SA1 | `API_V2_CUSTOMERS` | cliente e localização | dados pessoais exigem restrição de acesso |
 | SA2 | `API_V2_SUPPLIERS` | fornecedor | não substitui custo |
 | SF4 | `API_V2_TES` | TES e indicação fiscal | falta parametrização fiscal completa de preço |
@@ -27,15 +28,17 @@ Não foi identificada API dedicada de SA3 com nomes de vendedores. O CRM já pos
 ## 2. O que esta entrega implementa
 
 - Card Pricing no início, permissões individuais inicialmente desligadas para todas as contas existentes e acesso do administrador.
-- Consulta ao vivo de produtos SB1 por filial, código ou descrição, detalhes, preço base, preços de tabelas DA0/DA1 e estoque SB2. As consultas não gravam no Protheus.
+- Catálogo SB1 carregado na abertura, por filial, com 50 itens por página e busca opcional por código ou descrição; detalhes, preço base, tabelas DA0/DA1 e estoque SB2. As consultas não gravam no Protheus.
+- Referência do preço unitário da última compra por item via `API_V2_PRDSUP`. Mostra a data e o fornecedor quando disponíveis. Triagens de atenção e possível promoção consideram apenas a diferença entre preço base e última compra, na página atual; não representam margem nem autorizam desconto.
 - Cadastro persistente de concorrentes com nome, URL HTTPS, localização, segmento, canal, CEP, filiais, frequência desejada e ativação. Edição preserva o registro e o histórico.
 - Espaço Smart pré-cadastrado a partir do endereço informado pelo usuário; localização e filiais relacionadas podem ser ajustadas no painel antes das comparações.
 - Teste de conexão com o site público cadastrado; registra o resultado na tela sem afirmar autorização de coleta.
+- Descoberta de páginas públicas no sitemap do concorrente e sugestões de equivalência por descrição e medidas. O painel exibe a sugestão, uma prévia de alguns preços publicados e permite vincular para conferência. A associação textual nunca se classifica sozinha como idêntica ou equivalente.
 - Vínculo manual e permanente entre produto Líder e página pública do concorrente, com classificação da correspondência. O código é validado no Protheus.
 - Pesquisa real sob comando do administrador: consulta a página vinculada, verifica `robots.txt`, lê somente JSON-LD `Product/Offer` em BRL, salva preço, ausência de preço ou erro com URL e horário. O histórico não é sobrescrito. Não há resultados simulados.
 - Proteções de URL: HTTPS público, sem credenciais/porta personalizada, domínio igual ao cadastrado, DNS público verificado, redirecionamento bloqueado, timeout e tamanho de resposta limitado.
 
-Pesquisa por produto em sites sem vínculo, fila, coleta automática e alertas **ainda não estão ativos**. A frequência no cadastro registra a intenção; não cria cron por si só. Não apresentamos margem, custo nem lucro sem dados confiáveis.
+Pesquisa periódica em fila e alertas **ainda não estão ativos**. A frequência no cadastro registra a intenção; não cria cron por si só. Não apresentamos margem, custo médio nem lucro sem dados confiáveis. A descoberta por sitemap depende da publicação e da permissão de cada site; produtos sem par sugerido continuam na lista.
 
 ## 3. O que falta pedir à TI
 

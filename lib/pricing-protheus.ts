@@ -11,6 +11,7 @@ export type PricingTablePrice = {
   tableCode: string; tableDescription: string; state: string; salePrice: number;
   validFrom: string; active: boolean; usesBasePrice: boolean;
 };
+export type PricingPurchase = { unitPrice: number; date: string; document: string; supplier: string };
 
 function baseUrl(branch: string): URL {
   if (!BRANCH_NAMES[branch]) throw new Error("Filial inválida.");
@@ -25,7 +26,7 @@ function baseUrl(branch: string): URL {
   return url;
 }
 
-async function apiRead<T>(branch: string, path: string, params?: Record<string, string>): Promise<T> {
+async function apiRead<T>(branch: string, path: string, params?: Record<string, string>, timeoutMs = 25_000): Promise<T> {
   const credentials = await getStoredSftCredentials();
   if (!credentials) throw new Error("Guarde o acesso ao Protheus em Administração para consultar produtos e preços.");
   const url = baseUrl(branch);
@@ -33,7 +34,7 @@ async function apiRead<T>(branch: string, path: string, params?: Record<string, 
   for (const [key, value] of Object.entries(params ?? {})) url.searchParams.set(key, value);
   const auth = btoa(String.fromCharCode(...new TextEncoder().encode(`${credentials.username}:${credentials.password}`)));
   const response = await fetch(url, { method: "GET", headers: { Accept: "application/json", Authorization: `Basic ${auth}` },
-    cache: "no-store", redirect: "manual", signal: AbortSignal.timeout(25_000) });
+    cache: "no-store", redirect: "manual", signal: AbortSignal.timeout(timeoutMs) });
   if (!response.ok) throw new Error(`Consulta ao Protheus indisponível para ${branch} (HTTP ${response.status}).`);
   const body = await response.json() as T;
   if (!body || typeof body !== "object") throw new Error("Resposta inválida do Protheus.");
@@ -51,15 +52,51 @@ function productRow(row: Record<string, unknown>): PricingProduct | null {
 }
 
 export async function searchPricingProducts(branch: string, query: string, page: number) {
-  if (!Number.isInteger(page) || page < 1 || page > 1000 || query.length > 60 || /[^\p{L}\p{N} ._\-\/]/u.test(query))
+  if (!Number.isInteger(page) || page < 1 || page > 10000 || query.length > 60 || /[^\p{L}\p{N} ._\-\/]/u.test(query))
     throw new Error("Pesquisa inválida. Use até 60 caracteres.");
   const body = await apiRead<{ data?: unknown; meta?: { totalItems?: number; totalPages?: number } }>(branch,
-    "/API_V2_PRODUCTS/api/v2/products", { SEARCH: query, PAGE: String(page), PAGESIZE: "30", BLOCKED: "N" });
+    "/API_V2_PRODUCTS/api/v2/products", { SEARCH: query, PAGE: String(page), PAGESIZE: "50", BLOCKED: "N" });
   if (!Array.isArray(body.data)) throw new Error("A API de produtos não retornou uma lista válida.");
   const products = body.data.map((item) => item && typeof item === "object" ? productRow(item as Record<string, unknown>) : null)
     .filter((item): item is PricingProduct => item !== null);
   return { products, page, total: Number(body.meta?.totalItems ?? products.length), totalPages: Number(body.meta?.totalPages ?? 1),
     checkedAt: new Date().toISOString() };
+}
+
+export async function latestPricingPurchases(branch: string, codes: string[]) {
+  if (!BRANCH_NAMES[branch] || codes.length < 1 || codes.length > 50 ||
+    codes.some((code) => !/^[A-Za-z0-9._-]{1,40}$/.test(code))) throw new Error("Lista de produtos inválida.");
+  const purchases: Record<string, PricingPurchase> = {};
+  let partial = false;
+  const unique = [...new Set(codes)];
+  for (let index = 0; index < unique.length; index += 25) {
+    const productCodes = unique.slice(index, index + 25).join(",");
+    let page = 1;
+    while (page <= 4) {
+      const response = await apiRead<{ data?: unknown; meta?: { totalPages?: number } }>(branch,
+        "/API_V2_PRDSUP/api/v2/product-suppliers", { PRODUCT: productCodes, LASTBUY: "S", PAGE: String(page), PAGESIZE: "200" }, 12_000);
+      if (!Array.isArray(response.data)) throw new Error("A API de compras não retornou uma lista válida.");
+      for (const item of response.data) {
+        if (!item || typeof item !== "object") continue;
+        const row = item as Record<string, unknown>;
+        const code = String(row.productCode ?? "").trim();
+        const last = row.lastPurchase;
+        if (!unique.includes(code) || !last || typeof last !== "object") continue;
+        const buy = last as Record<string, unknown>;
+        const unitPrice = Number(buy.unitPrice), date = String(buy.date ?? "");
+        if (!(unitPrice > 0) || !Number.isFinite(unitPrice) || !/^\d{8}$/.test(date)) continue;
+        if (!purchases[code] || date > purchases[code].date) {
+          purchases[code] = { unitPrice, date, document: String(buy.document ?? ""),
+            supplier: String(row.supplierName ?? "") };
+        }
+      }
+      const totalPages = Number(response.meta?.totalPages ?? 1);
+      if (page >= totalPages) break;
+      if (page === 4) partial = true;
+      page += 1;
+    }
+  }
+  return { purchases, partial, checkedAt: new Date().toISOString() };
 }
 
 export async function pricingProductDetails(branch: string, code: string) {

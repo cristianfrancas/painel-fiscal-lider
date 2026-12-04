@@ -752,5 +752,25 @@ body {
 .pricing-competitors article > div:first-child { display: grid; gap: 2px; min-width: 0; }
 .pricing-competitors a { color: var(--primary); overflow-wrap: anywhere; font-size: 13px; }
 .pricing-card details summary { cursor: pointer; font-weight: 750; }
+.pricing-insights { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.pricing-insights > div { display: grid; align-content: start; gap: 4px; border: 1px solid var(--border); border-radius: 11px; padding: 15px; background: var(--muted); }
+.pricing-insights strong { font-size: 27px; line-height: 1; }
+.pricing-insights span { font-weight: 700; }
+.pricing-insights small, .pricing-caption { color: var(--muted-foreground); font-size: 12px; }
+.pricing-review-lists { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px; }
+.pricing-review-lists > div { border: 1px solid var(--border); border-radius: 10px; padding: 13px; }
+.pricing-review-lists ul { margin: 8px 0 0; padding-left: 19px; display: grid; gap: 8px; }
+.pricing-review-lists li { line-height: 1.35; }
+.pricing-review-lists li small { display: block; color: var(--muted-foreground); }
+.pricing-competitor-pick { display: flex; align-items: center; gap: 10px; font-weight: 700; }
+.pricing-competitor-pick select { min-height: 38px; border: 1px solid var(--border); border-radius: 8px; padding: 6px 9px; background: var(--card); color: var(--foreground); }
+.pricing-catalog-table { min-width: 1100px; }
+.pricing-catalog-table td:first-child { min-width: 245px; }
+.pricing-catalog-table td:nth-child(6) { min-width: 235px; }
+.pricing-catalog-table td:nth-child(6) a { font-weight: 700; }
+.pricing-row-actions { display: grid; justify-items: start; gap: 6px; }
+.pricing-chip { display: inline-block; border-radius: 99px; padding: 5px 8px; background: var(--muted); color: var(--foreground); white-space: nowrap; font-size: 11px; font-weight: 700; }
+.pricing-chip-warn { background: #f9e4bf; color: #634314; }
+.pricing-chip-good { background: #dcf3e7; color: #145237; }
 @media (max-width: 850px) { .pricing-form { grid-template-columns: repeat(2, minmax(0, 1fr)); } .pricing-form > .pricing-wide { grid-column: span 2; } }
-@media (max-width: 590px) { .pricing-hero, .pricing-section-head, .pricing-competitors article { flex-direction: column; align-items: stretch; } .pricing-metrics, .pricing-form, .pricing-search { grid-template-columns: 1fr; } .pricing-form > .pricing-wide { grid-column: auto; } }
+@media (max-width: 590px) { .pricing-hero, .pricing-section-head, .pricing-competitors article { flex-direction: column; align-items: stretch; } .pricing-metrics, .pricing-insights, .pricing-review-lists, .pricing-form, .pricing-search { grid-template-columns: 1fr; } .pricing-form > .pricing-wide { grid-column: auto; } }

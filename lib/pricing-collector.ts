@@ -97,6 +97,47 @@ async function fetchPublic(url: URL): Promise<{ html: string; status: number }> 
   return { html: await readBounded(response), status: response.status };
 }
 
+async function publicRobots(origin: string): Promise<string> {
+  const robotsUrl = new URL("/robots.txt", origin);
+  const robots = await fetch(robotsUrl, { method: "GET", redirect: "manual", cache: "no-store",
+    signal: AbortSignal.timeout(8_000), headers: { "User-Agent": userAgent } });
+  if (robots.status === 404) return "";
+  if (robots.status !== 200) throw new Error("Não foi possível verificar as regras públicas do site.");
+  return readBounded(robots);
+}
+
+async function publicXml(url: URL): Promise<string> {
+  await assertPublicDns(url.hostname);
+  const response = await fetch(url, { method: "GET", redirect: "manual", cache: "no-store",
+    signal: AbortSignal.timeout(12_000), headers: { Accept: "application/xml,text/xml", "User-Agent": userAgent } });
+  if (!response.ok || response.status >= 300 && response.status < 400) throw new Error(`Sitemap indisponível (HTTP ${response.status}).`);
+  if (!/xml/i.test(response.headers.get("content-type") ?? "")) throw new Error("O sitemap não retornou XML.");
+  return readBounded(response);
+}
+
+export async function publicProductUrls(website: string): Promise<string[]> {
+  const site = publicSiteUrl(website);
+  const robots = await publicRobots(site.origin);
+  if (!robotsAllows(robots, "/sitemap.xml")) throw new Error("O site não permite consultar o sitemap.");
+  const root = await publicXml(new URL("/sitemap.xml", site.origin));
+  const locations = (xml: string) => [...xml.matchAll(/<loc>\s*([^<]+?)\s*<\/loc>/gi)]
+    .map((match) => match[1].replace(/&amp;/g, "&"));
+  const urls = root.includes("<sitemapindex") ? [] : locations(root);
+  if (root.includes("<sitemapindex")) {
+    const children = locations(root).filter((value) => /product/i.test(value)).slice(0, 6);
+    for (const child of children) {
+      const childUrl = samePublicHost(site.origin, child);
+      if (!robotsAllows(robots, childUrl.pathname + childUrl.search)) continue;
+      urls.push(...locations(await publicXml(childUrl)));
+    }
+  }
+  return [...new Set(urls)].filter((value) => {
+    try { const url = samePublicHost(site.origin, value);
+      return /\/p\/?$/.test(url.pathname) && robotsAllows(robots, url.pathname + url.search);
+    } catch { return false; }
+  }).slice(0, 3000);
+}
+
 export async function testCompetitorConnection(website: string) {
   const url = publicSiteUrl(website);
   const page = await fetchPublic(url);
@@ -149,12 +190,8 @@ export function productPriceFromHtml(html: string): {
 export async function collectLinkedProduct(website: string, productUrl: string) {
   const url = samePublicHost(website, productUrl);
   await assertPublicDns(url.hostname);
-  const robotsUrl = new URL("/robots.txt", url.origin);
-  const robots = await fetch(robotsUrl, { method: "GET", redirect: "manual", cache: "no-store",
-    signal: AbortSignal.timeout(8_000), headers: { "User-Agent": userAgent } });
-  if (robots.status === 200) {
-    if (!robotsAllows(await readBounded(robots), url.pathname + url.search)) throw new Error("O site não permite consultar este caminho em robots.txt.");
-  } else if (robots.status !== 404) throw new Error("Não foi possível verificar as regras públicas do site.");
+  const robots = await publicRobots(url.origin);
+  if (!robotsAllows(robots, url.pathname + url.search)) throw new Error("O site não permite consultar este caminho em robots.txt.");
   const page = await fetchPublic(url);
   return productPriceFromHtml(page.html);
 }

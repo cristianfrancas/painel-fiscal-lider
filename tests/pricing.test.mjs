@@ -15,6 +15,7 @@ function pureFunctions(filename) {
 
 const collector = pureFunctions("pricing-collector.ts");
 const market = pureFunctions("pricing-market.ts");
+const similarity = pureFunctions("pricing-similarity.ts");
 
 test("lê preço BRL apenas de Product/Offer publicado", () => {
   const html = '<script type="application/ld+json">{"@type":"Product","name":"Montante 48","offers":{"price":"15.68","priceCurrency":"BRL"}}</script>';
@@ -36,4 +37,16 @@ test("rejeita URL interna, porta personalizada e domínio diferente", () => {
   assert.throws(() => market.publicSiteUrl("https://example.com:8443"));
   assert.throws(() => market.samePublicHost("https://www.espacosmart.com.br", "https://example.com/produto"));
   assert.equal(market.samePublicHost("https://www.espacosmart.com.br", "https://www.espacosmart.com.br/montante/p").pathname, "/montante/p");
+});
+
+test("sugere produto concorrente com descrição e medidas compatíveis", () => {
+  const products = [{ code: "PERFIL-1", description: "Montante para drywall 48 x 0,48 x 2500mm" }];
+  const urls = [
+    "https://www.espacosmart.com.br/montante-para-drywall-48-x-0-48-x-2500mm-z120-g-m%C2%B2/p",
+    "https://www.espacosmart.com.br/montante-para-drywall-48-x-0-48-x-3000mm-z120-g-m%C2%B2/p",
+  ];
+  const found = similarity.suggestMarketProducts(products, urls)["PERFIL-1"];
+  assert.equal(found.length, 1);
+  assert.equal(found[0].url, urls[0]);
+  assert.ok(found[0].score >= 80);
 });

@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import type { PricingProduct, PricingTablePrice } from "@/lib/pricing-protheus";
+import type { PricingProduct, PricingPurchase, PricingTablePrice } from "@/lib/pricing-protheus";
+import type { MarketSuggestion } from "@/lib/pricing-similarity";
 
 type Competitor = { id: string; name: string; website: string; city: string; state: string; region: string; segment: string;
   channel: "atacado" | "varejo" | "ambos"; zipCode: string; branchCodes: string[]; frequency: "manual" | "diaria" | "semanal" | "mensal"; active: number };
@@ -13,6 +14,9 @@ type Market = { competitors: Competitor[]; links: Link[]; observations: Observat
 type ProductList = { products: PricingProduct[]; page: number; total: number; totalPages: number; checkedAt: string };
 type ProductDetail = { product: PricingProduct; prices: PricingTablePrice[];
   stock: { warehouse: string; onHand: number; available: number }[]; checkedAt: string; notices: string[] };
+type Purchases = { purchases: Record<string, PricingPurchase>; partial: boolean; checkedAt: string };
+type Suggestions = { suggestions: Record<string, MarketSuggestion[]>; catalogUrls: number; checkedAt: string };
+type Preview = { priceCents: number | null; currency: string; productName: string | null; message: string | null; status: string };
 const money = (value: number | null) => value === null ? "Indisponível" :
   new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(value);
 const stamp = (value: string) => new Date(value).toLocaleString("pt-BR");
@@ -34,6 +38,13 @@ export function PricingDashboard({ owner, branches }: { owner: boolean; branches
   const [branch, setBranch] = useState(branches[0]?.[0] ?? "");
   const [query, setQuery] = useState("");
   const [products, setProducts] = useState<ProductList | null>(null);
+  const [purchases, setPurchases] = useState<Purchases | null>(null);
+  const [suggestions, setSuggestions] = useState<Suggestions | null>(null);
+  const [previews, setPreviews] = useState<Record<string, Preview>>({});
+  const [catalogLoading, setCatalogLoading] = useState(true);
+  const [purchaseWarning, setPurchaseWarning] = useState("");
+  const [suggestionWarning, setSuggestionWarning] = useState("");
+  const [selectedCompetitorId, setSelectedCompetitorId] = useState("");
   const [detail, setDetail] = useState<ProductDetail | null>(null);
   const [market, setMarket] = useState<Market>({ competitors: [], links: [], observations: [] });
   const [competitor, setCompetitor] = useState({ ...blankCompetitor, branchCodes: branches.map(([code]) => code) });
@@ -50,6 +61,48 @@ export function PricingDashboard({ owner, branches }: { owner: boolean; branches
   useEffect(() => {
     void readJson<Market>("/api/pricing/market").then(setMarket).catch((err) => setError(err.message));
   }, []);
+  useEffect(() => {
+    if (!branch) return;
+    let cancelled = false;
+    void readJson<ProductList>(`/api/pricing/products?${new URLSearchParams({ branch, q: "", page: "1" })}`)
+      .then((data) => { if (!cancelled) setProducts(data); })
+      .catch((err) => { if (!cancelled) setError(err.message); })
+      .finally(() => { if (!cancelled) setCatalogLoading(false); });
+    return () => { cancelled = true; };
+  }, [branch]);
+  useEffect(() => {
+    if (!products?.products.length || !branch) return;
+    let cancelled = false;
+    const codes = products.products.map((item) => item.code).join(",");
+    void readJson<Purchases>(`/api/pricing/purchases?${new URLSearchParams({ branch, codes })}`)
+      .then((data) => { if (!cancelled) setPurchases(data); })
+      .catch((err) => { if (!cancelled) setPurchaseWarning(err.message); });
+    return () => { cancelled = true; };
+  }, [products, branch]);
+  const activeCompetitors = market.competitors.filter((row) => row.active && row.branchCodes.includes(branch));
+  const chosenCompetitorId = activeCompetitors.some((row) => row.id === selectedCompetitorId) ? selectedCompetitorId : activeCompetitors[0]?.id ?? "";
+  useEffect(() => {
+    if (!products?.products.length || !chosenCompetitorId || !branch) return;
+    let cancelled = false;
+    void readJson<Suggestions>("/api/pricing/suggestions", { action: "suggest", competitorId: chosenCompetitorId, branch,
+      products: products.products.map(({ code, description, barcode }) => ({ code, description, barcode })) })
+      .then(async (data) => {
+        if (cancelled) return;
+        setSuggestions(data);
+        const examples = products.products.map((product) => ({ product, candidate: data.suggestions[product.code]?.[0] }))
+          .filter((item) => item.candidate && item.candidate.score >= 80).slice(0, 3);
+        const found = await Promise.allSettled(examples.map(async ({ product, candidate }) => {
+          const result = await readJson<{ preview: Preview }>("/api/pricing/suggestions", {
+            action: "preview", competitorId: chosenCompetitorId, branch, url: candidate!.url,
+          });
+          return { code: product.code, preview: result.preview };
+        }));
+        if (!cancelled) setPreviews(Object.fromEntries(found.filter((item) => item.status === "fulfilled")
+          .map((item) => [item.value.code, item.value.preview])));
+      })
+      .catch((err) => { if (!cancelled) setSuggestionWarning(err.message); });
+    return () => { cancelled = true; };
+  }, [products, chosenCompetitorId, branch]);
 
   async function run(label: string, task: () => Promise<void>) {
     setBusy(label); setError(""); setMessage("");
@@ -59,8 +112,8 @@ export function PricingDashboard({ owner, branches }: { owner: boolean; branches
   async function search(page = 1) {
     await run("products", async () => {
       const params = new URLSearchParams({ branch, q: query.trim(), page: String(page) });
+      setPurchases(null); setSuggestions(null); setPreviews({}); setPurchaseWarning(""); setSuggestionWarning("");
       setProducts(await readJson<ProductList>(`/api/pricing/products?${params}`)); setDetail(null);
-      setTab("catalog");
     });
   }
   async function openProduct(code: string) {
@@ -92,6 +145,35 @@ export function PricingDashboard({ owner, branches }: { owner: boolean; branches
   }
   const latest = (id: string) => market.observations.find((row) => row.linkId === id);
   const priced = market.links.filter((row) => latest(row.id)?.status === "encontrado").length;
+  const rows = products?.products ?? [];
+  const purchaseCount = rows.filter((row) => purchases?.purchases[row.code]).length;
+  const lowSpread = rows.filter((row) => {
+    const buy = purchases?.purchases[row.code];
+    return buy && row.salesPrice != null && row.salesPrice <= buy.unitPrice * 1.15;
+  });
+  const promotionCandidates = rows.filter((row) => {
+    const buy = purchases?.purchases[row.code];
+    return buy && row.salesPrice != null && row.salesPrice >= buy.unitPrice * 1.35;
+  });
+  const competitorName = activeCompetitors.find((item) => item.id === chosenCompetitorId)?.name ?? "concorrente";
+  const matchedCount = rows.filter((row) => (suggestions?.suggestions[row.code]?.length ?? 0) > 0).length;
+  const purchaseDate = (value: string) => /^\d{8}$/.test(value) ? `${value.slice(6, 8)}/${value.slice(4, 6)}/${value.slice(0, 4)}` : value;
+  async function previewSuggestion(row: PricingProduct, suggestion: MarketSuggestion) {
+    await run(`preview-${row.code}`, async () => {
+      const result = await readJson<{ preview: Preview }>("/api/pricing/suggestions", {
+        action: "preview", competitorId: chosenCompetitorId, branch, url: suggestion.url,
+      });
+      setPreviews((current) => ({ ...current, [row.code]: result.preview }));
+    });
+  }
+  async function linkSuggestion(row: PricingProduct, suggestion: MarketSuggestion) {
+    await run(`link-${row.code}`, async () => {
+      await readJson("/api/pricing/market", { action: "save-link", competitorId: chosenCompetitorId,
+        branch, productCode: row.code, productUrl: suggestion.url, classification: "pendente" });
+      await loadMarket();
+      setMessage(`Possível correspondência de ${row.code} salva para conferência. O preço só será comparado após validar a equivalência.`);
+    });
+  }
 
   return <div className="min-h-screen bg-[var(--background)] text-[var(--foreground)]">
     <header className="site-header"><div className="site-container flex min-h-[76px] flex-wrap items-center justify-between gap-4 py-3">
@@ -108,28 +190,40 @@ export function PricingDashboard({ owner, branches }: { owner: boolean; branches
       </nav>
       {error && <p className="pricing-error" role="alert">{error}</p>}
       {message && <p className="pricing-success" role="status">{message}</p>}
-      {tab === "overview" && <>
-        <div className="pricing-metrics"><article><span>Concorrentes ativos</span><strong>{market.competitors.filter((row) => row.active).length}</strong><small>cadastrados no painel</small></article>
-          <article><span>Produtos vinculados</span><strong>{market.links.length}</strong><small>com endereço público</small></article>
-          <article><span>Preços encontrados</span><strong>{priced}</strong><small>última consulta por vínculo</small></article></div>
-        <section className="pricing-card"><h2>O que está disponível agora</h2><p>O catálogo consulta SB1 e as tabelas DA0/DA1 do Protheus, sem alterar o ERP. O estoque consulta SB2. Cada preço concorrente vem de uma página cadastrada e mantém data, fonte e histórico.</p>
-          <p>O custo real por filial não está nesta API. Por isso, margem, rentabilidade e preço sugerido ainda não são calculados. O campo de referência B1_PRV1 é preço de venda, embora a API da tabela o chame de <code>costPrice</code>.</p>
-          <div className="pricing-actions"><button className="primary-button" type="button" onClick={() => setTab("catalog")}>Consultar produtos</button>
-            <button className="pricing-secondary" type="button" onClick={() => setTab("market")}>Cadastrar concorrentes</button></div></section>
-      </>}
-      {tab === "catalog" && <>
-        <section className="pricing-card"><h2>Produtos e preços do Protheus</h2><p>Pesquisa ao vivo por código ou descrição. Valores da filial selecionada; custo real indisponível.</p>
+      {(tab === "overview" || tab === "catalog") && <>
+        {tab === "overview" && <><div className="pricing-metrics">
+          <article><span>Produtos da filial</span><strong>{products?.total?.toLocaleString("pt-BR") ?? (catalogLoading ? "Carregando…" : "—")}</strong><small>catálogo disponível, 50 por página</small></article>
+          <article><span>Com última compra</span><strong>{purchases ? purchaseCount : "…"}</strong><small>dos {rows.length} produtos desta página</small></article>
+          <article><span>Possíveis pares no mercado</span><strong>{suggestions ? matchedCount : "…"}</strong><small>dos {rows.length} produtos desta página</small></article></div>
+          <section className="pricing-card"><div className="pricing-section-head"><div><h2>Pontos para revisar nesta página</h2><p>Triagem automática do catálogo; confirme impostos, frete, unidade e custo antes de alterar preços.</p></div><small>Filial {branch}</small></div>
+            <div className="pricing-insights"><div><strong>{lowSpread.length}</strong><span>preços de venda até 15% acima da última compra</span><small>Conferir possível aperto de preço</small></div>
+              <div><strong>{promotionCandidates.length}</strong><span>preços de venda pelo menos 35% acima da última compra</span><small>Revisar oportunidades de promoção</small></div>
+              <div><strong>{priced}</strong><span>preços públicos consultados</span><small>Em {market.links.length} vínculos salvos</small></div></div>
+            {purchases && <div className="pricing-review-lists"><div><h3>Conferir preços</h3>{lowSpread.length ? <ul>{lowSpread.slice(0, 5).map((row) => <li key={row.code}><strong>{row.code}</strong> · {row.description} <small>Venda {money(row.salesPrice)} · compra {money(purchases.purchases[row.code].unitPrice)}</small></li>)}</ul> : <p>Nenhum produto nesta página atingiu esse critério.</p>}</div>
+              <div><h3>Revisar para promoção</h3>{promotionCandidates.length ? <ul>{promotionCandidates.slice(0, 5).map((row) => <li key={row.code}><strong>{row.code}</strong> · {row.description} <small>Venda {money(row.salesPrice)} · compra {money(purchases.purchases[row.code].unitPrice)}</small></li>)}</ul> : <p>Nenhum produto nesta página atingiu esse critério.</p>}</div></div>}
+            <p className="pricing-note">A última compra é apenas uma referência. Ela não representa o custo médio, nem considera tributos, frete, despesas ou condições comerciais. Estes indicadores não são margem nem recomendação automática de desconto.</p>
+          </section></>}
+        <section className="pricing-card"><div className="pricing-section-head"><div><h2>Catálogo de produtos e preços</h2><p>A listagem abre automaticamente. Pesquise por código ou descrição e navegue por todas as páginas.</p></div><small>{products?.total?.toLocaleString("pt-BR") ?? "…"} produto(s)</small></div>
           <form className="pricing-search" onSubmit={(event) => { event.preventDefault(); void search(); }}>
-            <label>Filial<select value={branch} onChange={(event) => { setBranch(event.target.value); setProducts(null); setDetail(null); }}>{branches.map(([code, name]) => <option key={code} value={code}>{code} · {name}</option>)}</select></label>
+            <label>Filial<select value={branch} onChange={(event) => { setCatalogLoading(true); setBranch(event.target.value); setQuery(""); setProducts(null); setPurchases(null); setSuggestions(null); setPreviews({}); setDetail(null); }}>{branches.map(([code, name]) => <option key={code} value={code}>{code} · {name}</option>)}</select></label>
             <label>Produto<input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Código ou descrição" maxLength={60} /></label>
-            <button className="primary-button" disabled={!!busy || !branch}>Consultar</button></form></section>
-        {products && <section className="pricing-card"><div className="pricing-section-head"><h2>Resultados</h2><small>{products.total} produto(s) · consulta em {stamp(products.checkedAt)}</small></div>
-          <div className="pricing-scroll"><table className="pricing-table"><thead><tr><th>Código</th><th>Descrição</th><th>Grupo</th><th>Un.</th><th>NCM</th><th>Preço base</th><th></th></tr></thead>
-            <tbody>{products.products.map((row) => <tr key={row.code}><td>{row.code}</td><td>{row.description}</td><td>{row.groupName || row.group}</td><td>{row.unit}</td><td>{row.ncm || "—"}</td><td>{money(row.salesPrice)}</td>
-              <td><button className="pricing-link" type="button" disabled={!!busy} onClick={() => void openProduct(row.code)}>Detalhes</button></td></tr>)}</tbody></table></div>
+            <button className="primary-button" disabled={!!busy || !branch}>Pesquisar</button></form>
+          {activeCompetitors.length > 0 && <label className="pricing-competitor-pick">Comparar com <select value={chosenCompetitorId} onChange={(event) => { setSelectedCompetitorId(event.target.value); setSuggestions(null); setPreviews({}); }}>{activeCompetitors.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
+          <p className="pricing-caption">Venda: preço base informado pelo Protheus. Compra: preço unitário da última compra localizada. Possível produto concorrente: associação por descrição e medidas, sujeita à sua conferência.</p>
+          {catalogLoading && <p role="status">Carregando produtos da filial…</p>}
+          {purchaseWarning && <p className="pricing-note">Últimas compras indisponíveis: {purchaseWarning}</p>}
+          {suggestionWarning && <p className="pricing-note">Sugestões do concorrente indisponíveis: {suggestionWarning}</p>}
+          {products && <><div className="pricing-scroll"><table className="pricing-table pricing-catalog-table"><thead><tr><th>Código e produto</th><th>Grupo / un.</th><th>Venda base</th><th>Última compra</th><th>Revisão</th><th>Possível par em {competitorName}</th><th>Ações</th></tr></thead>
+            <tbody>{products.products.map((row) => { const buy = purchases?.purchases[row.code]; const suggestion = suggestions?.suggestions[row.code]?.[0]; const preview = previews[row.code]; const linked = market.links.some((item) => item.branch === branch && item.productCode === row.code && item.competitorId === chosenCompetitorId); const spread = buy && row.salesPrice != null ? row.salesPrice / buy.unitPrice : null;
+              return <tr key={row.code}><td><strong>{row.code}</strong><span className="pricing-cell-note">{row.description}</span></td><td>{row.groupName || row.group || "—"}<small className="pricing-cell-note">{row.unit || "—"}</small></td><td><strong>{money(row.salesPrice)}</strong></td>
+                <td>{buy ? <><strong>{money(buy.unitPrice)}</strong><small className="pricing-cell-note">{purchaseDate(buy.date)}{buy.supplier ? ` · ${buy.supplier}` : ""}</small></> : purchases ? "Sem compra localizada" : "Consultando…"}</td>
+                <td>{spread == null ? "—" : spread <= 1.15 ? <span className="pricing-chip pricing-chip-warn">Conferir preço</span> : spread >= 1.35 ? <span className="pricing-chip pricing-chip-good">Revisar promoção</span> : <span className="pricing-chip">Acompanhar</span>}</td>
+                <td>{suggestion ? <><a href={suggestion.url} target="_blank" rel="noopener noreferrer">{suggestion.nameHint}</a><small className="pricing-cell-note">Semelhança textual {suggestion.score}% · confirmar especificação</small>{preview && <strong className="pricing-cell-note">{preview.priceCents != null ? money(preview.priceCents / 100) : preview.message || "Preço não exibido"}</strong>}</> : suggestions ? "Sem par confiável" : chosenCompetitorId ? "Buscando…" : "Sem concorrente"}</td>
+                <td><div className="pricing-row-actions"><button className="pricing-link" type="button" disabled={!!busy} onClick={() => void openProduct(row.code)}>Detalhes</button>{suggestion && owner && <><button className="pricing-link" type="button" disabled={!!busy} onClick={() => void previewSuggestion(row, suggestion)}>{busy === `preview-${row.code}` ? "Consultando…" : "Ver preço"}</button><button className="pricing-link" type="button" disabled={!!busy || linked} onClick={() => void linkSuggestion(row, suggestion)}>{linked ? "Vinculado" : "Vincular"}</button></>}</div></td></tr>; })}</tbody></table></div>
           {products.products.length === 0 && <p>Nenhum produto encontrado nessa filial.</p>}
           <div className="pricing-actions"><button className="pricing-secondary" disabled={!!busy || products.page <= 1} onClick={() => void search(products.page - 1)}>Anterior</button>
-            <span>Página {products.page} de {products.totalPages}</span><button className="pricing-secondary" disabled={!!busy || products.page >= products.totalPages} onClick={() => void search(products.page + 1)}>Próxima</button></div></section>}
+            <span>Página {products.page} de {products.totalPages} · consultado em {stamp(products.checkedAt)}</span><button className="pricing-secondary" disabled={!!busy || products.page >= products.totalPages} onClick={() => void search(products.page + 1)}>Próxima</button></div></>}
+        </section>
         {detail && <section className="pricing-card"><div className="pricing-section-head"><div><small>PRODUTO · {branch}</small><h2>{detail.product.code} · {detail.product.description}</h2></div><small>Atualizado em {stamp(detail.checkedAt)}</small></div>
           <p>Grupo: {detail.product.groupName || detail.product.group || "—"} · NCM: {detail.product.ncm || "—"} · EAN: {detail.product.barcode || "—"}</p>
           <div className="pricing-metrics"><article><span>Preço base SB1</span><strong>{money(detail.product.salesPrice)}</strong><small>B1_PRV1 · preço de venda</small></article>
