@@ -1,7 +1,7 @@
 import { getRemittancesActor } from "@/lib/fiscal-access";
 import { branchAllowed } from "@/lib/portal-access";
 import { lookupFutureRemittance, refreshFutureRemittance, stockForTrackedItems } from "@/lib/remittance-api";
-import { deleteTrackedRemittance, getTrackedRemittance, insertTrackedRemittance, listTrackedRemittances, updateTrackedRemittance } from "@/lib/remittance-store";
+import { deleteTrackedRemittance, getTrackedRemittance, insertTrackedRemittance, listTrackedRemittances, mutateTrackedRemittance } from "@/lib/remittance-store";
 import { listViewerAccounts } from "@/lib/viewer-auth";
 
 export const dynamic = "force-dynamic";
@@ -55,8 +55,9 @@ export async function POST(request: Request): Promise<Response> {
       const tracked = await getTrackedRemittance(body.key, actor);
       if (!tracked) return Response.json({ error: "Nota não encontrada na sua carteira." }, { status: 404 });
       const item = await refreshFutureRemittance(tracked);
-      await updateTrackedRemittance(item);
-      return Response.json({ item }, { headers: noStore });
+      const updated = await mutateTrackedRemittance(body.key, actor, (current) => ({ ...current, snapshot: item.snapshot }));
+      if (!updated) return Response.json({ error: "Nota não encontrada na sua carteira." }, { status: 404 });
+      return Response.json({ item: updated }, { headers: noStore });
     }
     if (body.action !== "lookup" && body.action !== "add") return Response.json({ error: "Ação inválida." }, { status: 400 });
     const branch = body.branch, number = body.number, mode = body.mode, series = body.series;
@@ -73,7 +74,15 @@ export async function POST(request: Request): Promise<Response> {
       if (!account) return Response.json({ error: "Libere Saldo de Remessas e a filial para esse usuário em Administração." }, { status: 400 });
       assignee = account.username;
     }
-    const item = { ...found, assignee, createdAt: new Date().toISOString() };
+    let coAssignee = "";
+    if (actor.owner && typeof body.coAssignee === "string" && body.coAssignee.trim()) {
+      const account = (await listViewerAccounts()).find((item) => item.username === body.coAssignee && item.active &&
+        item.portalAccess.modules.remessas && branchAllowed(item.portalAccess, branch));
+      if (!account) return Response.json({ error: "O segundo usuário precisa de acesso ao Saldo de Remessas e à filial." }, { status: 400 });
+      coAssignee = account.username;
+    }
+    if (coAssignee && coAssignee === assignee) return Response.json({ error: "Escolha dois usuários diferentes." }, { status: 400 });
+    const item = { ...found, assignee, coAssignee, createdAt: new Date().toISOString() };
     if (!await insertTrackedRemittance(item)) return Response.json({ error: "Esta nota já está em acompanhamento." }, { status: 409 });
     return Response.json({ item }, { headers: noStore });
   } catch (error) {
@@ -93,27 +102,43 @@ export async function PATCH(request: Request): Promise<Response> {
     if (!item) return Response.json({ error: "Nota não encontrada na sua carteira." }, { status: 404 });
     if (typeof body.note === "string") {
       if (body.note.length > 2000) return Response.json({ error: "Observação muito longa." }, { status: 400 });
-      item.note = body.note.trim();
     }
     if (typeof body.expectedDate === "string") {
       if (body.expectedDate && !/^20\d{2}-\d{2}-\d{2}$/.test(body.expectedDate)) return Response.json({ error: "Data inválida." }, { status: 400 });
-      item.expectedDate = body.expectedDate;
     }
     if (body.customerOrder !== undefined) {
       if (typeof body.customerOrder !== "string" || body.customerOrder.length > 100 || /[\x00-\x1f\x7f]/.test(body.customerOrder)) {
         return Response.json({ error: "Pedido do cliente inválido (máximo de 100 caracteres)." }, { status: 400 });
       }
-      item.customerOrder = body.customerOrder.trim();
     }
     if (body.assignee !== undefined) {
       if (!actor.owner || typeof body.assignee !== "string") return Response.json({ error: "Somente o administrador pode trocar o responsável." }, { status: 403 });
-      const account = (await listViewerAccounts()).find((row) => row.username === body.assignee && row.active &&
-        row.portalAccess.modules.remessas && branchAllowed(row.portalAccess, item.branch));
-      if (!account) return Response.json({ error: "Usuário sem acesso à função ou à filial." }, { status: 400 });
-      item.assignee = account.username;
+      if (body.assignee !== actor.username) {
+        const account = (await listViewerAccounts()).find((row) => row.username === body.assignee && row.active &&
+          row.portalAccess.modules.remessas && branchAllowed(row.portalAccess, item.branch));
+        if (!account) return Response.json({ error: "Usuário sem acesso à função ou à filial." }, { status: 400 });
+      }
     }
-    await updateTrackedRemittance(item);
-    return Response.json({ item }, { headers: noStore });
+    if (body.coAssignee !== undefined) {
+      if (!actor.owner || typeof body.coAssignee !== "string") return Response.json({ error: "Somente o administrador pode definir o segundo usuário." }, { status: 403 });
+      if (body.coAssignee) {
+        const account = (await listViewerAccounts()).find((row) => row.username === body.coAssignee && row.active &&
+          row.portalAccess.modules.remessas && branchAllowed(row.portalAccess, item.branch));
+        if (!account) return Response.json({ error: "Segundo usuário sem acesso à função ou à filial." }, { status: 400 });
+      }
+    }
+    const nextAssignee = typeof body.assignee === "string" ? body.assignee : item.assignee;
+    const nextCoAssignee = typeof body.coAssignee === "string" ? body.coAssignee : item.coAssignee ?? "";
+    if (nextCoAssignee && nextCoAssignee === nextAssignee) return Response.json({ error: "Escolha dois usuários diferentes." }, { status: 400 });
+    const updated = await mutateTrackedRemittance(body.key, actor, (current) => ({ ...current,
+      note: typeof body.note === "string" ? body.note.trim() : current.note,
+      expectedDate: typeof body.expectedDate === "string" ? body.expectedDate : current.expectedDate,
+      customerOrder: typeof body.customerOrder === "string" ? body.customerOrder.trim() : current.customerOrder,
+      assignee: typeof body.assignee === "string" ? body.assignee : current.assignee,
+      coAssignee: typeof body.coAssignee === "string" ? body.coAssignee : current.coAssignee,
+    }));
+    if (!updated) return Response.json({ error: "Nota não encontrada na sua carteira." }, { status: 404 });
+    return Response.json({ item: updated }, { headers: noStore });
   } catch (error) {
     console.error("Falha ao salvar acompanhamento:", error);
     return Response.json({ error: "Não foi possível salvar o acompanhamento." }, { status: 503 });

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import type { StockBalance, TrackedRemittance } from "@/lib/remittance-api";
 import { createWorkbook } from "@/lib/transfer-xlsx";
 
@@ -47,6 +48,7 @@ export function RemittanceDashboard({ owner, username, branches }: {
   const [number, setNumber] = useState("");
   const [series, setSeries] = useState("2");
   const [assignee, setAssignee] = useState("");
+  const [coAssignee, setCoAssignee] = useState("");
   const [filter, setFilter] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -152,24 +154,31 @@ export function RemittanceDashboard({ owner, username, branches }: {
   async function add() {
     await run(async () => {
       const data = await callApi("POST", { action: "add", branch, mode, number: number.trim(),
-        series: mode === "invoice" ? series.trim() : "", assignee: owner ? assignee : undefined });
-      if (data.item) { replace(data.item); setSelectedKey(data.item.key); setPreview(null); setMessage("Nota adicionada à carteira."); }
+        series: mode === "invoice" ? series.trim() : "", assignee: owner ? assignee : undefined,
+        coAssignee: owner ? coAssignee : undefined });
+      if (data.item) { replace(data.item); setSelectedKey(data.item.key); setPreview(null); setMessage("Nota adicionada à carteira compartilhada."); }
     });
   }
   async function save() {
     if (!selected) return;
     await run(async () => {
-      const data = await callApi("PATCH", { key: selected.key, note, expectedDate, customerOrder });
-      if (data.item) replace(data.item);
+      const changes: Record<string, unknown> = { key: selected.key };
+      if (note !== (selected.note ?? "")) changes.note = note;
+      if (expectedDate !== (selected.expectedDate ?? "")) changes.expectedDate = expectedDate;
+      if (customerOrder !== (selected.customerOrder ?? "")) changes.customerOrder = customerOrder;
+      if (Object.keys(changes).length > 1) {
+        const data = await callApi("PATCH", changes);
+        if (data.item) replace(data.item);
+      }
       setMessage("Acompanhamento salvo.");
     });
   }
-  async function assign(value: string) {
+  async function assign(field: "assignee" | "coAssignee", value: string) {
     if (!selected || !owner) return;
     await run(async () => {
-      const data = await callApi("PATCH", { key: selected.key, assignee: value });
+      const data = await callApi("PATCH", { key: selected.key, [field]: value });
       if (data.item) replace(data.item);
-      setMessage("Responsável atualizado.");
+      setMessage("Acesso ao acompanhamento atualizado.");
     });
   }
   async function remove() {
@@ -213,7 +222,7 @@ export function RemittanceDashboard({ owner, username, branches }: {
   return <div className="min-h-screen bg-[var(--background)]">
     <header className="site-header"><div className="site-container flex min-h-[76px] flex-wrap items-center justify-between gap-4 py-3">
       <div className="flex items-center gap-3"><div className="brand-logo"><img src="/lider-logo.png" alt="Líder Construção a seco" /></div><h1 className="brand-title">Saldo de Remessas</h1></div>
-      <a href="/" className="admin-link">Voltar ao início</a>
+      <Link href="/" className="admin-link">Voltar ao início</Link>
     </div></header>
     <main className="site-container space-y-5 pb-16 pt-7">
       <div><p className="section-eyebrow">CARTEIRA DE VENDAS FUTURAS</p><h2 className="page-title">Acompanhe as notas escolhidas</h2>
@@ -233,14 +242,17 @@ export function RemittanceDashboard({ owner, username, branches }: {
           <p>{preview.snapshot?.items.length ?? 0} item(ns) · Saldo líquido do contrato: {money(preview.snapshot?.balanceValue ?? 0)}</p>
           {preview.snapshot?.ambiguous && <p className="rem-warning">Há mais de uma nota principal ou item não localizado neste contrato. Confira antes de atribuir o saldo a uma NF específica.</p>}
           {preview.snapshot?.inconsistent && <p className="rem-warning">O saldo por item não fecha com as quantidades retornadas pelo Protheus. Confira antes de iniciar.</p>}</div>
-          <div className="rem-preview-actions">{owner && <label>Responsável<select value={assignee} onChange={(event) => setAssignee(event.target.value)}>
+          <div className="rem-preview-actions">{owner && <><label>Responsável principal<select value={assignee} onChange={(event) => setAssignee(event.target.value)}>
             <option value="">Minha carteira</option>{operators.filter((operator) => operator.branchCodes === null || operator.branchCodes.includes(branch))
-              .map((operator) => <option key={operator.username} value={operator.username}>{operator.username}</option>)}</select></label>}
+              .map((operator) => <option key={operator.username} value={operator.username}>{operator.username}</option>)}</select></label>
+            <label>Segundo usuário<select value={coAssignee} onChange={(event) => setCoAssignee(event.target.value)}>
+              <option value="">Nenhum</option>{operators.filter((operator) => (operator.branchCodes === null || operator.branchCodes.includes(branch)) && operator.username !== assignee)
+                .map((operator) => <option key={operator.username} value={operator.username}>{operator.username}</option>)}</select></label></>}
             <button className="primary-button" type="button" disabled={busy || Boolean(preview.snapshot?.ambiguous || preview.snapshot?.inconsistent)} onClick={() => void add()}>Iniciar acompanhamento</button></div></div>}
       </section>
       {error && <p role="alert" className="rem-error">{error}</p>}{message && <p role="status" className="rem-success">{message}</p>}
       <section className="surface-card rem-section">
-        <div className="rem-heading"><div><h3>Minha carteira</h3><p>Selecione uma nota para ver itens, pedidos e remessas.</p></div>
+        <div className="rem-heading"><div><h3>Minha carteira</h3><p>Selecione uma nota para ver itens, pedidos e remessas. Os dois acompanhantes compartilham o mesmo registro; atualize a carteira para ver alterações do outro usuário.</p></div>
           <div className="rem-preview-actions"><input aria-label="Filtrar carteira" value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="Buscar cliente, NF, contrato ou pedido" />
             <button className="primary-button" type="button" disabled={busy || !items.length} onClick={() => void refreshAll()}>Atualizar carteira</button></div></div>
         {!visible.length ? <p className="toolbox-muted">Nenhuma nota acompanhada para esses filtros.</p> :
@@ -291,9 +303,12 @@ export function RemittanceDashboard({ owner, username, branches }: {
         <div className="rem-notes"><label>Previsão de entrega<input type="date" value={expectedDate} onChange={(event) => setExpectedDate(event.target.value)} /></label>
           <label>Observação da carteira<textarea value={note} onChange={(event) => setNote(event.target.value)} rows={3} maxLength={2000} placeholder="Obra, contato, combinação de entrega…" /></label>
           <button className="primary-button" type="button" disabled={busy} onClick={() => void save()}>Salvar acompanhamento</button></div>
-        <div className="rem-footer"><span>Responsável: {selected.assignee === username ? "você" : selected.assignee}</span>
-          {owner && <><label>Trocar responsável<select value={selected.assignee === username ? "" : selected.assignee} onChange={(event) => void assign(event.target.value)}>
-            <option value="" disabled>Selecione</option>{operators.filter((operator) => operator.branchCodes === null || operator.branchCodes.includes(selected.branch))
+        <div className="rem-footer"><span>Acompanham: {[selected.assignee, selected.coAssignee].filter(Boolean).map((name) => name === username ? "você" : name).join(" e ")}</span>
+          {owner && <><label>Responsável principal<select value={selected.assignee} onChange={(event) => void assign("assignee", event.target.value)}>
+            <option value={username}>Minha carteira</option>{operators.filter((operator) => (operator.branchCodes === null || operator.branchCodes.includes(selected.branch)) && operator.username !== selected.coAssignee)
+              .map((operator) => <option key={operator.username} value={operator.username}>{operator.username}</option>)}</select></label>
+          <label>Segundo usuário<select value={selected.coAssignee ?? ""} onChange={(event) => void assign("coAssignee", event.target.value)}>
+            <option value="">Nenhum</option>{operators.filter((operator) => (operator.branchCodes === null || operator.branchCodes.includes(selected.branch)) && operator.username !== selected.assignee)
               .map((operator) => <option key={operator.username} value={operator.username}>{operator.username}</option>)}</select></label>
           <button type="button" className="rem-remove" disabled={busy} onClick={() => void remove()}>Retirar da carteira</button></>}</div>
       </section>}

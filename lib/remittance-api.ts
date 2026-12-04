@@ -29,7 +29,7 @@ export type TrackedRemittance = {
   key: string; branch: string; invoice: string; series: string; issueDate: string;
   accessKey: string; customerName: string; customerCode: string; customerStore: string;
   contract: string; contractItems: string[]; billingOrders: string[];
-  assignee: string; createdAt: string; note: string; expectedDate: string; customerOrder: string;
+  assignee: string; coAssignee?: string; createdAt: string; note: string; expectedDate: string; customerOrder: string;
   snapshot: RemittanceSnapshot | null;
 };
 export type StockBalance = {
