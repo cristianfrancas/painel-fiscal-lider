@@ -20,7 +20,7 @@ export async function GET(request: Request): Promise<Response> {
     const status = (query.get("status") ?? "").trim();
     const bookkeeping = (query.get("bookkeeping") ?? "").trim();
     const page = Math.max(1, Math.min(2000, Number(query.get("page") ?? 1) || 1));
-    if ((branch && (!/^\d{4}$/.test(branch) || !branchAllowed(actor.portalAccess, branch))) || supplier.length > 100 || (number && !/^\d{1,9}$/.test(number)) || (key && !/^\d{1,44}$/.test(key)) || (from && !/^20\d{2}-\d{2}-\d{2}$/.test(from)) || (to && !/^20\d{2}-\d{2}-\d{2}$/.test(to)) || !["", "full", "summary", "canceled", "science", "awaiting_science"].includes(status) || !["", "booked", "unbooked", "review", "pending"].includes(bookkeeping)) return Response.json({ error: "Filtros inválidos." }, { status: 400 });
+    if ((branch && (!/^\d{4}$/.test(branch) || !branchAllowed(actor.portalAccess, branch))) || supplier.length > 100 || (number && !/^\d{1,9}$/.test(number)) || (key && !/^\d{1,44}$/.test(key)) || (from && !/^20\d{2}-\d{2}-\d{2}$/.test(from)) || (to && !/^20\d{2}-\d{2}-\d{2}$/.test(to)) || !["", "full", "summary", "canceled", "science", "awaiting_science", "outside_science_window"].includes(status) || !["", "booked", "unbooked", "review", "pending"].includes(bookkeeping)) return Response.json({ error: "Filtros inválidos." }, { status: 400 });
     const where: string[] = ["(has_summary = 1 OR has_full_xml = 1)", "substr(access_key, 7, 14) <> recipient_cnpj"];
     const binds: (string | number)[] = [];
     if (actor.portalAccess.branchCodes !== null) { where.push(`branch IN (${actor.portalAccess.branchCodes.map(() => "?").join(",") || "''"})`); binds.push(...actor.portalAccess.branchCodes); }
@@ -39,7 +39,8 @@ export async function GET(request: Request): Promise<Response> {
     if (status === "summary") where.push("has_full_xml = 0 AND canceled = 0");
     if (status === "canceled") where.push("canceled = 1");
     if (status === "science") where.push("has_full_xml = 0 AND canceled = 0 AND EXISTS (SELECT 1 FROM site_state WHERE key = 'xml_ciencia:' || received_xml_invoices.id)");
-    if (status === "awaiting_science") where.push("has_full_xml = 0 AND canceled = 0 AND NOT EXISTS (SELECT 1 FROM site_state WHERE key = 'xml_ciencia:' || received_xml_invoices.id) AND NOT EXISTS (SELECT 1 FROM site_state WHERE key = 'xml_nao_realizada:' || received_xml_invoices.id)");
+    if (status === "awaiting_science") where.push("has_full_xml = 0 AND canceled = 0 AND (issue_date IS NULL OR issue_date >= date('now', '-10 days')) AND NOT EXISTS (SELECT 1 FROM site_state WHERE key = 'xml_ciencia:' || received_xml_invoices.id) AND NOT EXISTS (SELECT 1 FROM site_state WHERE key = 'xml_nao_realizada:' || received_xml_invoices.id)");
+    if (status === "outside_science_window") where.push("has_full_xml = 0 AND canceled = 0 AND issue_date < date('now', '-10 days') AND NOT EXISTS (SELECT 1 FROM site_state WHERE key = 'xml_ciencia:' || received_xml_invoices.id) AND NOT EXISTS (SELECT 1 FROM site_state WHERE key = 'xml_nao_realizada:' || received_xml_invoices.id)");
     if (bookkeeping) {
       where.push("canceled = 0");
       where.push(bookkeeping === "pending" ? "b.value IS NULL" : "json_extract(b.value, '$.status') = ?");
@@ -61,7 +62,8 @@ export async function GET(request: Request): Promise<Response> {
         COALESCE(SUM(CASE WHEN canceled = 1 THEN 1 ELSE 0 END), 0) AS canceled,
         COALESCE(SUM(CASE WHEN canceled = 0 AND has_full_xml = 1 THEN 1 ELSE 0 END), 0) AS full,
         COALESCE(SUM(CASE WHEN canceled = 0 AND has_full_xml = 0 THEN 1 ELSE 0 END), 0) AS summary,
-        COALESCE(SUM(CASE WHEN canceled = 0 AND has_full_xml = 0 AND NOT EXISTS (SELECT 1 FROM site_state WHERE key = 'xml_ciencia:' || received_xml_invoices.id) AND NOT EXISTS (SELECT 1 FROM site_state WHERE key = 'xml_nao_realizada:' || received_xml_invoices.id) THEN 1 ELSE 0 END), 0) AS awaitingCiencia
+        COALESCE(SUM(CASE WHEN canceled = 0 AND has_full_xml = 0 AND (issue_date IS NULL OR issue_date >= date('now', '-10 days')) AND NOT EXISTS (SELECT 1 FROM site_state WHERE key = 'xml_ciencia:' || received_xml_invoices.id) AND NOT EXISTS (SELECT 1 FROM site_state WHERE key = 'xml_nao_realizada:' || received_xml_invoices.id) THEN 1 ELSE 0 END), 0) AS awaitingCiencia,
+        COALESCE(SUM(CASE WHEN canceled = 0 AND has_full_xml = 0 AND issue_date < date('now', '-10 days') AND NOT EXISTS (SELECT 1 FROM site_state WHERE key = 'xml_ciencia:' || received_xml_invoices.id) AND NOT EXISTS (SELECT 1 FROM site_state WHERE key = 'xml_nao_realizada:' || received_xml_invoices.id) THEN 1 ELSE 0 END), 0) AS outsideScienceWindow
         ,COALESCE(SUM(CASE WHEN canceled = 0 AND json_extract(b.value, '$.status') = 'booked' THEN 1 ELSE 0 END), 0) AS booked,
         COALESCE(SUM(CASE WHEN canceled = 0 AND json_extract(b.value, '$.status') = 'unbooked' THEN 1 ELSE 0 END), 0) AS unbooked,
         COALESCE(SUM(CASE WHEN canceled = 0 AND json_extract(b.value, '$.status') = 'review' THEN 1 ELSE 0 END), 0) AS review,
@@ -70,6 +72,7 @@ export async function GET(request: Request): Promise<Response> {
     ]);
     return Response.json({ records: records.results.slice(0, 50), hasMore: records.results.length > 50,
       summary,
+      scienceCutoff: new Date(Date.now() - 10 * 24 * 60 * 60_000).toISOString().slice(0, 10),
       branches: config.branches.filter((item) => item.active && branchAllowed(actor.portalAccess, item.code)).map(({ code, city, uf, cnpj }) => ({ code, city, uf, cnpj, displayName: code === "0101" ? "Matriz" : city })),
       cursors: cursors.results.filter((row) => branchAllowed(actor.portalAccess, (row as { branch: string }).branch)), runs: runs.results.filter((row) => branchAllowed(actor.portalAccess, (row as { branch: string }).branch)), syncConfigured: Boolean(env.XML_COLLECTOR_TOKEN), manualSyncConfigured: Boolean(env.XML_COLLECTOR_TOKEN && env.XML_WORKER_URL), owner: actor.owner,
       access: { fiscal: actor.fiscalAccess, transfers: actor.transfersAccess, toolbox: actor.toolboxAccess, crm: actor.crmAccess, orderInvoice: actor.orderInvoiceAccess },

@@ -30,6 +30,7 @@ export async function POST(request: Request): Promise<Response> {
   if (!branch) return Response.json({ error: "Filial indisponível." }, { status: 404 });
   const candidate = await env.DB.prepare(`SELECT i.id FROM received_xml_invoices AS i
     WHERE i.branch = ? AND i.recipient_cnpj = ? AND i.has_summary = 1 AND i.has_full_xml = 0 AND i.canceled = 0
+      AND (i.issue_date IS NULL OR i.issue_date >= date('now', '-10 days'))
       AND substr(i.access_key, 7, 14) <> i.recipient_cnpj
       AND NOT EXISTS (SELECT 1 FROM site_state AS s WHERE s.key = 'xml_ciencia:' || i.id)
       AND NOT EXISTS (SELECT 1 FROM site_state AS s WHERE s.key = 'xml_nao_realizada:' || i.id)
