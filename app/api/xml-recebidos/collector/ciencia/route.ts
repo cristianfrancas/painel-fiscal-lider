@@ -38,13 +38,15 @@ export async function POST(request: Request): Promise<Response> {
     const results = await registerCiencia(candidates.results.map((item) => item.id));
     const accepted = results.filter((item) => item.status === "135" && item.protocol).length;
     const rejected = results.filter((item) => item.status !== "135" || !item.protocol);
+    const rejectionSummary = [...new Map(rejected.map((item) => [item.status, item.message])).entries()]
+      .map(([status, message]) => `${status}: ${message.slice(0, 100)}`).join("; ").slice(0, 500);
     const retryAfter = new Date(Date.now() + 24 * 60 * 60_000).toISOString();
     for (const item of rejected) {
       await env.DB.prepare("INSERT INTO site_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
         .bind(`xml_ciencia_retry:${item.id}`, retryAfter).run();
     }
     await env.DB.prepare("INSERT INTO received_xml_sync_runs (id, branch, cnpj, request_nsu, returned_nsu, max_nsu, status_code, document_count, checked_at, message) VALUES (?, ?, ?, ?, NULL, NULL, 'CIENCIA', ?, ?, ?)")
-      .bind(crypto.randomUUID(), branch.code, branch.cnpj, "000000000000000", accepted, new Date().toISOString(), `${accepted} registrada(s); ${rejected.length} não confirmada(s) pela SEFAZ.`).run();
+      .bind(crypto.randomUUID(), branch.code, branch.cnpj, "000000000000000", accepted, new Date().toISOString(), `${accepted} registrada(s); ${rejected.length} não confirmada(s) pela SEFAZ.${rejectionSummary ? ` Motivo: ${rejectionSummary}` : ""}`).run();
     const more = await env.DB.prepare(candidateSql).bind(branch.code, branch.cnpj, new Date().toISOString(), 1).first<{ id: string }>();
     return Response.json({ processed: results.length, accepted, rejected: rejected.length, hasMore: Boolean(more) }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
