@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { BRANCH_NAMES } from "@/lib/portal-access";
 import { getStoredSftCredentials } from "@/lib/sft-api-credentials";
-import { isPricingResaleGroup } from "@/lib/pricing-groups";
+import { isPricingResaleGroup, isPricingResaleProduct } from "@/lib/pricing-groups";
 
 export type PricingProduct = {
   code: string; description: string; group: string; groupName: string;
@@ -52,7 +52,9 @@ function productRow(row: Record<string, unknown>): PricingProduct | null {
     salesPrice: Number.isFinite(price) && price > 0 ? price : null, active: row.active !== false };
 }
 
-const groupCache = new Map<string, { expiresAt: number; codes: string[]; excluded: Set<string> }>();
+const groupCache = new Map<string, { expiresAt: number; codes: string[] }>();
+const catalogCache = new Map<string, { expiresAt: number; products: PricingProduct[] }>();
+const catalogLoading = new Map<string, Promise<PricingProduct[]>>();
 
 export async function listPricingGroups(branch: string) {
   const groups: { code: string; name: string; blocked: boolean }[] = [];
@@ -89,24 +91,54 @@ async function commercialPricingGroups(branch: string) {
   const cached = groupCache.get(branch);
   if (cached && cached.expiresAt > Date.now()) return cached;
   const groups = await listPricingGroups(branch);
-  const excluded = new Set(groups.filter((item) => !isPricingResaleGroup(item.code, item.name)).map((item) => item.code));
   const codes = [...new Set(groups.filter((item) => !item.blocked && isPricingResaleGroup(item.code, item.name)).map((item) => item.code))];
   if (!codes.length || codes.length > 500) throw new Error("Não foi possível selecionar os grupos de revenda.");
-  const result = { codes, excluded, expiresAt: Date.now() + 10 * 60_000 };
+  const result = { codes, expiresAt: Date.now() + 10 * 60_000 };
   groupCache.set(branch, result);
   return result;
+}
+
+async function commercialPricingCatalog(branch: string): Promise<PricingProduct[]> {
+  const cached = catalogCache.get(branch);
+  if (cached && cached.expiresAt > Date.now()) return cached.products;
+  const loading = catalogLoading.get(branch);
+  if (loading) return loading;
+  const task = (async () => {
+    const { codes } = await commercialPricingGroups(branch);
+    const params = { PAGE: "1", PAGESIZE: "200", BLOCKED: "N", GROUP: codes.join(",") };
+    const path = "/API_V2_PRODUCTS/api/v2/products";
+    const first = await apiRead<{ data?: unknown; meta?: { totalPages?: number } }>(branch, path, params);
+    if (!Array.isArray(first.data)) throw new Error("A API de produtos não retornou uma lista válida.");
+    const totalPages = Number(first.meta?.totalPages ?? 1);
+    if (!Number.isInteger(totalPages) || totalPages < 1 || totalPages > 100)
+      throw new Error("A API de produtos retornou uma paginação inválida.");
+    const rows = [...first.data];
+    for (let start = 2; start <= totalPages; start += 3) {
+      const pages = await Promise.all(Array.from({ length: Math.min(3, totalPages - start + 1) }, (_, index) =>
+        apiRead<{ data?: unknown }>(branch, path, { ...params, PAGE: String(start + index) })));
+      for (const page of pages) {
+        if (!Array.isArray(page.data)) throw new Error("A API de produtos retornou uma página inválida.");
+        rows.push(...page.data);
+      }
+    }
+    const products = rows.map((item) => item && typeof item === "object" ? productRow(item as Record<string, unknown>) : null)
+      .filter((item): item is PricingProduct => item !== null && isPricingResaleProduct(item));
+    catalogCache.set(branch, { products, expiresAt: Date.now() + 10 * 60_000 });
+    return products;
+  })();
+  catalogLoading.set(branch, task);
+  try { return await task; } finally { catalogLoading.delete(branch); }
 }
 
 export async function searchPricingProducts(branch: string, query: string, page: number) {
   if (!Number.isInteger(page) || page < 1 || page > 10000 || query.length > 60 || /[^\p{L}\p{N} ._\-\/]/u.test(query))
     throw new Error("Pesquisa inválida. Use até 60 caracteres.");
-  const { codes, excluded } = await commercialPricingGroups(branch);
-  const body = await apiRead<{ data?: unknown; meta?: { totalItems?: number; totalPages?: number } }>(branch,
-    "/API_V2_PRODUCTS/api/v2/products", { SEARCH: query, PAGE: String(page), PAGESIZE: "50", BLOCKED: "N", GROUP: codes.join(",") });
-  if (!Array.isArray(body.data)) throw new Error("A API de produtos não retornou uma lista válida.");
-  const products = body.data.map((item) => item && typeof item === "object" ? productRow(item as Record<string, unknown>) : null)
-    .filter((item): item is PricingProduct => item !== null && !excluded.has(item.group));
-  return { products, page, total: Number(body.meta?.totalItems ?? products.length), totalPages: Number(body.meta?.totalPages ?? 1),
+  const catalog = await commercialPricingCatalog(branch);
+  const needle = query.trim().normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase();
+  const matches = needle ? catalog.filter((item) =>
+    `${item.code} ${item.description}`.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().includes(needle)) : catalog;
+  const products = matches.slice((page - 1) * 50, page * 50);
+  return { products, page, total: matches.length, totalPages: Math.max(1, Math.ceil(matches.length / 50)),
     checkedAt: new Date().toISOString() };
 }
 
@@ -156,8 +188,7 @@ export async function pricingProductDetails(branch: string, code: string) {
   if (rawProduct.status === "rejected") throw rawProduct.reason;
   const product = productRow(rawProduct.value);
   if (!product) throw new Error("Produto não encontrado.");
-  const { codes } = await commercialPricingGroups(branch);
-  if (!codes.includes(product.group)) throw new Error("Produto de grupo interno não pertence ao Pricing.");
+  if (!isPricingResaleProduct(product)) throw new Error("Produto fora do catálogo de revenda não pertence ao Pricing.");
   const prices: PricingTablePrice[] = rawPrices.status === "fulfilled" && Array.isArray(rawPrices.value.items)
     ? rawPrices.value.items.filter((row): row is Record<string, unknown> => !!row && typeof row === "object")
       .filter((row) => String(row.productCode ?? "").trim() === code && row.active !== false)

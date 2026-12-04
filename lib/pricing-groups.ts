@@ -16,3 +16,22 @@ export function isInternalPricingGroup(name: string): boolean {
 export function isPricingResaleGroup(code: string, name: string): boolean {
   return resaleGroupCodes.has(code.trim().toUpperCase()) && !isInternalPricingGroup(name);
 }
+
+function normalizeProductText(value: string): string {
+  return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .toUpperCase().replace(/[^A-Z0-9]+/g, " ").trim();
+}
+
+// Alguns itens de uso interno e serviços foram cadastrados em grupos de revenda.
+// A descrição complementa o grupo; não basta confiar no nome "Acessórios".
+export function isPricingResaleProduct(product: {
+  code: string; description: string; group: string; groupName: string;
+}): boolean {
+  if (!isPricingResaleGroup(product.group, product.groupName)) return false;
+  const code = product.code.trim().toUpperCase();
+  if (code.startsWith("CONS.")) return false;
+  const description = normalizeProductText(product.description);
+  if (!description || description === "PRODUTO") return false;
+  return !/\b(?:PERSIANA|TOALHA|CAMINHONEIRO|EXPOSITOR|PILHA|BOTINA|CAPACETE|LONA|PROJETO|ESCOP(?:O)?|SOLAR)\b/.test(description)
+    && !/\b(?:MASCARA EPI|OCULOS DE SEGURANCA|LUVA PIGMENTADA|PROTETOR AURICULAR|FITA DE DEMARCACAO DE SOLO|REMOVEDOR DE FERRUGEM)\b/.test(description);
+}

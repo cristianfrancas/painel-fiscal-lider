@@ -67,4 +67,9 @@ test("retira grupos de escritório e consumo sem afetar revenda", () => {
   assert.equal(groups.isPricingResaleGroup("0038", "AVARIAS - GERAL"), false);
   assert.equal(groups.isPricingResaleGroup("0023", "SOLAR"), false);
   assert.equal(groups.isPricingResaleGroup("MER", "MERCADORIAS PARA REVENDA"), false);
+  assert.equal(groups.isPricingResaleProduct({ code: "CONS.00.0241", description: "TOALHA DE ROSTO", group: "0020", groupName: "ACESSORIOS" }), false);
+  assert.equal(groups.isPricingResaleProduct({ code: "DIVS.00.0349", description: "BOTINA NUMERO 40", group: "0021", groupName: "FERRAMENTAS" }), false);
+  assert.equal(groups.isPricingResaleProduct({ code: "FIXA.00.0122", description: "PARAFUSO 1/2 X 1/4 A307 SOLAR", group: "0020", groupName: "ACESSORIOS" }), false);
+  assert.equal(groups.isPricingResaleProduct({ code: "DIVS.00.0020", description: "ALCAPAO PARA DRYWALL 30X30", group: "0020", groupName: "ACESSORIOS" }), true);
+  assert.equal(groups.isPricingResaleProduct({ code: "DIVS.00.0317", description: "FL0110 ESPATULA INOX 4 POL", group: "0021", groupName: "FERRAMENTAS" }), true);
 });
