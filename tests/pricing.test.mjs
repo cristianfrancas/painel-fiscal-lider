@@ -16,6 +16,7 @@ function pureFunctions(filename) {
 const collector = pureFunctions("pricing-collector.ts");
 const market = pureFunctions("pricing-market.ts");
 const similarity = pureFunctions("pricing-similarity.ts");
+const groups = pureFunctions("pricing-groups.ts");
 
 test("lê preço BRL apenas de Product/Offer publicado", () => {
   const html = '<script type="application/ld+json">{"@type":"Product","name":"Montante 48","offers":{"price":"15.68","priceCurrency":"BRL"}}</script>';
@@ -49,4 +50,11 @@ test("sugere produto concorrente com descrição e medidas compatíveis", () => 
   assert.equal(found.length, 1);
   assert.equal(found[0].url, urls[0]);
   assert.ok(found[0].score >= 80);
+});
+
+test("retira grupos de escritório e consumo sem afetar revenda", () => {
+  assert.equal(groups.isInternalPricingGroup("MAT.PARA ESCRITORIO E AFINS"), true);
+  assert.equal(groups.isInternalPricingGroup("Materiais de Consumo"), true);
+  assert.equal(groups.isInternalPricingGroup("Materiais para Escritório"), true);
+  assert.equal(groups.isInternalPricingGroup("PERFIS PARA DRYWALL"), false);
 });
