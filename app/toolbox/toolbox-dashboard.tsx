@@ -156,7 +156,7 @@ export function ToolboxDashboard({ branches, fiscal, agenda, keyCounts, retidos,
   return <div className="min-h-screen bg-[var(--background)]">
     <header className="site-header"><div className="site-container flex min-h-[76px] flex-wrap items-center justify-between gap-4 py-3">
       <div className="flex items-center gap-3"><div className="brand-logo"><img src="/lider-logo.png" alt="Líder Construção a seco" /></div><h1 className="brand-title">{areaLabel}</h1></div>
-      <nav aria-label="Navegação"><Link href="/" className="admin-link">Voltar ao início</Link></nav>
+      <nav aria-label="Navegação"><Link href="/" className="admin-link" onClick={(event) => { event.preventDefault(); window.location.assign("/"); }}>Voltar ao início</Link></nav>
     </div></header>
     <main className="site-container pb-16 pt-7">{content}</main>
   </div>;
