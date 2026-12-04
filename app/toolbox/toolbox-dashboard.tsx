@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { Check, Download, FileText, Upload } from "lucide-react";
 import { Tabs, TabsContent } from "@/components/ui/tabs";
 import { brl, monthLabel } from "@/lib/dashboard";
@@ -18,13 +19,14 @@ type Props = {
   fiscal: { summaries: FiscalSummary[]; periods: FiscalPeriod[]; balances: FiscalBalance[]; spedResults: SpedResult[]; storageAvailable: boolean };
   agenda: { closures: AgendaPeriod[]; steps: AgendaStep[]; attachments: AgendaAttachment[]; storageAvailable: boolean };
   keyCounts: Record<string, number> | null;
-  retidos: RetidosData;
-  parcelamentos: ParcelamentosData;
+  retidos?: RetidosData;
+  parcelamentos?: ParcelamentosData;
   isOwner: boolean;
   initialArea: "agenda" | "parcelamentos" | "retidos" | "chaves";
   canAccessAgenda: boolean;
   canAccessParcelamentos: boolean;
   canAccessRetidos: boolean;
+  embedded?: boolean;
 };
 
 function dateLabel(day: string): string { return `${day.slice(8, 10)}/${day.slice(5, 7)}/${day.slice(0, 4)}`; }
@@ -35,7 +37,7 @@ function deadlineLabel(day: string, done: boolean, today: string): string {
   return "Pendente";
 }
 
-export function ToolboxDashboard({ branches, fiscal, agenda, keyCounts, retidos, parcelamentos, isOwner, initialArea, canAccessAgenda, canAccessParcelamentos, canAccessRetidos }: Props) {
+export function ToolboxDashboard({ branches, fiscal, agenda, keyCounts, retidos, parcelamentos, isOwner, initialArea, canAccessAgenda, canAccessParcelamentos, canAccessRetidos, embedded = false }: Props) {
   const router = useRouter();
   const areaLabel = { agenda: "Agenda Fiscal", parcelamentos: "Parcelamentos", retidos: "Retidos Federais", chaves: "Correção SPED" }[initialArea];
   const [month, setMonth] = useState(fiscal.periods[0]?.month ?? "");
@@ -123,14 +125,8 @@ export function ToolboxDashboard({ branches, fiscal, agenda, keyCounts, retidos,
     finally { setPending(""); }
   }
 
-  return <div className="min-h-screen bg-[var(--background)]">
-    <header className="site-header"><div className="site-container flex min-h-[76px] flex-wrap items-center justify-between gap-4 py-3">
-      <div className="flex items-center gap-3"><div className="brand-logo"><img src="/lider-logo.png" alt="Líder Construção a seco" /></div><h1 className="brand-title">{areaLabel}</h1></div>
-      <nav aria-label="Navegação"><a href="/" className="admin-link">Voltar ao início</a></nav>
-    </div></header>
-    <main className="site-container pb-16 pt-7">
-      <Tabs value={initialArea} className="gap-5">
-        <div><p className="section-eyebrow">ROTINA FISCAL</p><h2 className="page-title">{areaLabel}</h2><p className="toolbox-muted mt-1">Acompanhe os dados e arquivos desta função.</p></div>
+  const content = <Tabs value={initialArea} className="gap-5">
+        {!embedded && <div><p className="section-eyebrow">ROTINA FISCAL</p><h2 className="page-title">{areaLabel}</h2><p className="toolbox-muted mt-1">Acompanhe os dados e arquivos desta função.</p></div>}
         {canAccessAgenda && <TabsContent value="agenda" className="space-y-5">
           {(!fiscal.storageAvailable || !agenda.storageAvailable) && <p className="storage-warning" role="alert">A agenda está indisponível. Tente novamente mais tarde.</p>}
           {!fiscal.periods.length && <section className="surface-card"><h3>Sem apuração mensal</h3><p className="toolbox-muted mt-2">{isOwner ? "Envie a SFT do mês em Administração para iniciar a Agenda Fiscal." : "Aguarde a SFT mensal do administrador."}</p></section>}
@@ -152,11 +148,17 @@ export function ToolboxDashboard({ branches, fiscal, agenda, keyCounts, retidos,
             </section>
           </>}
         </TabsContent>}
-        {canAccessParcelamentos && <TabsContent value="parcelamentos"><ParcelamentosPanel data={parcelamentos} isOwner={isOwner} /></TabsContent>}
-        {canAccessRetidos && <TabsContent value="retidos"><RetidosPanel data={retidos} isOwner={isOwner} /></TabsContent>}
+        {canAccessParcelamentos && parcelamentos && <TabsContent value="parcelamentos"><ParcelamentosPanel data={parcelamentos} isOwner={isOwner} /></TabsContent>}
+        {canAccessRetidos && retidos && <TabsContent value="retidos"><RetidosPanel data={retidos} isOwner={isOwner} /></TabsContent>}
         {isOwner && <TabsContent value="chaves"><ChavesPanel branches={branches} fiscal={fiscal} agenda={agenda} keyCounts={keyCounts} onImported={() => router.refresh()} /></TabsContent>}
-      </Tabs>
-    </main>
+      </Tabs>;
+  if (embedded) return content;
+  return <div className="min-h-screen bg-[var(--background)]">
+    <header className="site-header"><div className="site-container flex min-h-[76px] flex-wrap items-center justify-between gap-4 py-3">
+      <div className="flex items-center gap-3"><div className="brand-logo"><img src="/lider-logo.png" alt="Líder Construção a seco" /></div><h1 className="brand-title">{areaLabel}</h1></div>
+      <nav aria-label="Navegação"><Link href="/" className="admin-link">Voltar ao início</Link></nav>
+    </div></header>
+    <main className="site-container pb-16 pt-7">{content}</main>
   </div>;
 }
 

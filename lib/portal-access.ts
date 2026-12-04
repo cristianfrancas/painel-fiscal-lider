@@ -9,7 +9,7 @@ export const PORTAL_MODULES = [
   { key: "cancelamentos", label: "Cancelamentos", href: "/cancelamentos", description: "Consulta e acompanhamento das notas", icon: "files" },
   { key: "apuracao", label: "Apuração Fiscal", href: "/fiscal", description: "ICMS e SPED por filial", icon: "calculator" },
   { key: "ajustes", label: "Ajustes Fiscais", href: "/fiscal?tab=ajustes", description: "Simulação proporcional de ICMS", icon: "adjustments" },
-  { key: "agenda", label: "Agenda Fiscal", href: "/toolbox?area=agenda", description: "Fechamento e conferência mensal", icon: "calendar" },
+  { key: "agenda", label: "Agenda Fiscal", href: "/fiscal?tab=agenda", description: "Fechamento e conferência mensal", icon: "calendar" },
   { key: "errosModalidade", label: "Erro de Modalidade", href: "/erro-modalidade", description: "Alertas da série R", icon: "alert" },
   { key: "parcelamentos", label: "Parcelamentos", href: "/toolbox?area=parcelamentos", description: "Guias e lançamentos", icon: "wallet" },
   { key: "retidos", label: "Retidos Federais", href: "/toolbox?area=retidos", description: "IRRF, CSRF, INSS e ISS", icon: "receipt" },

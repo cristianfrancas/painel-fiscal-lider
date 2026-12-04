@@ -1,12 +1,14 @@
 "use client";
 
 import { Fragment, useCallback, useMemo, useState } from "react";
+import Link from "next/link";
 import { AlertTriangle, FileDown, LockKeyhole, Save } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { brl, integer, monthLabel } from "@/lib/dashboard";
 import type { FiscalBalance, FiscalPeriod, SpedResult } from "@/lib/data-store";
 import type { FiscalSummary } from "@/lib/parse-unified-sft";
-import type { AgendaStep } from "@/lib/fiscal-agenda";
+import type { AgendaAttachment, AgendaPeriod, AgendaStep } from "@/lib/fiscal-agenda";
+import { ToolboxDashboard } from "@/app/toolbox/toolbox-dashboard";
 import { FiscalLinesPanel } from "./fiscal-lines-panel";
 import { FiscalAdjustmentsPanel } from "./fiscal-adjustments-panel";
 import { SpedPanel } from "./sped-panel";
@@ -17,19 +19,23 @@ type Props = {
   balances: FiscalBalance[];
   spedResults: SpedResult[];
   agendaSteps: AgendaStep[];
+  agendaData: { closures: AgendaPeriod[]; steps: AgendaStep[]; attachments: AgendaAttachment[]; storageAvailable: boolean };
+  keyCounts: Record<string, number> | null;
   completedMonths: string[];
   branches: Record<string, string>;
   storageAvailable: boolean;
   userEmail: string;
   isOwner: boolean;
   canAdjust: boolean;
+  canViewFiscal: boolean;
+  canViewAgenda: boolean;
   canAccessToolbox: boolean;
   canAccessCrm: boolean;
   canAccessTransfers: boolean;
   canAccessOrderInvoice: boolean;
   canAccessXml: boolean;
   signOutPath: string;
-  initialTab: "apuracao" | "ajustes";
+  initialTab: "apuracao" | "sped" | "ajustes" | "agenda" | "chaves";
 };
 
 function currency(cents: number): string { return brl.format(cents / 100); }
@@ -59,7 +65,8 @@ function moneyCells(values: number[]) {
   return values.map((value, index) => <td key={index} className="whitespace-nowrap p-3 text-right tabular-nums">{currency(value)}</td>);
 }
 
-export function FiscalDashboard({ summaries, periods, balances, spedResults, agendaSteps, completedMonths, branches, storageAvailable, userEmail, isOwner, canAdjust, canAccessToolbox, canAccessCrm, canAccessTransfers, canAccessOrderInvoice, canAccessXml, signOutPath, initialTab }: Props) {
+export function FiscalDashboard({ summaries, periods, balances, spedResults, agendaSteps, agendaData, keyCounts, completedMonths, branches, storageAvailable, userEmail, isOwner, canAdjust, canViewFiscal, canViewAgenda, canAccessToolbox, canAccessCrm, canAccessTransfers, canAccessOrderInvoice, canAccessXml, signOutPath, initialTab }: Props) {
+  const [activeTab, setActiveTab] = useState(initialTab);
   const [month, setMonth] = useState(periods[0]?.month ?? "");
   const [filial, setFilial] = useState("all");
   const [balanceList, setBalanceList] = useState(balances);
@@ -174,16 +181,16 @@ export function FiscalDashboard({ summaries, periods, balances, spedResults, age
   return <div className="min-h-screen bg-[var(--background)]">
     <header className="site-header"><div className="site-container flex min-h-[76px] flex-wrap items-center justify-between gap-4 py-3">
       <div className="flex items-center gap-3"><div className="brand-logo"><img src="/lider-logo.png" alt="Líder Construção a seco" /></div><h1 className="brand-title">Apuração Fiscal</h1></div>
-      <nav aria-label="Navegação"><a href="/" className="admin-link">Voltar ao início</a></nav>
+      <nav aria-label="Navegação"><Link href="/" className="admin-link">Voltar ao início</Link></nav>
     </div></header>
     <main className="site-container pb-16 pt-7">
-      <Tabs defaultValue={initialTab} className="gap-5">
-        <div className="flex flex-wrap items-end justify-between gap-4"><div><p className="section-eyebrow">ACESSO AUTORIZADO</p><h2 className="page-title">Apuração Fiscal</h2><p className="surface-note">Resumo mensal, detalhamento e conferência com o SPED.</p></div><TabsList variant="line" className="public-tabs"><TabsTrigger value="apuracao">Apuração</TabsTrigger><TabsTrigger value="sped">SPED</TabsTrigger>{canAdjust && <TabsTrigger value="ajustes">Ajustes Fiscais</TabsTrigger>}</TabsList></div>
-        {!storageAvailable && <p className="storage-warning" role="alert">A base da apuração está indisponível. Tente novamente mais tarde.</p>}
-        {storageAvailable && !periods.length && <section className="surface-card"><h3>Nenhum mês apurado</h3><p>{isOwner ? "Envie uma SFT mensal em Administração. As linhas sem data de cancelamento e fora da série R formarão a apuração." : "Aguarde a importação da apuração pelo administrador."}</p>{isOwner && <a className="primary-button mt-4 inline-flex" href="/admin">Adicionar SFT</a>}</section>}
+      <Tabs value={activeTab} onValueChange={(tab) => setActiveTab(tab as Props["initialTab"])} className="gap-5">
+        <div className="flex flex-wrap items-end justify-between gap-4"><div><p className="section-eyebrow">ACESSO AUTORIZADO</p><h2 className="page-title">Apuração Fiscal</h2><p className="surface-note">Resumo mensal, detalhamento e conferência com o SPED.</p></div><div className="max-w-full overflow-x-auto pb-1"><TabsList variant="line" className="public-tabs">{canViewFiscal && <><TabsTrigger value="apuracao">Apuração</TabsTrigger><TabsTrigger value="sped">SPED</TabsTrigger></>}{canAdjust && <TabsTrigger value="ajustes">Ajustes Fiscais</TabsTrigger>}{canViewAgenda && <TabsTrigger value="agenda">Agenda Fiscal</TabsTrigger>}{isOwner && <TabsTrigger value="chaves">Correção SPED</TabsTrigger>}</TabsList></div></div>
+        {(canViewFiscal || canAdjust) && !storageAvailable && <p className="storage-warning" role="alert">A base da apuração está indisponível. Tente novamente mais tarde.</p>}
+        {(canViewFiscal || canAdjust) && storageAvailable && !periods.length && <section className="surface-card"><h3>Nenhum mês apurado</h3><p>{isOwner ? "Envie uma SFT mensal em Administração. As linhas sem data de cancelamento e fora da série R formarão a apuração." : "Aguarde a importação da apuração pelo administrador."}</p>{isOwner && <a className="primary-button mt-4 inline-flex" href="/admin">Adicionar SFT</a>}</section>}
         {periods.length > 0 && <>
-          <section className="surface-card"><div className="flex flex-wrap items-end gap-4"><div><label className="filter-label" htmlFor="fiscal-month">Mês de entrada</label><select id="fiscal-month" value={month} onChange={(event) => { setMonth(event.target.value); setFilial("all"); setFeedback(""); setError(""); setPendingCfopAlerts(null); }} className="clear-input"><option value="">Selecione</option>{periods.map((item) => <option key={item.month} value={item.month}>{monthLabel(item.month)}</option>)}</select></div><div><label className="filter-label" htmlFor="fiscal-branch">Filial</label><select id="fiscal-branch" value={filial} onChange={(event) => setFilial(event.target.value)} className="clear-input"><option value="all">Todas as filiais</option>{branchCodes.map((code) => <option key={code} value={code}>{code} · {branches[code]}</option>)}</select></div><p className="surface-note">{period ? `${integer.format(period.rows)} linhas · ${period.filename} · enviado em ${new Date(period.importedAt).toLocaleString("pt-BR")}` : ""}</p></div></section>
-          <TabsContent value="apuracao" className="space-y-5">
+          {(canViewFiscal || canAdjust) && (activeTab === "apuracao" || activeTab === "sped" || activeTab === "ajustes") && <section className="surface-card"><div className="flex flex-wrap items-end gap-4"><div><label className="filter-label" htmlFor="fiscal-month">Mês de entrada</label><select id="fiscal-month" value={month} onChange={(event) => { setMonth(event.target.value); setFilial("all"); setFeedback(""); setError(""); setPendingCfopAlerts(null); }} className="clear-input"><option value="">Selecione</option>{periods.map((item) => <option key={item.month} value={item.month}>{monthLabel(item.month)}</option>)}</select></div><div><label className="filter-label" htmlFor="fiscal-branch">Filial</label><select id="fiscal-branch" value={filial} onChange={(event) => setFilial(event.target.value)} className="clear-input"><option value="all">Todas as filiais</option>{branchCodes.map((code) => <option key={code} value={code}>{code} · {branches[code]}</option>)}</select></div><p className="surface-note">{period ? `${integer.format(period.rows)} linhas · ${period.filename} · enviado em ${new Date(period.importedAt).toLocaleString("pt-BR")}` : ""}</p></div></section>}
+          {canViewFiscal && <TabsContent value="apuracao" className="space-y-5">
             {feedback && <p className="upload-success" role="status">{feedback}</p>}{error && <p className="upload-error" role="alert">{error}</p>}
             {pendingCfopAlerts !== null && pendingCfopAlerts > 0 && <a href="#cfop-alertas" className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-400 bg-amber-100 p-4 font-semibold text-amber-950 dark:bg-amber-900/40 dark:text-amber-100"><AlertTriangle size={20} /> {integer.format(pendingCfopAlerts)} linha(s) com possível divergência de CFOP e ICMS. Revisar no Detalhamento Geral.</a>}
             <section className="surface-card"><div className="surface-heading"><div><p className="section-eyebrow">ICMS POR FILIAL</p><h3>Créditos, débitos e saldo</h3></div>{exportReadyMonths.includes(month) ? <a className="primary-button inline-flex items-center gap-2" href={`/api/fiscal/export?month=${encodeURIComponent(month)}`}><FileDown size={16} /> Exportar planilha do mês</a> : <button type="button" className="primary-button inline-flex items-center gap-2" disabled title="Disponível quando todas as filiais deste mês estiverem concluídas na Agenda Fiscal"><FileDown size={16} /> Exportar planilha do mês</button>}</div><p className="surface-note mb-4">Saldo calculado = saldo anterior + ICMS das entradas − ICMS das saídas − Vlr ICMS Com das entradas (DIFAL no modelo). Resultado positivo: a recuperar; negativo: a recolher. O crédito apurado no mês anterior é levado automaticamente para o próximo; se houve ICMS a recolher, o próximo saldo anterior é zero. Meses sem apuração anterior na base exigem preenchimento manual. Saldos já registrados são preservados. A planilha mensal traz Entradas, Saídas e ICMS a pagar por filial quando a Agenda estiver concluída.</p>
@@ -200,10 +207,12 @@ export function FiscalDashboard({ summaries, periods, balances, spedResults, age
             })}
               </Fragment>)}</tbody></table></div></section>
             <FiscalLinesPanel key={month} month={month} branches={branches} branchCodes={branchCodes} cfops={cfops} isOwner={isOwner} onPendingAlertsChange={updatePendingCfopAlerts} />
-          </TabsContent>
-          <TabsContent value="sped" className="space-y-5"><SpedPanel key={month} month={month} rows={branchRows.map((row) => ({ code: row.code, name: row.name, result: row.resultado }))} results={spedList} guideSteps={guideSteps} isOwner={isOwner} onGuideConfirmed={(code) => setGuideSteps((items) => [...items.filter((item) => !(item.month === month && item.filial === code)), { month, filial: code, apuracaoAt: new Date().toISOString(), guideAt: new Date().toISOString(), financeAt: null, receiptVerifiedAt: null }])} onImported={(result) => { setSpedList((items) => [...items.filter((item) => !(item.month === result.month && item.filial === result.filial)), result]); setGuideSteps((items) => items.map((item) => item.month === result.month && item.filial === result.filial ? { ...item, guideAt: null, financeAt: null } : item)); setExportReadyMonths((items) => items.filter((item) => item !== result.month)); }} /></TabsContent>
+          </TabsContent>}
+          {canViewFiscal && <TabsContent value="sped" className="space-y-5"><SpedPanel key={month} month={month} rows={branchRows.map((row) => ({ code: row.code, name: row.name, result: row.resultado }))} results={spedList} guideSteps={guideSteps} isOwner={isOwner} onGuideConfirmed={(code) => setGuideSteps((items) => [...items.filter((item) => !(item.month === month && item.filial === code)), { month, filial: code, apuracaoAt: new Date().toISOString(), guideAt: new Date().toISOString(), financeAt: null, receiptVerifiedAt: null }])} onImported={(result) => { setSpedList((items) => [...items.filter((item) => !(item.month === result.month && item.filial === result.filial)), result]); setGuideSteps((items) => items.map((item) => item.month === result.month && item.filial === result.filial ? { ...item, guideAt: null, financeAt: null } : item)); setExportReadyMonths((items) => items.filter((item) => item !== result.month)); }} /></TabsContent>}
           {canAdjust && <TabsContent value="ajustes" className="space-y-5"><FiscalAdjustmentsPanel month={month} branches={branchRows.map((row) => ({ code: row.code, name: row.name, entradas: row.entradas, saidas: row.saidas, resultado: row.resultado }))} /></TabsContent>}
         </>}
+        {canViewAgenda && <TabsContent value="agenda" className="space-y-5"><ToolboxDashboard embedded branches={branches} fiscal={{ summaries, periods, balances: balanceList, spedResults: spedList, storageAvailable }} agenda={agendaData} keyCounts={null} isOwner={isOwner} initialArea="agenda" canAccessAgenda canAccessParcelamentos={false} canAccessRetidos={false} /></TabsContent>}
+        {isOwner && <TabsContent value="chaves" className="space-y-5"><ToolboxDashboard embedded branches={branches} fiscal={{ summaries, periods, balances: balanceList, spedResults: spedList, storageAvailable }} agenda={agendaData} keyCounts={keyCounts} isOwner initialArea="chaves" canAccessAgenda={false} canAccessParcelamentos={false} canAccessRetidos={false} /></TabsContent>}
       </Tabs>
     </main>
   </div>;

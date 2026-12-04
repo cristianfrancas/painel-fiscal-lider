@@ -36,7 +36,7 @@ export function PortalHome({ access, isOwner, username, signOutPath }: {
       {modules.length ? <div className="portal-module-grid">{modules.map(({ key, href, label, description, icon }) => {
         const Icon = icons[icon];
         return <a href={href} className="portal-module" key={key}><Icon size={25} aria-hidden="true" /><strong>{label}</strong><span>{description}</span></a>;
-      })}{isOwner && <a href="/toolbox?area=chaves" className="portal-module"><FileCode2 size={25} aria-hidden="true" /><strong>Correção SPED</strong><span>Chaves fiscais e arquivo corrigido</span></a>}{isOwner && <a href="/admin" className="portal-module"><LockKeyhole size={25} aria-hidden="true" /><strong>Administração</strong><span>Importações e controle de acesso</span></a>}</div> : <p className="storage-warning">Nenhuma função está liberada para sua conta. Solicite acesso ao administrador.</p>}
+      })}{isOwner && <a href="/fiscal?tab=chaves" className="portal-module"><FileCode2 size={25} aria-hidden="true" /><strong>Correção SPED</strong><span>Chaves fiscais e arquivo corrigido</span></a>}{isOwner && <a href="/admin" className="portal-module"><LockKeyhole size={25} aria-hidden="true" /><strong>Administração</strong><span>Importações e controle de acesso</span></a>}</div> : <p className="storage-warning">Nenhuma função está liberada para sua conta. Solicite acesso ao administrador.</p>}
       {!isOwner && access.branchCodes !== null && <p className="toolbox-muted mt-6">Filiais permitidas: {access.branchCodes.length ? access.branchCodes.join(", ") : "nenhuma"}.</p>}
     </main>
   </div>;

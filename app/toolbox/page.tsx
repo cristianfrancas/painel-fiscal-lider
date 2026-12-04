@@ -18,6 +18,7 @@ export default async function ToolboxPage({ searchParams }: { searchParams: Prom
   if (requestedArea && !permittedAreas.includes(requestedArea as typeof permittedAreas[number])) redirect("/");
   const initialArea = permittedAreas.find((item) => item === requestedArea) ?? permittedAreas[0];
   if (!initialArea) redirect("/");
+  if (initialArea === "agenda" || initialArea === "chaves") redirect(`/fiscal?tab=${initialArea}`);
   const [fiscal, agenda, keyCounts, retidos, parcelamentos] = await Promise.all([
     getFiscalData(), getAgendaData(), actor.owner ? getNfeKeyCounts().catch((error) => {
       console.error("Não foi possível ler o banco de chaves:", error);
