@@ -54,9 +54,7 @@ function productRow(row: Record<string, unknown>): PricingProduct | null {
 
 const groupCache = new Map<string, { expiresAt: number; codes: string[]; excluded: Set<string> }>();
 
-async function commercialPricingGroups(branch: string) {
-  const cached = groupCache.get(branch);
-  if (cached && cached.expiresAt > Date.now()) return cached;
+export async function listPricingGroups(branch: string) {
   const groups: { code: string; name: string; blocked: boolean }[] = [];
   let page = 1;
   while (page <= 5) {
@@ -74,6 +72,13 @@ async function commercialPricingGroups(branch: string) {
     if (page === 5) throw new Error("Há mais grupos do que o painel consegue verificar.");
     page += 1;
   }
+  return groups;
+}
+
+async function commercialPricingGroups(branch: string) {
+  const cached = groupCache.get(branch);
+  if (cached && cached.expiresAt > Date.now()) return cached;
+  const groups = await listPricingGroups(branch);
   const excluded = new Set(groups.filter((item) => isInternalPricingGroup(item.name)).map((item) => item.code));
   const codes = [...new Set(groups.filter((item) => !item.blocked && !excluded.has(item.code)).map((item) => item.code))];
   if (!codes.length || codes.length > 500) throw new Error("Não foi possível selecionar os grupos de revenda.");
