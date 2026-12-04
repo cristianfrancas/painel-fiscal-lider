@@ -4,6 +4,11 @@ import { fetchFiscalBookPage, fiscalBookBranches, fiscalBookPages, fiscalBookUrl
 
 const base = "https://fiscal.example.com/rest/06";
 const period = { dateFrom: "20261101", dateTo: "20261130" };
+const validRow = { branch: "0101", entryDate: "20261101", issueDate: "20261101", invoice: "123", series: "2",
+  partnerCode: "1", partnerStore: "01", state: "PR", cfop: "5102", bookNote: "", cancelDate: "",
+  productCode: "X", item: "01", accessKey: "", quantity: 1, total: 10, accountingValue: 10,
+  icmsBase: 10, icms: 1.2, icmsExempt: 0, icmsOther: 0, icmsComplementary: 0,
+  ipiBase: 0, ipi: 0, pis: 0, cofins: 0, csll: 0 };
 
 test("cada filial usa sua própria rota REST e a API pagina até 200 itens", () => {
   const url = fiscalBookUrl(base, "0108", period, 2);
@@ -22,7 +27,7 @@ test("busca todas as páginas, valida filial e usa Basic Auth apenas no servidor
   const fetchPage = async (url, init) => {
     visited.push({ page: url.searchParams.get("PAGE"), authorization: init.headers.Authorization });
     const page = Number(url.searchParams.get("PAGE"));
-    return Response.json({ data: [{ branch: "0103", invoice: `NF${page}` }], meta: {
+    return Response.json({ data: [{ ...validRow, branch: "0103", invoice: `NF${page}` }], meta: {
       apiVersion: "1.1.0", branch: "0103", page, pageSize: 200, totalItems: 2, totalPages: 2,
     } });
   };
@@ -36,16 +41,21 @@ test("busca todas as páginas, valida filial e usa Basic Auth apenas no servidor
 test("aceita a nova versão da SFT sem deixar de validar a filial", async () => {
   assert.equal(supportedFiscalBookVersion("1.1.0"), true);
   assert.equal(supportedFiscalBookVersion("1.2.0"), true);
+  assert.equal(supportedFiscalBookVersion("1.3.0"), true);
   assert.equal(supportedFiscalBookVersion("2.0.0"), false);
-  const current = async () => Response.json({ data: [{ branch: "0101", invoice: "123" }], meta: {
+  const current = async () => Response.json({ data: [validRow], meta: {
     apiVersion: "1.2.0", branch: "0101", page: 1, pageSize: 200, totalItems: 1, totalPages: 1,
   } });
   const page = await fetchFiscalBookPage(base, "0101", period, 1, { username: "u", password: "s" }, current);
   assert.equal(page.data[0].invoice, "123");
-  const wrongBranch = async () => Response.json({ data: [{ branch: "0108", invoice: "123" }], meta: {
+  const wrongBranch = async () => Response.json({ data: [{ ...validRow, branch: "0108" }], meta: {
     apiVersion: "1.2.0", branch: "0108", page: 1, pageSize: 200, totalItems: 1, totalPages: 1,
   } });
   await assert.rejects(() => fetchFiscalBookPage(base, "0101", period, 1, { username: "u", password: "s" }, wrongBranch), /inválida/);
+  const incompatible = async () => Response.json({ data: [{ ...validRow, icms: "1,20" }], meta: {
+    apiVersion: "1.3.0", branch: "0101", page: 1, pageSize: 200, totalItems: 1, totalPages: 1,
+  } });
+  await assert.rejects(() => fetchFiscalBookPage(base, "0101", period, 1, { username: "u", password: "s" }, incompatible), /inválida/);
 });
 
 test("aceita apenas o HTTP autorizado e não mistura resposta de outra filial", async () => {
@@ -54,7 +64,7 @@ test("aceita apenas o HTTP autorizado e não mistura resposta de outra filial", 
   assert.equal(fiscalBookUrl("http://api-sft.liderdrywall.com:2999/rest/06", "0101", period, 1).host, "api-sft.liderdrywall.com:2999");
   assert.equal(fiscalBookUrl("http://api-lider-fiscal.com.br:2999/rest/06", "0101", period, 1).host, "api-lider-fiscal.com.br:2999");
   assert.throws(() => fiscalBookUrl("http://127.0.0.1:2999/rest/06", "0101", period, 1), /não autorizado/);
-  const wrongBranch = async () => Response.json({ data: [{ branch: "0108" }], meta: {
+  const wrongBranch = async () => Response.json({ data: [{ ...validRow, branch: "0108" }], meta: {
     apiVersion: "1.1.0", branch: "0108", page: 1, pageSize: 200, totalItems: 1, totalPages: 1,
   } });
   await assert.rejects(async () => {

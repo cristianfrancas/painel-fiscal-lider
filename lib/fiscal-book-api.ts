@@ -12,7 +12,20 @@ export type FiscalBookPage = {
 };
 
 export function supportedFiscalBookVersion(version: unknown): boolean {
-  return version === "1.1.0" || version === "1.2.0";
+  // Versões 1.x a partir de 1.1 mantêm o contrato das linhas; os campos
+  // necessários são conferidos abaixo antes de qualquer importação.
+  return typeof version === "string" && /^1\.(?:[1-9]\d*)\.\d+$/.test(version);
+}
+
+function validFiscalBookRow(row: unknown, branch: string): row is FiscalBookRow {
+  if (!row || typeof row !== "object") return false;
+  const data = row as Record<string, unknown>;
+  const textFields = ["entryDate", "issueDate", "invoice", "series", "partnerCode", "partnerStore", "state",
+    "cfop", "bookNote", "cancelDate", "productCode", "item", "accessKey"];
+  const numericFields = ["quantity", "total", "accountingValue", "icmsBase", "icms", "icmsExempt",
+    "icmsOther", "icmsComplementary", "ipiBase", "ipi", "pis", "cofins", "csll"];
+  return data.branch === branch && textFields.every((key) => typeof data[key] === "string")
+    && numericFields.every((key) => typeof data[key] === "number" && Number.isFinite(data[key]));
 }
 
 function validDate(value: string): boolean {
@@ -91,8 +104,9 @@ export async function fetchFiscalBookPage(
   const meta = result?.meta;
   if (!Array.isArray(result?.data) || !meta || !supportedFiscalBookVersion(meta.apiVersion) || meta.branch !== branch
       || meta.page !== page || meta.pageSize !== 200 || !Number.isSafeInteger(meta.totalPages)
-      || meta.totalPages < 0 || meta.totalPages > 20_000 || result.data.length > 200
-      || result.data.some((row) => row.branch !== branch)) {
+      || meta.totalPages < 0 || meta.totalPages > 20_000 || !Number.isSafeInteger(meta.totalItems)
+      || meta.totalItems < 0 || result.data.length > 200
+      || result.data.some((row) => !validFiscalBookRow(row, branch))) {
     const reason = meta && !supportedFiscalBookVersion(meta.apiVersion)
       ? ` Versão recebida: ${String(meta.apiVersion ?? "ausente").slice(0, 20)}.` : "";
     throw new Error(`Resposta da API da SFT inválida para a filial ${branch}, página ${page}.${reason}`);
