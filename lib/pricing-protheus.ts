@@ -75,6 +75,16 @@ export async function listPricingGroups(branch: string) {
   return groups;
 }
 
+export async function samplePricingGroupProducts(branch: string, group: string) {
+  if (!/^[A-Za-z0-9._-]{1,20}$/.test(group)) throw new Error("Grupo inválido.");
+  const body = await apiRead<{ data?: unknown; meta?: { totalItems?: number } }>(branch,
+    "/API_V2_PRODUCTS/api/v2/products", { GROUP: group, PAGE: "1", PAGESIZE: "5", BLOCKED: "N" });
+  if (!Array.isArray(body.data)) throw new Error("A API de produtos não retornou uma lista válida.");
+  return { group, total: Number(body.meta?.totalItems ?? 0), products: body.data.map((entry) =>
+    entry && typeof entry === "object" ? productRow(entry as Record<string, unknown>) : null)
+    .filter((entry): entry is PricingProduct => entry !== null) };
+}
+
 async function commercialPricingGroups(branch: string) {
   const cached = groupCache.get(branch);
   if (cached && cached.expiresAt > Date.now()) return cached;
