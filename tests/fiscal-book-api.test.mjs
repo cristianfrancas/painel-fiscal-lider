@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { fetchFiscalBookPage, fiscalBookBranches, fiscalBookPages, fiscalBookUrl } from "../lib/fiscal-book-api.ts";
+import { fetchFiscalBookPage, fiscalBookBranches, fiscalBookPages, fiscalBookUrl, supportedFiscalBookVersion } from "../lib/fiscal-book-api.ts";
 
 const base = "https://fiscal.example.com/rest/06";
 const period = { dateFrom: "20261101", dateTo: "20261130" };
@@ -31,6 +31,21 @@ test("busca todas as páginas, valida filial e usa Basic Auth apenas no servidor
   assert.deepEqual(visited.map((item) => item.page), ["1", "2"]);
   assert.equal(visited[0].authorization, `Basic ${btoa("usuario:senha")}`);
   assert.deepEqual(rows.map((row) => row.invoice), ["NF1", "NF2"]);
+});
+
+test("aceita a nova versão da SFT sem deixar de validar a filial", async () => {
+  assert.equal(supportedFiscalBookVersion("1.1.0"), true);
+  assert.equal(supportedFiscalBookVersion("1.2.0"), true);
+  assert.equal(supportedFiscalBookVersion("2.0.0"), false);
+  const current = async () => Response.json({ data: [{ branch: "0101", invoice: "123" }], meta: {
+    apiVersion: "1.2.0", branch: "0101", page: 1, pageSize: 200, totalItems: 1, totalPages: 1,
+  } });
+  const page = await fetchFiscalBookPage(base, "0101", period, 1, { username: "u", password: "s" }, current);
+  assert.equal(page.data[0].invoice, "123");
+  const wrongBranch = async () => Response.json({ data: [{ branch: "0108", invoice: "123" }], meta: {
+    apiVersion: "1.2.0", branch: "0108", page: 1, pageSize: 200, totalItems: 1, totalPages: 1,
+  } });
+  await assert.rejects(() => fetchFiscalBookPage(base, "0101", period, 1, { username: "u", password: "s" }, wrongBranch), /inválida/);
 });
 
 test("aceita apenas o HTTP autorizado e não mistura resposta de outra filial", async () => {

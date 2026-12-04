@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { fiscalBookBranches, fiscalBookUrl, type FiscalBookCredentials } from "@/lib/fiscal-book-api";
+import { fiscalBookBranches, fiscalBookUrl, supportedFiscalBookVersion, type FiscalBookCredentials } from "@/lib/fiscal-book-api";
 import { todayInBrazil } from "@/lib/fiscal-agenda";
 import { getStoredSftCredentials } from "@/lib/sft-api-credentials";
 import type { FiscalBookRow } from "@/lib/sft-api-format";
@@ -63,7 +63,7 @@ async function fetchPage<T>(base: string, branch: string, period: { from: string
     !Number.isSafeInteger(result.meta.totalPages) || result.meta.totalPages < 0 || result.meta.totalPages > 500 ||
     !Number.isSafeInteger(result.meta.totalItems) || result.meta.totalItems < 0 || result.data.length > 200 ||
     ((kind === "sft" || kind === "sf2") && (result.meta.pageSize !== 200 ||
-      (kind === "sft" ? result.meta.apiVersion !== "1.1.0" :
+      (kind === "sft" ? !supportedFiscalBookVersion(result.meta.apiVersion) :
         result.meta.apiVersion !== "1.0.0" && result.meta.apiVersion !== "1.1.0"))) ||
     (kind === "sft" && result.meta.branch !== branch) ||
     (kind === "sf2" && result.meta.view !== "HEADERS") ||

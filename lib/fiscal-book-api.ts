@@ -11,6 +11,10 @@ export type FiscalBookPage = {
   meta: { apiVersion: string; branch: string; page: number; pageSize: number; totalItems: number; totalPages: number };
 };
 
+export function supportedFiscalBookVersion(version: unknown): boolean {
+  return version === "1.1.0" || version === "1.2.0";
+}
+
 function validDate(value: string): boolean {
   if (!/^20\d{6}$/.test(value)) return false;
   const year = Number(value.slice(0, 4));
@@ -85,11 +89,13 @@ export async function fetchFiscalBookPage(
   }
   const result = await response.json() as FiscalBookPage;
   const meta = result?.meta;
-  if (!Array.isArray(result?.data) || !meta || meta.apiVersion !== "1.1.0" || meta.branch !== branch
+  if (!Array.isArray(result?.data) || !meta || !supportedFiscalBookVersion(meta.apiVersion) || meta.branch !== branch
       || meta.page !== page || meta.pageSize !== 200 || !Number.isSafeInteger(meta.totalPages)
       || meta.totalPages < 0 || meta.totalPages > 20_000 || result.data.length > 200
       || result.data.some((row) => row.branch !== branch)) {
-    throw new Error(`Resposta da API da SFT inválida para a filial ${branch}, página ${page}.`);
+    const reason = meta && !supportedFiscalBookVersion(meta.apiVersion)
+      ? ` Versão recebida: ${String(meta.apiVersion ?? "ausente").slice(0, 20)}.` : "";
+    throw new Error(`Resposta da API da SFT inválida para a filial ${branch}, página ${page}.${reason}`);
   }
   return result;
 }
