@@ -1,7 +1,7 @@
 import { getPricingActor } from "@/lib/fiscal-access";
 import { branchAllowed } from "@/lib/portal-access";
 import { listPricingGroups, samplePricingGroupProducts } from "@/lib/pricing-protheus";
-import { isInternalPricingGroup } from "@/lib/pricing-groups";
+import { isPricingResaleGroup } from "@/lib/pricing-groups";
 
 export const dynamic = "force-dynamic";
 
@@ -17,7 +17,7 @@ export async function GET(request: Request): Promise<Response> {
     if (sampleCodes.length > 12 || sampleCodes.some((code) => !groups.some((group) => group.code === code)))
       throw new Error("Grupos para amostra inválidos.");
     const samples = await Promise.all(sampleCodes.map((code) => samplePricingGroupProducts(branch, code)));
-    return Response.json({ branch, groups: groups.map((group) => ({ ...group, excluded: isInternalPricingGroup(group.name) })), samples },
+    return Response.json({ branch, groups: groups.map((group) => ({ ...group, excluded: !isPricingResaleGroup(group.code, group.name) })), samples },
       { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return Response.json({ error: error instanceof Error ? error.message : "Não foi possível consultar os grupos." },

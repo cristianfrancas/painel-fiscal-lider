@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { BRANCH_NAMES } from "@/lib/portal-access";
 import { getStoredSftCredentials } from "@/lib/sft-api-credentials";
-import { isInternalPricingGroup } from "@/lib/pricing-groups";
+import { isPricingResaleGroup } from "@/lib/pricing-groups";
 
 export type PricingProduct = {
   code: string; description: string; group: string; groupName: string;
@@ -89,8 +89,8 @@ async function commercialPricingGroups(branch: string) {
   const cached = groupCache.get(branch);
   if (cached && cached.expiresAt > Date.now()) return cached;
   const groups = await listPricingGroups(branch);
-  const excluded = new Set(groups.filter((item) => isInternalPricingGroup(item.name)).map((item) => item.code));
-  const codes = [...new Set(groups.filter((item) => !item.blocked && !excluded.has(item.code)).map((item) => item.code))];
+  const excluded = new Set(groups.filter((item) => !isPricingResaleGroup(item.code, item.name)).map((item) => item.code));
+  const codes = [...new Set(groups.filter((item) => !item.blocked && isPricingResaleGroup(item.code, item.name)).map((item) => item.code))];
   if (!codes.length || codes.length > 500) throw new Error("Não foi possível selecionar os grupos de revenda.");
   const result = { codes, excluded, expiresAt: Date.now() + 10 * 60_000 };
   groupCache.set(branch, result);

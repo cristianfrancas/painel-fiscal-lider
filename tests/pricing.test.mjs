@@ -56,5 +56,15 @@ test("retira grupos de escritório e consumo sem afetar revenda", () => {
   assert.equal(groups.isInternalPricingGroup("MAT.PARA ESCRITORIO E AFINS"), true);
   assert.equal(groups.isInternalPricingGroup("Materiais de Consumo"), true);
   assert.equal(groups.isInternalPricingGroup("Materiais para Escritório"), true);
+  assert.equal(groups.isInternalPricingGroup("COMBUSTIVEIS E LUBRIFICANTES"), true);
+  assert.equal(groups.isInternalPricingGroup("MAT. PARA LIMPESA E AFINS"), true);
   assert.equal(groups.isInternalPricingGroup("PERFIS PARA DRYWALL"), false);
+  assert.equal(groups.isPricingResaleGroup("0001", "PLACAS DRYWALL ST"), true);
+  assert.equal(groups.isPricingResaleGroup("0019", "REGULADORES"), true);
+  assert.equal(groups.isPricingResaleGroup("MTEL", "Telhado"), true);
+  assert.equal(groups.isPricingResaleGroup("COMB", "COMBUSTIVEIS E LUBRIFICANTES"), false);
+  assert.equal(groups.isPricingResaleGroup("0009", "BOBINAS"), false);
+  assert.equal(groups.isPricingResaleGroup("0038", "AVARIAS - GERAL"), false);
+  assert.equal(groups.isPricingResaleGroup("0023", "SOLAR"), false);
+  assert.equal(groups.isPricingResaleGroup("MER", "MERCADORIAS PARA REVENDA"), false);
 });
