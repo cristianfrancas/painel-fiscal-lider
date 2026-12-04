@@ -195,3 +195,16 @@ export async function collectLinkedProduct(website: string, productUrl: string) 
   const page = await fetchPublic(url);
   return productPriceFromHtml(page.html);
 }
+
+export async function collectCatalogProducts(website: string, productUrls: string[]) {
+  const site = publicSiteUrl(website);
+  const robots = await publicRobots(site.origin);
+  return Promise.all(productUrls.map(async (productUrl) => {
+    const url = samePublicHost(site.origin, productUrl);
+    if (!robotsAllows(robots, url.pathname + url.search)) return { url: url.href, ...productPriceFromHtml(""),
+      status: "bloqueado", message: "A página não permite consulta automática." };
+    try { return { url: url.href, ...productPriceFromHtml((await fetchPublic(url)).html) }; }
+    catch (error) { return { url: url.href, ...productPriceFromHtml(""), status: "erro",
+      message: error instanceof Error ? error.message : "Página indisponível." }; }
+  }));
+}

@@ -724,6 +724,7 @@ body {
 .pricing-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; }
 .pricing-search, .pricing-form { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: end; gap: 12px; }
 .pricing-search { grid-template-columns: minmax(170px, 1fr) minmax(240px, 2fr) auto; }
+.pricing-catalog-search { grid-template-columns: minmax(180px, 1fr) minmax(220px, 2fr) auto auto; }
 .pricing-search label, .pricing-form > label { display: grid; gap: 6px; min-width: 0; font-size: 13px; font-weight: 700; }
 .pricing-search input, .pricing-search select, .pricing-form input, .pricing-form select { width: 100%; min-height: 42px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); color: var(--foreground); padding: 8px 10px; }
 .pricing-form > .pricing-wide { grid-column: span 3; }
@@ -773,4 +774,5 @@ body {
 .pricing-chip-warn { background: #f9e4bf; color: #634314; }
 .pricing-chip-good { background: #dcf3e7; color: #145237; }
 @media (max-width: 850px) { .pricing-form { grid-template-columns: repeat(2, minmax(0, 1fr)); } .pricing-form > .pricing-wide { grid-column: span 2; } }
-@media (max-width: 590px) { .pricing-hero, .pricing-section-head, .pricing-competitors article { flex-direction: column; align-items: stretch; } .pricing-metrics, .pricing-insights, .pricing-review-lists, .pricing-form, .pricing-search { grid-template-columns: 1fr; } .pricing-form > .pricing-wide { grid-column: auto; } }
+@media (max-width: 900px) { .pricing-catalog-search { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 590px) { .pricing-hero, .pricing-section-head, .pricing-competitors article { flex-direction: column; align-items: stretch; } .pricing-metrics, .pricing-insights, .pricing-review-lists, .pricing-form, .pricing-search, .pricing-catalog-search { grid-template-columns: 1fr; } .pricing-form > .pricing-wide { grid-column: auto; } }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import type { PricingProduct, PricingPurchase, PricingTablePrice } from "@/lib/pricing-protheus";
 import type { MarketSuggestion } from "@/lib/pricing-similarity";
@@ -17,6 +17,9 @@ type ProductDetail = { product: PricingProduct; prices: PricingTablePrice[];
 type Purchases = { purchases: Record<string, PricingPurchase>; partial: boolean; checkedAt: string };
 type Suggestions = { suggestions: Record<string, MarketSuggestion[]>; catalogUrls: number; checkedAt: string };
 type Preview = { priceCents: number | null; currency: string; productName: string | null; message: string | null; status: string };
+type Catalog = { items: { url: string; name: string; priceCents: number | null; availability: string | null;
+  status: string; message: string | null; checkedAt: string }[]; page: number; total: number;
+  totalPages: number; catalogCheckedAt: string };
 const money = (value: number | null) => value === null ? "Indisponível" :
   new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(value);
 const stamp = (value: string) => new Date(value).toLocaleString("pt-BR");
@@ -34,7 +37,7 @@ async function readJson<T>(url: string, body?: Record<string, unknown>): Promise
 }
 
 export function PricingDashboard({ owner, branches }: { owner: boolean; branches: [string, string][] }) {
-  const [tab, setTab] = useState<"overview" | "catalog" | "market">("overview");
+  const [tab, setTab] = useState<"overview" | "catalog" | "prices" | "market">("overview");
   const [branch, setBranch] = useState(branches[0]?.[0] ?? "");
   const [query, setQuery] = useState("");
   const [products, setProducts] = useState<ProductList | null>(null);
@@ -47,6 +50,15 @@ export function PricingDashboard({ owner, branches }: { owner: boolean; branches
   const [selectedCompetitorId, setSelectedCompetitorId] = useState("");
   const [detail, setDetail] = useState<ProductDetail | null>(null);
   const [market, setMarket] = useState<Market>({ competitors: [], links: [], observations: [] });
+  const [catalogCompetitorSelection, setCatalogCompetitorSelection] = useState("");
+  const [catalogQuery, setCatalogQuery] = useState("");
+  const [catalogAppliedQuery, setCatalogAppliedQuery] = useState("");
+  const [catalogPage, setCatalogPage] = useState(1);
+  const [catalog, setCatalog] = useState<Catalog | null>(null);
+  const [pricesLoading, setPricesLoading] = useState(false);
+  const [catalogError, setCatalogError] = useState("");
+  const [catalogReload, setCatalogReload] = useState(0);
+  const catalogForceRefresh = useRef(false);
   const [competitor, setCompetitor] = useState({ ...blankCompetitor, branchCodes: branches.map(([code]) => code) });
   const [editId, setEditId] = useState("");
   const [link, setLink] = useState({ competitorId: "", branch: branches[0]?.[0] ?? "", productCode: "", productUrl: "", classification: "pendente" });
@@ -61,6 +73,23 @@ export function PricingDashboard({ owner, branches }: { owner: boolean; branches
   useEffect(() => {
     void readJson<Market>("/api/pricing/market").then(setMarket).catch((err) => setError(err.message));
   }, []);
+  const catalogCompetitors = market.competitors.filter((row) => row.active &&
+    row.branchCodes.some((code) => branches.some(([allowed]) => allowed === code)));
+  const catalogCompetitorId = catalogCompetitors.some((row) => row.id === catalogCompetitorSelection)
+    ? catalogCompetitorSelection : catalogCompetitors[0]?.id ?? "";
+  useEffect(() => {
+    if (tab !== "prices" || !catalogCompetitorId) return;
+    let active = true;
+    const force = catalogForceRefresh.current;
+    catalogForceRefresh.current = false;
+    const params = new URLSearchParams({ competitorId: catalogCompetitorId, page: String(catalogPage), q: catalogAppliedQuery });
+    if (force) params.set("refresh", "1");
+    void readJson<Catalog>(`/api/pricing/catalog?${params}`)
+      .then((data) => { if (active) setCatalog(data); })
+      .catch((err) => { if (active) setCatalogError(err instanceof Error ? err.message : "Não foi possível consultar o catálogo."); })
+      .finally(() => { if (active) setPricesLoading(false); });
+    return () => { active = false; };
+  }, [tab, catalogCompetitorId, catalogPage, catalogAppliedQuery, catalogReload]);
   useEffect(() => {
     if (!branch) return;
     let cancelled = false;
@@ -108,6 +137,9 @@ export function PricingDashboard({ owner, branches }: { owner: boolean; branches
     setBusy(label); setError(""); setMessage("");
     try { await task(); } catch (err) { setError(err instanceof Error ? err.message : "Falha na consulta."); }
     finally { setBusy(""); }
+  }
+  function prepareCatalogLoad() {
+    setPricesLoading(true); setCatalogError(""); setCatalog(null);
   }
   async function search(page = 1) {
     await run("products", async () => {
@@ -178,15 +210,18 @@ export function PricingDashboard({ owner, branches }: { owner: boolean; branches
   return <div className="min-h-screen bg-[var(--background)] text-[var(--foreground)]">
     <header className="site-header"><div className="site-container flex min-h-[76px] flex-wrap items-center justify-between gap-4 py-3">
       <div className="flex items-center gap-3"><div className="brand-logo"><img src="/lider-logo.png" alt="Líder" /></div><strong className="brand-title">Pricing Intelligence</strong></div>
-      <Link className="admin-link" href="/">Voltar ao início</Link>
+      <Link className="admin-link" href="/" onClick={(event) => { event.preventDefault(); window.location.assign("/"); }}>Voltar ao início</Link>
     </div></header>
     <main className="site-container pricing-layout pb-16 pt-7">
       <section className="pricing-hero"><div><p className="section-eyebrow">LÍDER · INTELIGÊNCIA DE PREÇOS</p><h1>Preços com fonte e contexto</h1>
         <p>Consulte produtos do Protheus por filial, organize concorrentes e acompanhe preços públicos confirmados.</p></div>
         <span className="pricing-phase">Fase 1 em operação</span></section>
       <nav className="pricing-tabs" aria-label="Áreas do Pricing">
-        {([ ["overview", "Visão geral"], ["catalog", "Produtos e preços"], ["market", "Concorrentes e pesquisa"] ] as const).map(([key, label]) =>
-          <button type="button" key={key} className={tab === key ? "active" : ""} onClick={() => setTab(key)}>{label}</button>)}
+        {([ ["overview", "Visão geral"], ["catalog", "Produtos e preços"], ["prices", "Preços da concorrência"], ["market", "Concorrentes e pesquisa"] ] as const).map(([key, label]) =>
+          <button type="button" key={key} className={tab === key ? "active" : ""} onClick={() => {
+            if (key === "prices" && tab !== "prices") prepareCatalogLoad();
+            setTab(key);
+          }}>{label}</button>)}
       </nav>
       {error && <p className="pricing-error" role="alert">{error}</p>}
       {message && <p className="pricing-success" role="status">{message}</p>}
@@ -237,6 +272,39 @@ export function PricingDashboard({ owner, branches }: { owner: boolean; branches
           {!detail.stock.length && <p>Estoque não retornado para esta filial.</p>}
           {owner && <button className="pricing-secondary" type="button" onClick={() => setTab("market")}>Vincular a um concorrente</button>}</section>}
       </>}
+      {tab === "prices" && <section className="pricing-card">
+        <div className="pricing-section-head"><div><h2>Preços da concorrência</h2>
+          <p>Produtos publicados no site do concorrente. O preço é lido da página do produto; itens sem preço público aparecem identificados. A consulta é por página e os resultados ficam guardados por até seis horas.</p></div>
+          {catalog && <small>{catalog.total.toLocaleString("pt-BR")} produto(s) no catálogo</small>}</div>
+        {catalogCompetitors.length ? <>
+          <form className="pricing-search pricing-catalog-search" onSubmit={(event) => { event.preventDefault(); prepareCatalogLoad(); setCatalogPage(1);
+            setCatalogAppliedQuery(catalogQuery.trim()); setCatalogReload((value) => value + 1); }}>
+            <label>Concorrente<select value={catalogCompetitorId} onChange={(event) => { prepareCatalogLoad(); setCatalogCompetitorSelection(event.target.value); setCatalogPage(1); }}>
+              {catalogCompetitors.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}</select></label>
+            <label>Produto<input value={catalogQuery} onChange={(event) => setCatalogQuery(event.target.value)} placeholder="Buscar no catálogo" maxLength={80} /></label>
+            <button className="primary-button" disabled={pricesLoading}>Pesquisar</button>
+            <button className="pricing-secondary" type="button" disabled={pricesLoading} onClick={() => {
+              prepareCatalogLoad(); catalogForceRefresh.current = true; setCatalogReload((value) => value + 1);
+            }}>Atualizar preços desta página</button>
+          </form>
+          <p className="pricing-caption">Preços públicos em reais, sem frete ou CEP específico. A correspondência com produtos da Líder exige conferência da marca, unidade e especificação.</p>
+          {pricesLoading && <p role="status">Consultando páginas de produtos do concorrente…</p>}
+          {catalogError && <p className="pricing-error" role="alert">{catalogError}</p>}
+          {catalog && <><div className="pricing-scroll"><table className="pricing-table"><thead><tr>
+            <th>Produto concorrente</th><th>Preço público</th><th>Situação</th><th>Consulta</th><th>Fonte</th>
+          </tr></thead><tbody>{catalog.items.map((row) => <tr key={row.url}>
+            <td><strong>{row.name}</strong></td>
+            <td><strong>{row.priceCents === null ? "Sem preço publicado" : money(row.priceCents / 100)}</strong></td>
+            <td>{row.priceCents !== null ? row.availability?.includes("OutOfStock") ? "Indisponível" : "Preço encontrado" : row.message || "Preço indisponível"}</td>
+            <td>{stamp(row.checkedAt)}</td>
+            <td><a href={row.url} target="_blank" rel="noopener noreferrer">Abrir produto</a></td>
+          </tr>)}</tbody></table></div>
+            {!catalog.items.length && <p>Nenhum produto encontrado para esta busca.</p>}
+            <div className="pricing-actions"><button className="pricing-secondary" type="button" disabled={pricesLoading || catalog.page <= 1} onClick={() => { prepareCatalogLoad(); setCatalogPage(catalog.page - 1); }}>Anterior</button>
+              <span>Página {catalog.page} de {catalog.totalPages}</span>
+              <button className="pricing-secondary" type="button" disabled={pricesLoading || catalog.page >= catalog.totalPages} onClick={() => { prepareCatalogLoad(); setCatalogPage(catalog.page + 1); }}>Próxima</button></div></>}
+        </> : <p>Nenhum concorrente ativo está disponível para sua conta.</p>}
+      </section>}
       {tab === "market" && <>
         <section className="pricing-card"><div className="pricing-section-head"><div><h2>Concorrentes</h2><p>Cadastre domínios públicos HTTPS e as filiais que deseja comparar.</p></div><small>{market.competitors.length} cadastrado(s)</small></div>
           {owner && <form onSubmit={(event) => { event.preventDefault(); void saveCompetitor(); }} className="pricing-form">

@@ -11,15 +11,15 @@ export function normalizedProductTokens(text: string): string[] {
     .filter((token) => token.length > 1 && !stopwords.has(token));
 }
 
-function urlName(url: string): string {
+export function catalogProductName(url: string): string {
   const path = new URL(url).pathname.replace(/\/p\/?$/, "");
   return decodeURIComponent(path.split("/").filter(Boolean).at(-1) ?? "")
     .replace(/(\d)-(\d{1,2})(?=-|$)/g, "$1.$2").replace(/-/g, " ");
 }
 
 export function suggestMarketProducts(products: ProductCandidate[], urls: string[]): Record<string, MarketSuggestion[]> {
-  const candidates = urls.slice(0, 3000).map((url) => ({ url, nameHint: urlName(url),
-    tokens: normalizedProductTokens(urlName(url)) }));
+  const candidates = urls.slice(0, 3000).map((url) => ({ url, nameHint: catalogProductName(url),
+    tokens: normalizedProductTokens(catalogProductName(url)) }));
   const index = new Map<string, number[]>();
   candidates.forEach((candidate, indexNumber) => {
     for (const token of new Set(candidate.tokens.filter((part) => /[a-z]/.test(part)))) {
