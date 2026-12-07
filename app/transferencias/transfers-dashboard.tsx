@@ -263,9 +263,10 @@ function TransferDetails({ item, branches, onDanfe, danfeBusy, danfeMessage }: {
       ? <div className="mt-4 flex flex-wrap items-center gap-2">
           <button type="button" className="primary-button" disabled={danfeBusy} onClick={() => void onDanfe(item, "view")}>{danfeBusy ? "Consultando…" : "Visualizar DANFE"}</button>
           <button type="button" className="toolbox-action" disabled={danfeBusy} onClick={() => void onDanfe(item, "download")}>Baixar PDF</button>
-          <small className="toolbox-muted">A primeira busca por chave pode consumir créditos do Meu Danfe.</small>
+          <a className="toolbox-action" href={`/api/transfers/xml?id=${encodeURIComponent(item.id)}`}>Baixar XML</a>
+          <small className="toolbox-muted">Consulta primeiro o XML no Protheus. Se ele não estiver disponível, a busca alternativa do PDF por chave pode consumir créditos.</small>
         </div>
-      : <p className="toolbox-muted mt-3">DANFE indisponível: chave NF-e ausente ou inválida.</p>)}
+      : <p className="toolbox-muted mt-3">XML indisponível: número ou série da NF-e inválidos.</p>)}
     {item.status !== "Concluída" && danfeMessage && <p className={danfeMessage.error ? "upload-error mt-3" : "upload-success mt-3"} role={danfeMessage.error ? "alert" : "status"}>{danfeMessage.text}</p>}
     <div className="mt-4 grid gap-4 lg:grid-cols-2">
       {([item.output, ...(item.matches.length ? item.matches : [null])] as const).map((doc, index) =>

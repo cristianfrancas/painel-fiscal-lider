@@ -42,7 +42,8 @@ export const DEFAULT_TRANSFER_BRANCHES: TransferBranch[] = [
 export function normalizeCfop(value: string): string { return value.replace(/\D/g, ""); }
 export function validNfeKey(value: string): boolean { return /^\d{44}$/.test(value.trim()); }
 export function canFetchTransferDanfe(result: TransferResult): boolean {
-  return result.status !== "Concluída" && validNfeKey(result.chaveNfe);
+  return result.status !== "Concluída" && (validNfeKey(result.chaveNfe) ||
+    /^\d{1,12}$/.test(result.documento) && /^\d{1,3}$/.test(result.serie));
 }
 export function documentIdentity(filial: string, serie: string, documento: string): string {
   const number = documento.replace(/^0+(?=\d)/, "");

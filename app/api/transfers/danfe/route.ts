@@ -3,6 +3,10 @@ import { getTransfersActor } from "@/lib/fiscal-access";
 import { getTransferData } from "@/lib/transfer-store";
 import { canFetchTransferDanfe, reconcileTransfers } from "@/lib/transfers";
 import { todayInBrazil } from "@/lib/fiscal-agenda";
+import { loadIssuedXml } from "@/lib/issued-nfe-service";
+import { IssuedXmlValidationError } from "@/lib/issued-nfe-api";
+import { issuedDanfe } from "@/lib/nfe-danfe";
+import { validNfeKey } from "@/lib/transfers";
 
 export const dynamic = "force-dynamic";
 
@@ -74,9 +78,6 @@ export async function POST(request: Request): Promise<Response> {
   if (!actor || actor.mustChangePassword) return json("Acesso a Transferências não autorizado.", 403);
   if (request.headers.get("origin") !== new URL(request.url).origin) return json("Origem não permitida.", 403);
   if (!env.DB || !env.BUCKET) return json("Armazenamento do DANFE indisponível.", 503);
-  const apiKey = env.MEUDANFE_API_KEY?.trim();
-  if (!apiKey) return json("A integração com Meu Danfe ainda não está configurada.", 503);
-
   try {
     const body = await request.json() as { id?: unknown };
     if (typeof body.id !== "string" || body.id.length > 180) return json("Transferência inválida.", 400);
@@ -86,9 +87,25 @@ export async function POST(request: Request): Promise<Response> {
       .find((item) => item.id === body.id);
     if (!transfer || (actor.portalAccess.branchCodes !== null && !actor.portalAccess.branchCodes.includes(transfer.origin))) return json("Transferência não encontrada. Atualize a página e tente novamente.", 404);
     if (transfer.status === "Concluída") return json("O DANFE de uma transferência concluída não pode ser consultado.", 403);
-    if (!canFetchTransferDanfe(transfer)) return json("Esta transferência não possui uma chave NF-e válida para consulta.", 400);
+    if (!canFetchTransferDanfe(transfer)) return json("Esta transferência não possui número e série de NF-e válidos para consulta.", 400);
+
+    let issued: Awaited<ReturnType<typeof loadIssuedXml>> = null;
+    try {
+      issued = await loadIssuedXml(transfer.origin, transfer.documento, transfer.serie,
+        validNfeKey(transfer.chaveNfe) ? transfer.chaveNfe : undefined);
+    } catch (error) {
+      if (error instanceof IssuedXmlValidationError) return json(error.message, 409);
+      console.error("XML de transferência indisponível no Protheus:", error instanceof Error ? error.message : error);
+    }
+    if (issued) {
+      try { return pdfResponse(await issuedDanfe(issued.xml, issued.accessKey), issued.accessKey); }
+      catch (error) { return json(error instanceof Error ? error.message : "Não foi possível gerar o DANFE do XML.", 502); }
+    }
 
     const key = transfer.chaveNfe;
+    if (!validNfeKey(key)) return json("XML não encontrado no Protheus e a SFT não possui chave válida para a busca alternativa.", 404);
+    const apiKey = env.MEUDANFE_API_KEY?.trim();
+    if (!apiKey) return json("XML não encontrado no Protheus e busca alternativa não configurada.", 503);
     const cached = await env.BUCKET.get(`transfer-danfe/${key}.pdf`);
     if (cached) return new Response(cached.body, { headers: {
       "Content-Type": "application/pdf", "Content-Disposition": `inline; filename="DANFE_${key}.pdf"`,
