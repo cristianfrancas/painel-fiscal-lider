@@ -2,6 +2,8 @@ import { env } from "cloudflare:workers";
 import { BRANCH_NAMES } from "@/lib/portal-access";
 import { getStoredSftCredentials } from "@/lib/sft-api-credentials";
 import { isPricingResaleGroup, isPricingResaleProduct } from "@/lib/pricing-groups";
+import { isExternalPricingSupplier } from "@/lib/pricing-purchase";
+import { DEFAULT_TRANSFER_BRANCHES } from "@/lib/transfers";
 
 export type PricingProduct = {
   code: string; description: string; group: string; groupName: string;
@@ -148,6 +150,7 @@ export async function latestPricingPurchases(branch: string, codes: string[]) {
   const purchases: Record<string, PricingPurchase> = {};
   let partial = false;
   const unique = [...new Set(codes)];
+  const branchCnpjs = DEFAULT_TRANSFER_BRANCHES.map((item) => item.cnpj);
   for (let index = 0; index < unique.length; index += 25) {
     const productCodes = unique.slice(index, index + 25).join(",");
     let page = 1;
@@ -161,6 +164,9 @@ export async function latestPricingPurchases(branch: string, codes: string[]) {
         const code = String(row.productCode ?? "").trim();
         const last = row.lastPurchase;
         if (!unique.includes(code) || !last || typeof last !== "object") continue;
+        // A API classifica transferências como D1_TIPO=N. O CNPJ do fornecedor identifica
+        // as entradas de outras filiais da mesma empresa, que não são compras externas.
+        if (!isExternalPricingSupplier(row.supplierCgc, branchCnpjs)) continue;
         const buy = last as Record<string, unknown>;
         const unitPrice = Number(buy.unitPrice), date = String(buy.date ?? "");
         if (!(unitPrice > 0) || !Number.isFinite(unitPrice) || !/^\d{8}$/.test(date)) continue;

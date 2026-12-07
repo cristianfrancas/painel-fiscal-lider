@@ -17,6 +17,16 @@ const collector = pureFunctions("pricing-collector.ts");
 const market = pureFunctions("pricing-market.ts");
 const similarity = pureFunctions("pricing-similarity.ts");
 const groups = pureFunctions("pricing-groups.ts");
+const purchase = pureFunctions("pricing-purchase.ts");
+
+test("não trata transferência entre filiais como última compra externa", () => {
+  const branches = ["21615084000148", "21615084000814"];
+  assert.equal(purchase.isExternalPricingSupplier("21.615.084/0008-14", branches), false);
+  assert.equal(purchase.isExternalPricingSupplier("21615084999900", branches), false);
+  assert.equal(purchase.isExternalPricingSupplier("", branches), false);
+  assert.equal(purchase.isExternalPricingSupplier("12.345.678/0001-90", branches), true);
+  assert.equal(purchase.isExternalPricingSupplier("123.456.789-09", branches), true);
+});
 
 test("lê preço BRL apenas de Product/Offer publicado", () => {
   const html = '<script type="application/ld+json">{"@type":"Product","name":"Montante 48","offers":{"price":"15.68","priceCurrency":"BRL"}}</script>';

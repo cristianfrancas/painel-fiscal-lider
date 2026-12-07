@@ -1,5 +1,9 @@
 # Pricing Intelligence — diagnóstico e entrega inicial
 
+## Ajuste de 07/12/2026: compras externas
+
+A API de produtos x fornecedores considera toda entrada `D1_TIPO=N` como compra, inclusive transferências. O painel agora ignora o histórico de fornecedores cujo CNPJ tem a mesma raiz dos CNPJs das filiais Líder. Entre os fornecedores externos identificados, escolhe a entrada mais recente por produto. Quando o cadastro do fornecedor não informa CNPJ/CPF válido, a entrada não vira referência de preço. A API atual não informa o CFOP junto com `lastPurchase`; uma futura revisão fiscal pode conferir também CFOP e TES na API de notas de entrada.
+
 Data: 03/12/2026. Escopo: módulo de leitura no Painel Líder, sem alteração no Protheus.
 
 ## 1. Infraestrutura e fontes existentes
