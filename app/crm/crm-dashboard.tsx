@@ -10,6 +10,7 @@ import { parseCrmWorkbook } from "@/lib/crm-import";
 import { CrmModalities } from "./crm-modalities";
 
 type Report = ReturnType<typeof analyzeCrm> & { imports: { month: string; filename: string; rowCount: number; updatedAt: string }[]; storageAvailable: boolean };
+type ProtheusOrders = { count: number; previousYear: number; currentYear: number; from: string; to: string; checkedAt: string };
 const brl = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
 const integer = new Intl.NumberFormat("pt-BR");
 const percent = new Intl.NumberFormat("pt-BR", { style: "percent", maximumFractionDigits: 1 });
@@ -71,6 +72,9 @@ export function CrmDashboard({ isOwner, userEmail, crmBranches, canAccessModalit
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const [report, setReport] = useState<Report | null>(null);
+  const [protheusOrders, setProtheusOrders] = useState<ProtheusOrders | null>(null);
+  const [protheusOrdersLoading, setProtheusOrdersLoading] = useState(false);
+  const [protheusOrdersError, setProtheusOrdersError] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [file, setFile] = useState<File | null>(null);
@@ -192,6 +196,21 @@ export function CrmDashboard({ isOwner, userEmail, crmBranches, canAccessModalit
     } finally { if (!signal?.aborted) setLoading(false); }
   }, [params]);
   useEffect(() => { const controller = new AbortController(); void refresh(controller.signal); return () => controller.abort(); }, [refresh]);
+  useEffect(() => {
+    if (!report?.filters || showModalities) return;
+    const controller = new AbortController();
+    setProtheusOrders(null); setProtheusOrdersError(""); setProtheusOrdersLoading(true);
+    const query = new URLSearchParams({ de: report.filters.de, ate: report.filters.ate });
+    if (report.filters.filial) query.set("filial", report.filters.filial);
+    if (report.filters.vendedor) query.set("vendedor", report.filters.vendedor);
+    void fetch(`/api/crm/protheus-orders?${query}`, { cache: "no-store", signal: controller.signal }).then(async (response) => {
+      const data = await response.json() as ProtheusOrders & { error?: string };
+      if (!response.ok) throw new Error(data.error || "Não foi possível consultar os pedidos no Protheus.");
+      if (!controller.signal.aborted) setProtheusOrders(data);
+    }).catch((issue) => { if (!controller.signal.aborted) setProtheusOrdersError((issue as Error).message); })
+      .finally(() => { if (!controller.signal.aborted) setProtheusOrdersLoading(false); });
+    return () => controller.abort();
+  }, [report?.filters?.de, report?.filters?.ate, report?.filters?.filial, report?.filters?.vendedor, showModalities]);
 
   const selectTab = (next: CrmTab) => { setTab(next); setSearch(""); setPage(1); if (next === "individual" && !seller && report?.sellerRanking?.[0]) setSeller(report.sellerRanking[0].vendedor); };
   const changeFilter = (set: (value: string) => void, value: string) => { set(value); setPage(1); };
@@ -219,11 +238,13 @@ export function CrmDashboard({ isOwner, userEmail, crmBranches, canAccessModalit
   const selectedTab = CRM_TABS.find((item) => item.id === tab)?.label ?? "CRM";
   const totals = report?.totals;
   const comparison = report?.comparison;
+  const ordersMetric = protheusOrders ? { anterior: protheusOrders.previousYear, atual: protheusOrders.currentYear,
+    crescimento: protheusOrders.previousYear ? protheusOrders.currentYear / protheusOrders.previousYear - 1 : null } : null;
   const comparisonRows = comparison ? [
     { label: "Faturamento", values: comparison.metricas.faturamento, format: (value: number) => brl.format(value) },
     { label: "Clientes", values: comparison.metricas.clientes, format: (value: number) => integer.format(value) },
-    { label: "Pedidos", values: comparison.metricas.pedidos, format: (value: number) => integer.format(value) },
-    { label: "Ticket médio", values: comparison.metricas.ticketMedio, format: (value: number) => brl.format(value) },
+    { label: "Pedidos no Protheus", values: ordersMetric, format: (value: number) => integer.format(value) },
+    { label: "Ticket médio (REP001)", values: comparison.metricas.ticketMedio, format: (value: number) => brl.format(value) },
   ] : [];
   return <div className="min-h-screen bg-[var(--background)]"><header className="site-header"><div className="site-container flex min-h-[76px] flex-wrap items-center justify-between gap-4 py-3">
     <div className="flex items-center gap-3"><div className="brand-logo"><img src="/lider-logo.png" alt="Líder Construção a seco" /></div><h1 className="brand-title">CRM</h1></div>
@@ -244,12 +265,13 @@ export function CrmDashboard({ isOwner, userEmail, crmBranches, canAccessModalit
     {!showModalities && report && <>
       <div className="crm-section-heading"><div><p className="section-eyebrow">{monthLabel(report.filters?.de || "")} A {monthLabel(report.filters?.ate || "")}</p><h3>{selectedTab}</h3></div>{tab !== "executivo" && <div className="crm-table-actions"><input aria-label="Buscar na tabela" placeholder="Buscar na tabela" value={search} onChange={(event) => changeFilter(setSearch, event.target.value)} /><a className="primary-button" href={`/api/crm/export?${params}`}><ArrowDownToLine size={16} /> Exportar CSV</a></div>}</div>
       {(tab === "executivo" || tab === "vendedores" || tab === "individual") && totals && <div className="crm-metrics">
-        {[ ["Faturamento", brl.format(totals.faturamento)], ["Clientes", integer.format(totals.clientes)], ["Pedidos", integer.format(totals.pedidos)], ["Ticket médio", brl.format(totals.ticketMedio)], ["Ativos", integer.format(totals.ativos)], ["Atenção", integer.format(totals.atencao)], ["Inativos", integer.format(totals.inativos)], ["Novos " + (report.filters?.ate?.slice(0,4) || ""), integer.format(totals.novos)], ["Recuperados recentes", integer.format(totals.recuperados)] ].map(([label,value]) => <div className="metric-card" key={label}><p className="metric-label">{label}</p><p className="metric-value">{value}</p></div>)}
+        {[ ["Faturamento", brl.format(totals.faturamento)], ["Clientes", integer.format(totals.clientes)], ["Pedidos no Protheus", protheusOrdersLoading ? "Consultando…" : protheusOrders ? integer.format(protheusOrders.count) : "—"], ["Ticket médio (REP001)", brl.format(totals.ticketMedio)], ["Ativos", integer.format(totals.ativos)], ["Atenção", integer.format(totals.atencao)], ["Inativos", integer.format(totals.inativos)], ["Novos " + (report.filters?.ate?.slice(0,4) || ""), integer.format(totals.novos)], ["Recuperados recentes", integer.format(totals.recuperados)] ].map(([label,value]) => <div className="metric-card" key={label}><p className="metric-label">{label}</p><p className="metric-value">{value}</p></div>)}
       </div>}
+      {(tab === "executivo" || tab === "vendedores" || tab === "individual") && protheusOrdersError && <p className="upload-error" role="status">Pedidos no Protheus indisponíveis: {protheusOrdersError}</p>}
       {tab === "ranking" && commentsError && <p className="upload-error" role="alert">{commentsError}</p>}
       {tab !== "executivo" && <CrmTable report={report} tab={tab} page={page} onPage={setPage} comments={commentsByRow} onOpen={openComment} onList={() => setCommentListOpen(true)} onAdminList={isOwner ? () => void openAdminComments() : undefined} />}
       {(tab === "executivo" || tab === "vendedores" || tab === "individual") && <div className="crm-chart-grid"><section className="surface-card"><div className="surface-heading"><h3>Evolução mensal</h3></div><div className="crm-chart"><ResponsiveContainer width="100%" height="100%"><AreaChart data={report.trend}><defs><linearGradient id="crmFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#4da4eb" stopOpacity={0.5} /><stop offset="100%" stopColor="#4da4eb" stopOpacity={0.02} /></linearGradient></defs><CartesianGrid stroke="#375574" strokeDasharray="3 5" /><XAxis dataKey="mes" tickFormatter={(value: string) => value.slice(4)+"/"+value.slice(2,4)} stroke="#9db4cc" fontSize={11} /><YAxis tickFormatter={(value: number) => `${Math.round(value/1_000_000)} mi`} stroke="#9db4cc" fontSize={11} /><Tooltip formatter={(value) => brl.format(Number(value ?? 0))} labelFormatter={(value) => monthLabel(String(value))} /><Area type="monotone" dataKey="faturamento" stroke="#4da4eb" strokeWidth={2} fill="url(#crmFill)" /></AreaChart></ResponsiveContainer></div></section>
-        <section className="surface-card"><div className="surface-heading"><h3>Comparativo anual</h3></div>{comparison && <><div className="crm-comparison-scroll"><table className="crm-comparison-table"><caption className="sr-only">Comparativo de janeiro até o mês selecionado nos dois anos</caption><thead><tr><th>Indicador</th><th>Jan–{String(comparison.ateMes).padStart(2, "0")}/{comparison.anoAnterior}</th><th>Jan–{String(comparison.ateMes).padStart(2, "0")}/{comparison.anoAtual}</th><th>Variação</th></tr></thead><tbody>{comparisonRows.map((row) => <tr key={row.label}><th scope="row">{row.label}</th><td>{row.format(row.values.anterior)}</td><td>{row.format(row.values.atual)}</td><td className={row.values.crescimento === null ? "" : row.values.crescimento < 0 ? "crm-negative" : "crm-positive"}>{row.values.crescimento === null ? "—" : percent.format(row.values.crescimento)}</td></tr>)}</tbody></table></div><p className="crm-comparison-note">Clientes únicos no período · Pedidos: registros de venda · Ticket médio: faturamento ÷ pedidos</p></>}</section></div>}
+        <section className="surface-card"><div className="surface-heading"><h3>Comparativo anual</h3></div>{comparison && <><div className="crm-comparison-scroll"><table className="crm-comparison-table"><caption className="sr-only">Comparativo de janeiro até o mês selecionado nos dois anos</caption><thead><tr><th>Indicador</th><th>Jan–{String(comparison.ateMes).padStart(2, "0")}/{comparison.anoAnterior}</th><th>Jan–{String(comparison.ateMes).padStart(2, "0")}/{comparison.anoAtual}</th><th>Variação</th></tr></thead><tbody>{comparisonRows.map((row) => <tr key={row.label}><th scope="row">{row.label}</th><td>{row.values ? row.format(row.values.anterior) : "—"}</td><td>{row.values ? row.format(row.values.atual) : "—"}</td><td className={!row.values || row.values.crescimento === null ? "" : row.values.crescimento < 0 ? "crm-negative" : "crm-positive"}>{!row.values || row.values.crescimento === null ? "—" : percent.format(row.values.crescimento)}</td></tr>)}</tbody></table></div><p className="crm-comparison-note">Pedidos: SC5 do Protheus pela emissão do pedido, incluindo os ainda não faturados. Ticket médio: faturamento ÷ registros de venda do REP001.</p></>}</section></div>}
       {tab === "vendedores" && report.sellerHighlights && <div className="crm-metrics">
         {[["Maior faturamento", report.sellerHighlights.maiorFaturamento?.vendedor, brl.format(report.sellerHighlights.maiorFaturamento?.faturamento ?? 0)], ["Maior carteira", report.sellerHighlights.maiorCarteira?.vendedor, integer.format(report.sellerHighlights.maiorCarteira?.clientes ?? 0)], ["Maior perda", report.sellerHighlights.maiorPerda?.vendedor, integer.format(report.sellerHighlights.maiorPerda?.perdidos ?? 0)], ["Maior recuperação", report.sellerHighlights.maiorRecuperacao?.vendedor, integer.format(report.sellerHighlights.maiorRecuperacao?.recuperados ?? 0)]].map(([label, vendor, value]) => <div className="metric-card" key={label}><p className="metric-label">{label}</p><p className="metric-value">{value}</p><p className="surface-note">{vendor}</p></div>)}
       </div>}
