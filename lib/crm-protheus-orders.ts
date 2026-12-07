@@ -51,7 +51,8 @@ async function apiPage<T>(base: string, branch: string, from: string, to: string
     !Number.isSafeInteger(result.meta.totalPages) || result.meta.totalPages < 0 ||
     (kind === "sellers" && result.meta.totalPages > 100) || result.data.length > (kind === "orders" ? 1 : 200) ||
     result.meta.view !== (kind === "orders" ? "ORDERS" : "SUMMARY")) {
-    throw new Error(`Resposta de pedidos inválida na filial ${branch}.`);
+    const meta = result?.meta;
+    throw new Error(`Resposta de pedidos inválida na filial ${branch}: página ${String(meta?.page)}, tamanho ${String(meta?.pageSize)}, total ${String(meta?.totalItems)}, páginas ${String(meta?.totalPages)}, visão ${String(meta?.view)}, linhas ${Array.isArray(result?.data) ? result.data.length : "inválidas"}.`);
   }
   return result;
 }
