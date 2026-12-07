@@ -49,7 +49,7 @@ async function apiPage<T>(base: string, branch: string, from: string, to: string
     result.meta.pageSize !== (kind === "orders" ? 1 : 200) ||
     !Number.isSafeInteger(result.meta.totalItems) || result.meta.totalItems < 0 ||
     !Number.isSafeInteger(result.meta.totalPages) || result.meta.totalPages < 0 ||
-    result.meta.totalPages > 100 || result.data.length > (kind === "orders" ? 1 : 200) ||
+    (kind === "sellers" && result.meta.totalPages > 100) || result.data.length > (kind === "orders" ? 1 : 200) ||
     result.meta.view !== (kind === "orders" ? "ORDERS" : "SUMMARY")) {
     throw new Error(`Resposta de pedidos inválida na filial ${branch}.`);
   }
