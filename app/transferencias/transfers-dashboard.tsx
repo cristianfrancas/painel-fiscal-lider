@@ -150,7 +150,7 @@ export function TransfersDashboard({ data, precomputedResults, allowedBranchCode
 
   async function openDanfe(item: TransferResult, mode: "view" | "download") {
     if (!canFetchTransferDanfe(item) || danfeBusy) return;
-    setDanfeBusy(item.id); setDanfeMessage({ id: item.id, text: "Consultando NF-e pelo Meu Danfe…", error: false });
+    setDanfeBusy(item.id); setDanfeMessage({ id: item.id, text: "Consultando XML no Protheus e preparando o DANFE…", error: false });
     try {
       for (let attempt = 0; attempt < 10; attempt += 1) {
         const response = await fetch("/api/transfers/danfe", { method: "POST", headers: { "content-type": "application/json" },
