@@ -73,8 +73,8 @@ export function XmlPurchaseFlow() {
     return query.toString();
   }, [branch, submitted, dateFrom, dateTo, xmlType, documentType, approvalFilter, stage, page]);
 
-  const load = useCallback(async (silent = false) => {
-    if (requestRef.current?.key === queryString) return;
+  const load = useCallback(async (silent = false, force = false) => {
+    if (!force && requestRef.current?.key === queryString) return;
     requestRef.current?.controller.abort();
     const controller = new AbortController();
     requestRef.current = { key: queryString, controller };
@@ -156,8 +156,8 @@ export function XmlPurchaseFlow() {
       const data = await response.json() as { order: Order | Link; error?: string };
       if (!response.ok) throw new Error(data.error ?? "Não foi possível consultar o pedido.");
       if (action === "preview") setPreview(data.order as Order);
-      else if (action === "refresh") { setSelected((current) => current ? { ...current, purchase: JSON.stringify(data.order) } : current); setSelectedOrders(ordersFromLink(data.order as Link)); setMessage("Pedidos conferidos no Protheus."); await load(); }
-      else { setPreview(null); setSelected(null); setMessage(action === "unlink" ? "Vínculo removido." : selected.stage === "completed" ? "Pedidos vinculados à nota já escriturada." : "Pedidos vinculados. A nota entrou na fila do fiscal."); await load(); }
+      else if (action === "refresh") { setSelected((current) => current ? { ...current, purchase: JSON.stringify(data.order) } : current); setSelectedOrders(ordersFromLink(data.order as Link)); setMessage("Pedidos conferidos no Protheus."); await load(false, true); }
+      else { setPreview(null); setSelected(null); setMessage(action === "unlink" ? "Vínculo removido." : selected.stage === "completed" ? "Pedidos vinculados à nota já escriturada." : "Pedidos vinculados. A nota entrou na fila do fiscal."); await load(false, true); }
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Falha na operação."); }
     finally { setBusy(false); }
   }
