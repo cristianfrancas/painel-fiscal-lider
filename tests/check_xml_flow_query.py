@@ -44,4 +44,15 @@ db.execute("INSERT INTO site_state VALUES (?,?)", (f"xml_purchase:{nfse_id}", js
 
 rows = db.execute(query, ("2026-10-01",)).fetchall()
 assert {row[0] for row in rows} == {"0101:nfe1", nfse_id}, rows
-print("Conferência SQL das filas NF-e/NFS-e: OK")
+
+note_id = "0101:nfe1"
+purchase_key = f"xml_purchase:{note_id}"
+refusal_key = f"xml_purchase_refusal:{note_id}"
+refusal = json.dumps({"reason": "Pedido incorreto", "rejectedBy": "fiscal", "rejectedAt": "2026-12-08T12:00:00Z"})
+changed = db.execute("UPDATE site_state SET key = ?, value = ? WHERE key = ? AND value = ?", (
+    refusal_key, refusal, purchase_key, json.dumps({"checkedAt": "2026-12-08"}),
+))
+assert changed.rowcount == 1
+assert db.execute("SELECT value FROM site_state WHERE key = ?", (purchase_key,)).fetchone() is None
+assert json.loads(db.execute("SELECT value FROM site_state WHERE key = ?", (refusal_key,)).fetchone()[0])["reason"] == "Pedido incorreto"
+print("Conferência SQL e devolução atômica da nota: OK")

@@ -26,10 +26,11 @@ export async function GET(request: Request): Promise<Response> {
       i.access_key AS accessKey, i.supplier_name AS supplierName,
       i.supplier_cnpj AS supplierCnpj, i.invoice_number AS invoiceNumber, i.issue_date AS issueDate,
       i.amount_cents AS amountCents, ${nfse ? "1" : "i.has_full_xml"} AS hasFullXml,
-      p.value AS purchase, b.value AS bookkeeping,
+      p.value AS purchase, b.value AS bookkeeping, r.value AS refusal,
       ${stageSql} AS stage FROM ${nfse ? "received_nfse_documents" : "received_xml_invoices"} AS i
       LEFT JOIN site_state AS p ON p.key = 'xml_purchase:' || i.id
       LEFT JOIN site_state AS b ON b.key = '${nfse ? "nfse_sf1:" : "xml_sf1:"}' || i.id
+      LEFT JOIN site_state AS r ON r.key = 'xml_purchase_refusal:' || i.id
       WHERE i.id = ? AND i.canceled = 0
         AND ${nfse ? "COALESCE(substr(i.supplier_cnpj, 1, 8), '')" : "substr(i.access_key, 7, 8)"} <> substr(i.recipient_cnpj, 1, 8)
         ${nfse ? "AND i.issue_date >= ?" : ""}`).bind(...(nfse ? [detailId, nfseRecentStart()] : [detailId])).first();
@@ -84,10 +85,11 @@ export async function GET(request: Request): Promise<Response> {
     FROM received_nfse_documents WHERE issue_date >= ?
   ) AS i LEFT JOIN site_state AS p ON p.key = 'xml_purchase:' || i.id
     LEFT JOIN site_state AS b ON b.key = CASE WHEN i.kind = 'nfse' THEN 'nfse_sf1:' ELSE 'xml_sf1:' END || i.id
+    LEFT JOIN site_state AS r ON r.key = 'xml_purchase_refusal:' || i.id
     WHERE ${where.join(" AND ")}`;
   try {
     const records = await env.DB.prepare(`SELECT i.id, i.branch, i.kind, i.accessKey, i.supplierName, i.supplierCnpj,
-        i.invoiceNumber, i.issueDate, i.amountCents, i.hasFullXml, p.value AS purchase, b.value AS bookkeeping,
+        i.invoiceNumber, i.issueDate, i.amountCents, i.hasFullXml, p.value AS purchase, b.value AS bookkeeping, r.value AS refusal,
         ${stageSql} AS stage ${from} ORDER BY COALESCE(i.issueDate, i.firstSeenAt) DESC, i.id DESC LIMIT 51 OFFSET ?`)
       .bind(nfseRecentStart(), ...binds, (page - 1) * 50).all();
     return Response.json({ records: records.results.slice(0, 50), hasMore: records.results.length > 50, page },
@@ -101,10 +103,10 @@ export async function POST(request: Request): Promise<Response> {
   if (request.headers.get("origin") !== new URL(request.url).origin) return Response.json({ error: "Origem não permitida." }, { status: 403 });
   if (!request.headers.get("content-type")?.includes("application/json")) return new Response(null, { status: 415 });
   if (!env.DB) return Response.json({ error: "Banco de dados indisponível." }, { status: 503 });
-  const body = await request.json().catch(() => null) as { id?: unknown; number?: unknown; numbers?: unknown; action?: unknown; page?: unknown } | null;
+  const body = await request.json().catch(() => null) as { id?: unknown; number?: unknown; numbers?: unknown; reason?: unknown; action?: unknown; page?: unknown } | null;
   const id = body?.id;
   const action = body?.action;
-  if (typeof id !== "string" || !validId(id) || !["preview", "link", "refresh", "unlink", "list"].includes(String(action))) {
+  if (typeof id !== "string" || !validId(id) || !["preview", "link", "refresh", "reject", "list"].includes(String(action))) {
     return Response.json({ error: "Pedido ou nota inválidos." }, { status: 400 });
   }
   const nfse = isNfse(id);
@@ -126,13 +128,32 @@ export async function POST(request: Request): Promise<Response> {
     }
   }
   const key = `xml_purchase:${id}`;
+  const refusalKey = `xml_purchase_refusal:${id}`;
   const current = await env.DB.prepare("SELECT value FROM site_state WHERE key = ?").bind(key).first<{ value: string }>();
-  if (action === "unlink") {
-    if (!current) return Response.json({ error: "A nota não possui pedido vinculado." }, { status: 409 });
-    await env.DB.prepare("DELETE FROM site_state WHERE key = ?").bind(key).run();
-    return Response.json({ ok: true });
+  if (action === "reject") {
+    const reason = typeof body?.reason === "string" ? body.reason.trim() : "";
+    if (reason.length < 5 || reason.length > 500) return Response.json({ error: "Informe uma justificativa de 5 a 500 caracteres." }, { status: 400 });
+    if (!current) return Response.json({ error: "Esta nota não está mais na fila do fiscal." }, { status: 409 });
+    const book = await env.DB.prepare("SELECT value FROM site_state WHERE key = ?")
+      .bind(`${nfse ? "nfse_sf1:" : "xml_sf1:"}${id}`).first<{ value: string }>();
+    if (book?.value && (JSON.parse(book.value) as { status?: string }).status === "booked") {
+      return Response.json({ error: "A nota já foi escriturada e não pode ser devolvida." }, { status: 409 });
+    }
+    const previous = JSON.parse(current.value) as XmlPurchaseLink;
+    const refusal = { reason, rejectedBy: actor.username, rejectedAt: new Date().toISOString(),
+      orderNumbers: linkedOrders(previous).map((order) => order.number) };
+    try {
+      const updated = await env.DB.prepare("UPDATE site_state SET key = ?, value = ? WHERE key = ? AND value = ?")
+        .bind(refusalKey, JSON.stringify(refusal), key, current.value).run();
+      if (updated.meta.changes !== 1) return Response.json({ error: "O vínculo mudou durante a recusa. Atualize a fila e tente novamente." }, { status: 409 });
+      return Response.json({ ok: true });
+    } catch (error) {
+      console.error("Falha ao devolver nota ao vínculo:", error instanceof Error ? error.message : error);
+      return Response.json({ error: "Não foi possível registrar a recusa. A nota permanece na fila do fiscal." }, { status: 503 });
+    }
   }
   const previous = current ? JSON.parse(current.value) as XmlPurchaseLink : null;
+  if (action === "link" && previous) return Response.json({ error: "A nota já possui pedido vinculado. Para devolvê-la, use Recusar escrituração." }, { status: 409 });
   const numbers = action === "refresh" ? linkedOrders(previous).map((order) => order.number)
     : action === "preview" ? [body?.number] : Array.isArray(body?.numbers) ? body.numbers : [body?.number];
   if (!numbers.length || numbers.length > 10 || numbers.some((number) => typeof number !== "string" || !/^\d{1,12}$/.test(number)) ||
@@ -157,8 +178,14 @@ export async function POST(request: Request): Promise<Response> {
       }
     }
     const link = makePurchaseLink(orders, actor.username, previous);
-    await env.DB.prepare("INSERT INTO site_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
-      .bind(key, JSON.stringify(link)).run();
+    if (action === "link") {
+      await env.DB.batch([
+        env.DB.prepare("INSERT INTO site_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(key, JSON.stringify(link)),
+        env.DB.prepare("DELETE FROM site_state WHERE key = ?").bind(refusalKey),
+      ]);
+    } else {
+      await env.DB.prepare("UPDATE site_state SET value = ? WHERE key = ?").bind(JSON.stringify(link), key).run();
+    }
     return Response.json({ ok: true, order: link });
   } catch (error) { console.error("Falha ao consultar pedido para XML:", error); return Response.json({ error: error instanceof Error ? error.message : "Não foi possível consultar o pedido." }, { status: 502 }); }
 }
