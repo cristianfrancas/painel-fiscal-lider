@@ -27,7 +27,7 @@ export async function refreshXmlFlow(): Promise<{ checked: number; booked: numbe
       FROM received_xml_invoices AS i JOIN site_state AS p ON p.key = 'xml_purchase:' || i.id
       LEFT JOIN site_state AS b ON b.key = 'xml_sf1:' || i.id
       WHERE i.canceled = 0 AND (i.has_summary = 1 OR i.has_full_xml = 1)
-        AND substr(i.access_key, 7, 14) <> i.recipient_cnpj
+        AND substr(i.access_key, 7, 8) <> substr(i.recipient_cnpj, 1, 8)
         AND COALESCE(json_extract(b.value, '$.status'), '') <> 'booked'
       ORDER BY COALESCE(json_extract(p.value, '$.checkedAt'), '') ASC, i.id LIMIT 9`).all<Candidate>();
     for (let start = 0; start < candidates.results.length; start += 3) {

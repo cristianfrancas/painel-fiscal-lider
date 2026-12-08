@@ -23,7 +23,8 @@ export async function GET(request: Request): Promise<Response> {
       ${stageSql} AS stage FROM received_xml_invoices AS i
       LEFT JOIN site_state AS p ON p.key = 'xml_purchase:' || i.id
       LEFT JOIN site_state AS b ON b.key = 'xml_sf1:' || i.id
-      WHERE i.id = ? AND i.canceled = 0`).bind(detailId).first();
+      WHERE i.id = ? AND i.canceled = 0
+        AND substr(i.access_key, 7, 8) <> substr(i.recipient_cnpj, 1, 8)`).bind(detailId).first();
     return record ? Response.json({ record }, { headers: { "Cache-Control": "no-store" } })
       : Response.json({ error: "NF-e não encontrada." }, { status: 404 });
   }
@@ -34,7 +35,8 @@ export async function GET(request: Request): Promise<Response> {
   if ((branch && !/^01\d{2}$/.test(branch)) || !["", "awaiting", "fiscal", "completed"].includes(stage) || search.length > 80) {
     return Response.json({ error: "Filtros inválidos." }, { status: 400 });
   }
-  const where = ["i.canceled = 0", "(i.has_summary = 1 OR i.has_full_xml = 1)", "substr(i.access_key, 7, 14) <> i.recipient_cnpj"];
+  const where = ["i.canceled = 0", "(i.has_summary = 1 OR i.has_full_xml = 1)",
+    "substr(i.access_key, 7, 8) <> substr(i.recipient_cnpj, 1, 8)"];
   const binds: (string | number)[] = [];
   if (branch) { where.push("i.branch = ?"); binds.push(branch); }
   if (search) { where.push("(i.supplier_name LIKE ? OR i.supplier_cnpj LIKE ? OR i.invoice_number LIKE ? OR i.access_key LIKE ? OR json_extract(p.value, '$.number') LIKE ?)");
@@ -62,7 +64,9 @@ export async function POST(request: Request): Promise<Response> {
   if (typeof id !== "string" || !/^01\d{2}:\d{44}$/.test(id) || !["preview", "link", "refresh", "unlink", "list"].includes(String(action))) {
     return Response.json({ error: "Pedido ou nota inválidos." }, { status: 400 });
   }
-  const invoice = await env.DB.prepare("SELECT id, branch, supplier_cnpj AS supplierCnpj, access_key AS accessKey, canceled FROM received_xml_invoices WHERE id = ?").bind(id).first<Invoice>();
+  const invoice = await env.DB.prepare(`SELECT id, branch, supplier_cnpj AS supplierCnpj, access_key AS accessKey, canceled
+    FROM received_xml_invoices WHERE id = ?
+      AND substr(access_key, 7, 8) <> substr(recipient_cnpj, 1, 8)`).bind(id).first<Invoice>();
   if (!invoice || invoice.canceled) return Response.json({ error: "NF-e não encontrada ou cancelada." }, { status: 404 });
   const issuerCnpj = invoice.supplierCnpj || invoice.accessKey.slice(6, 20);
   if (action === "list") {
