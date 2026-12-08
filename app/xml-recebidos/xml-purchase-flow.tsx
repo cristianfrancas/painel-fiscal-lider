@@ -54,7 +54,7 @@ export function XmlPurchaseFlow() {
       const data = await response.json() as { order: Order; error?: string };
       if (!response.ok) throw new Error(data.error ?? "Não foi possível consultar o pedido.");
       if (action === "preview") setPreview(data.order);
-      else { setPreview(null); setSelected(null); setMessage(action === "unlink" ? "Vínculo removido." : action === "refresh" ? "Aprovação conferida no Protheus." : "Pedido vinculado. A nota entrou na fila do fiscal."); await load(); }
+      else { setPreview(null); setSelected(null); setMessage(action === "unlink" ? "Vínculo removido." : action === "refresh" ? "Aprovação conferida no Protheus." : selected.stage === "completed" ? "Pedido vinculado à nota já escriturada." : "Pedido vinculado. A nota entrou na fila do fiscal."); await load(); }
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Falha na operação."); }
     finally { setBusy(false); }
   }
@@ -63,7 +63,7 @@ export function XmlPurchaseFlow() {
   return <div className="xml-flow">
     <header className="xml-flow-hero"><div><span className="xml-flow-kicker">VERSÃO DE TESTE · ACESSO DO ADMINISTRADOR</span><h2>Fluxo de notas recebidas</h2>
       <p>Vincule a NF-e ao pedido de compra. A nota aparece na fila fiscal até a escrituração ser identificada na SF1 da filial.</p></div>
-      <span className="xml-flow-info">Busca e Ciência: a cada hora</span></header>
+      <span className="xml-flow-info">Busca e Ciência agendadas a cada hora</span></header>
     <div className="xml-flow-stages" role="tablist" aria-label="Etapas do fluxo">{(["awaiting", "fiscal", "completed"] as const).map((item) =>
       <button type="button" key={item} role="tab" aria-selected={stage === item} onClick={() => { setStage(item); setPage(1); }}>{stageLabel[item]}</button>)}</div>
     <form className="xml-flow-filters" onSubmit={(event) => { event.preventDefault(); setSubmitted(search.trim()); setPage(1); }}>
@@ -78,7 +78,7 @@ export function XmlPurchaseFlow() {
           return <tr key={row.id}><td><strong>{row.invoiceNumber ?? "—"}</strong><small>{row.branch} · {row.hasFullXml ? "XML completo" : "Resumo"}</small></td>
             <td>{row.supplierName ?? row.supplierCnpj ?? "Não identificado"}</td><td>{row.issueDate ?? "—"}</td><td>{money(row.amountCents == null ? null : row.amountCents / 100)}</td>
             <td>{order?.number ?? "Não vinculado"}</td><td><span className={`xml-flow-badge approval-${order?.approvalStatus ?? "none"}`}>{order ? approval(order.approvalStatus) : "—"}</span></td>
-            <td>{check?.status === "booked" ? <span className="xml-flow-badge done">Escriturada{check.entryDate ? ` · ${check.entryDate}` : ""}</span> : check?.status === "review" ? <span className="xml-flow-badge review">Conferir SF1</span> : <span className="xml-flow-badge pending">Não escriturada</span>}</td>
+            <td>{check?.status === "booked" ? <span className="xml-flow-badge done">Escriturada{check.entryDate ? ` · ${check.entryDate}` : ""}</span> : check?.status === "review" ? <span className="xml-flow-badge review">Conferir SF1</span> : check?.status === "unbooked" ? <span className="xml-flow-badge pending">Não escriturada</span> : <span className="xml-flow-badge approval-none">Aguardando conferência</span>}</td>
             <td><button type="button" className="xml-flow-open" onClick={() => choose(row)}>Abrir</button></td></tr>; })}
         {!loading && !rows.length && <tr><td colSpan={8} className="xml-flow-empty">Nenhuma nota nesta etapa para os filtros escolhidos.</td></tr>}
       </tbody></table></div>{loading && <p className="xml-flow-loading">Consultando notas…</p>}
@@ -88,7 +88,7 @@ export function XmlPurchaseFlow() {
       <div className="xml-flow-panel-head"><h3>NF-e {selected.invoiceNumber} · {selected.branch}</h3><button type="button" onClick={() => setSelected(null)}>Fechar</button></div>
       <p><strong>Fornecedor:</strong> {selected.supplierName ?? "Não identificado"} · {selected.supplierCnpj ?? selected.accessKey.slice(6, 20)}</p>
       <p><strong>Chave:</strong> <code>{selected.accessKey}</code></p><p><strong>Valor:</strong> {money(selected.amountCents == null ? null : selected.amountCents / 100)}</p>
-      <p><strong>Escrituração:</strong> {booked?.status === "booked" ? `Concluída${booked.entryDate ? ` em ${booked.entryDate}` : ""}` : booked?.status === "review" ? "Conferir na SF1" : "Pendente"}</p>
+      <p><strong>Escrituração:</strong> {booked?.status === "booked" ? `Concluída${booked.entryDate ? ` em ${booked.entryDate}` : ""}` : booked?.status === "review" ? "Conferir na SF1" : booked?.status === "unbooked" ? "Não escriturada" : "Aguardando conferência"}</p>
       <div className="xml-flow-docs">{selected.hasFullXml === 1 && <><a href={`/api/xml-recebidos/download?id=${encodeURIComponent(selected.id)}`} target="_blank" rel="noreferrer">Baixar XML</a><a href={`/api/xml-recebidos/danfe?id=${encodeURIComponent(selected.id)}`} target="_blank" rel="noreferrer">Visualizar DANFE</a></>}</div>
       <label className="xml-flow-order-label">Número do pedido de compra<input value={number} onChange={(event) => { setNumber(event.target.value.replace(/\D/g, "")); setPreview(null); }} maxLength={12} placeholder="Ex.: 001234" /></label>
       <div className="xml-flow-actions"><button type="button" disabled={busy || !number} onClick={() => void act("preview")}>Consultar pedido</button>{linked && <button type="button" disabled={busy} onClick={() => void act("refresh")}>Atualizar aprovação</button>}</div>
