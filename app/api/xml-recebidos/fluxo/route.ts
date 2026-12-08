@@ -13,6 +13,20 @@ export async function GET(request: Request): Promise<Response> {
   if (!await owner()) return Response.json({ error: "Acesso não autorizado." }, { status: 403 });
   if (!env.DB) return Response.json({ error: "Banco de dados indisponível." }, { status: 503 });
   const query = new URL(request.url).searchParams;
+  const detailId = query.get("id");
+  const stageSql = "CASE WHEN json_extract(b.value, '$.status') = 'booked' THEN 'completed' WHEN p.value IS NOT NULL THEN 'fiscal' ELSE 'awaiting' END";
+  if (detailId !== null) {
+    if (!/^01\d{2}:\d{44}$/.test(detailId)) return Response.json({ error: "Documento inválido." }, { status: 400 });
+    const record = await env.DB.prepare(`SELECT i.id, i.branch, i.access_key AS accessKey, i.supplier_name AS supplierName,
+      i.supplier_cnpj AS supplierCnpj, i.invoice_number AS invoiceNumber, i.issue_date AS issueDate,
+      i.amount_cents AS amountCents, i.has_full_xml AS hasFullXml, p.value AS purchase, b.value AS bookkeeping,
+      ${stageSql} AS stage FROM received_xml_invoices AS i
+      LEFT JOIN site_state AS p ON p.key = 'xml_purchase:' || i.id
+      LEFT JOIN site_state AS b ON b.key = 'xml_sf1:' || i.id
+      WHERE i.id = ? AND i.canceled = 0`).bind(detailId).first();
+    return record ? Response.json({ record }, { headers: { "Cache-Control": "no-store" } })
+      : Response.json({ error: "NF-e não encontrada." }, { status: 404 });
+  }
   const branch = query.get("branch") ?? "";
   const stage = query.get("stage") ?? "";
   const search = query.get("search")?.trim() ?? "";
@@ -25,7 +39,6 @@ export async function GET(request: Request): Promise<Response> {
   if (branch) { where.push("i.branch = ?"); binds.push(branch); }
   if (search) { where.push("(i.supplier_name LIKE ? OR i.supplier_cnpj LIKE ? OR i.invoice_number LIKE ? OR i.access_key LIKE ? OR json_extract(p.value, '$.number') LIKE ?)");
     binds.push(...Array(5).fill(`%${search.replace(/[%_]/g, "")}%`)); }
-  const stageSql = "CASE WHEN json_extract(b.value, '$.status') = 'booked' THEN 'completed' WHEN p.value IS NOT NULL THEN 'fiscal' ELSE 'awaiting' END";
   if (stage) { where.push(`${stageSql} = ?`); binds.push(stage); }
   const from = `FROM received_xml_invoices AS i LEFT JOIN site_state AS p ON p.key = 'xml_purchase:' || i.id LEFT JOIN site_state AS b ON b.key = 'xml_sf1:' || i.id WHERE ${where.join(" AND ")}`;
   try {

@@ -6,7 +6,7 @@ Para ativar a Ciência, executar `install-signing-key.ps1` neste computador com 
 
 ## Configuração atual
 
-- Worker `lider-nfe-distribuicao`, com distribuição de hora em hora aos minutos 45 e 50 UTC, seis filiais por grupo; a Ciência é consultada a cada hora aos minutos 55 e 57 UTC, após a busca de cada grupo. O agendamento de Modalidades permanece independente.
+- Worker `lider-nfe-distribuicao`, com distribuição de hora em hora aos minutos 45 e 50 UTC, seis filiais por grupo; a Ciência é consultada a cada hora aos minutos 55 e 56 UTC, após a busca de cada grupo. O fluxo de pedidos e escrituração consulta somente notas vinculadas a cada dois minutos, com rodízio e sem repetir a conferência de todo o histórico. O agendamento de Modalidades permanece independente.
 - `wrangler.jsonc` vincula o certificado como `NFE_CERT` e aponta para o Painel por HTTPS.
 - O segredo `COLLECTOR_TOKEN` do Worker corresponde ao segredo `XML_COLLECTOR_TOKEN` do Painel. Ambos são guardados nas respectivas plataformas, fora do código.
 - O certificado A1 instalado vence em 12/11/2027. Planeje a renovação antes dessa data.

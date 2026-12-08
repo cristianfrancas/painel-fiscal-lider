@@ -181,6 +181,18 @@ async function autoCiencia(env, scheduledGroup) {
   console.log(`Ciência automática: ${accepted} registradas, ${rejected} recusadas, ${failures} falhas nas filiais do grupo ${scheduledGroup}`);
 }
 
+async function refreshXmlFlow(env) {
+  if (!env.COLLECTOR_TOKEN || !env.PANEL_URL) throw new Error("Fluxo XML sem token ou URL do painel");
+  const base = new URL(env.PANEL_URL);
+  if (base.protocol !== "https:") throw new Error("O painel deve usar HTTPS");
+  const response = await fetch(new URL("/api/xml-recebidos/collector/fluxo", base), {
+    method: "POST", headers: { Authorization: `Bearer ${env.COLLECTOR_TOKEN}` }, signal: AbortSignal.timeout(105_000),
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(`Conferência rápida do fluxo: HTTP ${response.status} ${String(result.error ?? "").slice(0, 160)}`);
+  if (result.checked || result.failures) console.log(`Fluxo XML: ${result.checked} notas conferidas, ${result.booked} escrituradas, ${result.approvalsChanged} aprovações alteradas, ${result.failures} falhas`);
+}
+
 async function refreshBookkeeping(env, scheduledGroup, kind = "nfe") {
   if (!env.COLLECTOR_TOKEN || !env.PANEL_URL) throw new Error("Conferência XML/SF1 sem token ou URL do painel");
   const base = new URL(env.PANEL_URL);
@@ -245,7 +257,11 @@ export default {
       for (const result of jobs) if (result.status === "rejected") console.error("Rotina horária XML:", result.reason);
     }
     else if (event.cron === "55 * * * *") await autoCiencia(env, 0);
-    else if (event.cron === "57 * * * *") await autoCiencia(env, 1);
+    else if (event.cron === "*/2 * * * *") {
+      const minute = new Date(event.scheduledTime).getUTCMinutes();
+      if (minute === 56) await autoCiencia(env, 1);
+      else if (minute !== 50) await refreshXmlFlow(env);
+    }
   },
   async fetch(request, env) {
     const url = new URL(request.url);

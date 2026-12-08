@@ -74,6 +74,27 @@ export async function findInvoice(base: string, kind: InvoiceKind, branch: strin
     preInvoiceItems: Number.isSafeInteger(preInvoiceItems) ? preInvoiceItems : undefined }));
 }
 
+/** Consulta somente o número da NF na SF1; a chave decide qual registro pertence ao XML. */
+export async function findSf1HeadersByNumber(base: string, branch: string, invoice: string,
+  credentials: FiscalBookCredentials, fetcher: typeof fetch = fetch): Promise<Sf1Header[]> {
+  if (!/^\d{1,12}$/.test(invoice)) throw new Error("Número da NF de entrada inválido.");
+  const url = invoiceBase(base, "sf1", branch);
+  url.pathname += `/${invoice}`;
+  url.searchParams.set("DELETED", "N");
+  const result = await readResponse(url, credentials, fetcher) as InvoiceResponse<Sf1Header> | null;
+  if (result === null) return [];
+  if (result.apiVersion !== "1.0.0" || !Array.isArray(result.data) || result.data.length > 20 ||
+    result.data.some((row) => !row || row.branch !== branch || typeof row.invoice !== "string" ||
+      normalizeNumber(row.invoice) !== normalizeNumber(invoice) || typeof row.series !== "string" ||
+      typeof row.accessKey !== "string" || typeof row.totalValue !== "number" || !Number.isFinite(row.totalValue) ||
+      typeof row.deleted !== "boolean" || typeof row.classified !== "boolean" ||
+      !Number.isSafeInteger(row.itemCount) || row.itemCount < 0 ||
+      !Number.isSafeInteger(row.preInvoiceItems) || row.preInvoiceItems < 0)) {
+    throw new Error(`Resposta SF1 inválida para a filial ${branch} e NF ${invoice}.`);
+  }
+  return result.data.filter((row) => !row.deleted);
+}
+
 export async function listSf1HeadersPage(base: string, branch: string, from: string, to: string, page: number,
   credentials: FiscalBookCredentials, fetcher: typeof fetch = fetch): Promise<{ records: Sf1Header[]; totalPages: number; totalItems: number }> {
   if (!/^20\d{2}-\d{2}-\d{2}$/.test(from) || !/^20\d{2}-\d{2}-\d{2}$/.test(to) || from > to ||
