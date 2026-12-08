@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { getXmlActor } from "@/lib/fiscal-access";
-import { fetchPurchaseOrder, supplierMatches } from "@/lib/xml-purchase-orders";
+import { fetchPurchaseOrder, listAvailablePurchaseOrders, supplierMatches } from "@/lib/xml-purchase-orders";
 
 export const dynamic = "force-dynamic";
 
@@ -43,14 +43,26 @@ export async function POST(request: Request): Promise<Response> {
   if (request.headers.get("origin") !== new URL(request.url).origin) return Response.json({ error: "Origem não permitida." }, { status: 403 });
   if (!request.headers.get("content-type")?.includes("application/json")) return new Response(null, { status: 415 });
   if (!env.DB) return Response.json({ error: "Banco de dados indisponível." }, { status: 503 });
-  const body = await request.json().catch(() => null) as { id?: unknown; number?: unknown; action?: unknown } | null;
+  const body = await request.json().catch(() => null) as { id?: unknown; number?: unknown; action?: unknown; page?: unknown } | null;
   const id = body?.id;
   const action = body?.action;
-  if (typeof id !== "string" || !/^01\d{2}:\d{44}$/.test(id) || !["preview", "link", "refresh", "unlink"].includes(String(action))) {
+  if (typeof id !== "string" || !/^01\d{2}:\d{44}$/.test(id) || !["preview", "link", "refresh", "unlink", "list"].includes(String(action))) {
     return Response.json({ error: "Pedido ou nota inválidos." }, { status: 400 });
   }
   const invoice = await env.DB.prepare("SELECT id, branch, supplier_cnpj AS supplierCnpj, access_key AS accessKey, canceled FROM received_xml_invoices WHERE id = ?").bind(id).first<Invoice>();
   if (!invoice || invoice.canceled) return Response.json({ error: "NF-e não encontrada ou cancelada." }, { status: 404 });
+  const issuerCnpj = invoice.supplierCnpj || invoice.accessKey.slice(6, 20);
+  if (action === "list") {
+    const page = body?.page;
+    if (typeof page !== "number" || !Number.isSafeInteger(page) || page < 1 || page > 100) return Response.json({ error: "Página inválida." }, { status: 400 });
+    try {
+      const result = await listAvailablePurchaseOrders(invoice.branch, issuerCnpj, page);
+      return Response.json(result, { headers: { "Cache-Control": "no-store" } });
+    } catch (error) {
+      console.error("Falha ao listar pedidos do fornecedor para XML:", error);
+      return Response.json({ error: error instanceof Error ? error.message : "Não foi possível listar os pedidos." }, { status: 502 });
+    }
+  }
   const key = `xml_purchase:${id}`;
   const current = await env.DB.prepare("SELECT value FROM site_state WHERE key = ?").bind(key).first<{ value: string }>();
   if (action === "unlink") {
@@ -63,7 +75,6 @@ export async function POST(request: Request): Promise<Response> {
   if (typeof number !== "string" || !/^\d{1,12}$/.test(number)) return Response.json({ error: "Número do pedido inválido." }, { status: 400 });
   try {
     const order = await fetchPurchaseOrder(invoice.branch, number);
-    const issuerCnpj = invoice.supplierCnpj || invoice.accessKey.slice(6, 20);
     if (!supplierMatches(issuerCnpj, order.supplierCnpj)) return Response.json({ error: "O CNPJ do fornecedor do pedido não corresponde ao emitente da NF-e." }, { status: 409 });
     if (action === "preview") return Response.json({ order }, { headers: { "Cache-Control": "no-store" } });
     const now = new Date().toISOString();
