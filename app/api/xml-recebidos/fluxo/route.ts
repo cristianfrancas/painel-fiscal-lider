@@ -1,12 +1,12 @@
 import { env } from "cloudflare:workers";
 import { getXmlActor } from "@/lib/fiscal-access";
-import { fetchPurchaseOrder, listAvailablePurchaseOrders, supplierMatches } from "@/lib/xml-purchase-orders";
+import { fetchPurchaseOrders, listAvailablePurchaseOrders, supplierMatches } from "@/lib/xml-purchase-orders";
+import { balanceCents, linkedOrders, makePurchaseLink, type XmlPurchaseLink } from "@/lib/xml-purchase-link";
 import { nfseRecentStart } from "@/lib/nfse-period";
 
 export const dynamic = "force-dynamic";
 
-type Invoice = { id: string; branch: string; supplierCnpj: string | null; accessKey: string; canceled: number };
-type Link = { number: string; supplierName: string; supplierCnpj: string; approvalStatus: string; status: string; total: number | null; linkedBy: string; linkedAt: string; checkedAt: string };
+type Invoice = { id: string; branch: string; supplierCnpj: string | null; accessKey: string; amountCents: number | null; canceled: number };
 const validId = (id: string) => /^01\d{2}:(?:\d{44}|\d{50})$/.test(id);
 const isNfse = (id: string) => id.split(":")[1]?.length === 50;
 
@@ -62,8 +62,8 @@ export async function GET(request: Request): Promise<Response> {
   if (xmlType === "summary") where.push("i.hasFullXml = 0 AND i.hasSummary = 1");
   if (approvalFilter === "unknown") where.push("p.value IS NOT NULL AND COALESCE(json_extract(p.value, '$.approvalStatus'), 'unknown') NOT IN ('L', 'B', 'R')");
   else if (approvalFilter) { where.push("json_extract(p.value, '$.approvalStatus') = ?"); binds.push(approvalFilter); }
-  if (search) { where.push("(i.supplierName LIKE ? OR i.supplierCnpj LIKE ? OR i.invoiceNumber LIKE ? OR i.accessKey LIKE ? OR json_extract(p.value, '$.number') LIKE ?)");
-    binds.push(...Array(5).fill(`%${search.replace(/[%_]/g, "")}%`)); }
+  if (search) { where.push("(i.supplierName LIKE ? OR i.supplierCnpj LIKE ? OR i.invoiceNumber LIKE ? OR i.accessKey LIKE ? OR json_extract(p.value, '$.number') LIKE ? OR EXISTS (SELECT 1 FROM json_each(p.value, '$.orders') AS linked_order WHERE json_extract(linked_order.value, '$.number') LIKE ?))");
+    binds.push(...Array(6).fill(`%${search.replace(/[%_]/g, "")}%`)); }
   if (stage) { where.push(`${stageSql} = ?`); binds.push(stage); }
   const from = `FROM (
     SELECT id, branch, access_key AS accessKey, supplier_name AS supplierName, supplier_cnpj AS supplierCnpj,
@@ -98,14 +98,14 @@ export async function POST(request: Request): Promise<Response> {
   if (request.headers.get("origin") !== new URL(request.url).origin) return Response.json({ error: "Origem não permitida." }, { status: 403 });
   if (!request.headers.get("content-type")?.includes("application/json")) return new Response(null, { status: 415 });
   if (!env.DB) return Response.json({ error: "Banco de dados indisponível." }, { status: 503 });
-  const body = await request.json().catch(() => null) as { id?: unknown; number?: unknown; action?: unknown; page?: unknown } | null;
+  const body = await request.json().catch(() => null) as { id?: unknown; number?: unknown; numbers?: unknown; action?: unknown; page?: unknown } | null;
   const id = body?.id;
   const action = body?.action;
   if (typeof id !== "string" || !validId(id) || !["preview", "link", "refresh", "unlink", "list"].includes(String(action))) {
     return Response.json({ error: "Pedido ou nota inválidos." }, { status: 400 });
   }
   const nfse = isNfse(id);
-  const invoice = await env.DB.prepare(`SELECT id, branch, supplier_cnpj AS supplierCnpj, access_key AS accessKey, canceled
+  const invoice = await env.DB.prepare(`SELECT id, branch, supplier_cnpj AS supplierCnpj, access_key AS accessKey, amount_cents AS amountCents, canceled
     FROM ${nfse ? "received_nfse_documents" : "received_xml_invoices"} WHERE id = ?
       AND ${nfse ? "COALESCE(substr(supplier_cnpj, 1, 8), '')" : "substr(access_key, 7, 8)"} <> substr(recipient_cnpj, 1, 8)
       ${nfse ? "AND issue_date >= ?" : ""}`).bind(...(nfse ? [id, nfseRecentStart()] : [id])).first<Invoice>();
@@ -129,17 +129,31 @@ export async function POST(request: Request): Promise<Response> {
     await env.DB.prepare("DELETE FROM site_state WHERE key = ?").bind(key).run();
     return Response.json({ ok: true });
   }
-  const previous = current ? JSON.parse(current.value) as Link : null;
-  const number = action === "refresh" ? previous?.number : body?.number;
-  if (typeof number !== "string" || !/^\d{1,12}$/.test(number)) return Response.json({ error: "Número do pedido inválido." }, { status: 400 });
+  const previous = current ? JSON.parse(current.value) as XmlPurchaseLink : null;
+  const numbers = action === "refresh" ? linkedOrders(previous).map((order) => order.number)
+    : action === "preview" ? [body?.number] : Array.isArray(body?.numbers) ? body.numbers : [body?.number];
+  if (!numbers.length || numbers.length > 10 || numbers.some((number) => typeof number !== "string" || !/^\d{1,12}$/.test(number)) ||
+    new Set(numbers.map((number) => String(Number(number)))).size !== numbers.length) {
+    return Response.json({ error: "Informe de 1 a 10 pedidos diferentes e válidos." }, { status: 400 });
+  }
   try {
-    const order = await fetchPurchaseOrder(invoice.branch, number);
-    if (!supplierMatches(issuerCnpj, order.supplierCnpj)) return Response.json({ error: "O CNPJ do fornecedor do pedido não corresponde ao emitente da NF-e." }, { status: 409 });
-    if (action === "preview") return Response.json({ order }, { headers: { "Cache-Control": "no-store" } });
-    const now = new Date().toISOString();
-    const link: Link = { number: order.number, supplierName: order.supplierName, supplierCnpj: order.supplierCnpj,
-      approvalStatus: order.approvalStatus, status: order.status, total: order.total,
-      linkedBy: previous?.linkedBy ?? actor.username, linkedAt: previous?.linkedAt ?? now, checkedAt: now };
+    const orders = await fetchPurchaseOrders(invoice.branch, numbers as string[]);
+    const supplierMismatch = orders.find((order) => !supplierMatches(issuerCnpj, order.supplierCnpj));
+    if (supplierMismatch) return Response.json({ error: `O fornecedor do pedido ${supplierMismatch.number} não corresponde ao emitente da nota.` }, { status: 409 });
+    if (action === "preview") return Response.json({ order: orders[0] }, { headers: { "Cache-Control": "no-store" } });
+    if (action === "link") {
+      const invalid = orders.find((order) => !["OPEN", "PARTIAL"].includes(order.status) || !["L", "B"].includes(order.approvalStatus));
+      if (invalid) return Response.json({ error: `Pedido ${invalid.number} não está disponível para vínculo (situação ou aprovação). Pedidos em aprovação são aceitos.` }, { status: 409 });
+      const balance = balanceCents(orders);
+      if (balance == null || !Number.isSafeInteger(invoice.amountCents) || (invoice.amountCents ?? 0) <= 0) {
+        return Response.json({ error: "Não foi possível confirmar o valor da nota ou o saldo de todos os pedidos no Protheus." }, { status: 409 });
+      }
+      if (balance < invoice.amountCents!) {
+        const money = (cents: number) => new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(cents / 100);
+        return Response.json({ error: `Saldo insuficiente: ${money(balance)} nos pedidos para uma nota de ${money(invoice.amountCents!)}. Faltam ${money(invoice.amountCents! - balance)}.` }, { status: 409 });
+      }
+    }
+    const link = makePurchaseLink(orders, actor.username, previous);
     await env.DB.prepare("INSERT INTO site_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
       .bind(key, JSON.stringify(link)).run();
     return Response.json({ ok: true, order: link });

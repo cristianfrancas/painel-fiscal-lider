@@ -79,6 +79,14 @@ export async function fetchPurchaseOrder(branch: string, number: string): Promis
   return order;
 }
 
+export async function fetchPurchaseOrders(branch: string, numbers: string[]): Promise<PurchaseOrder[]> {
+  const orders: PurchaseOrder[] = [];
+  for (let index = 0; index < numbers.length; index += 3) {
+    orders.push(...await Promise.all(numbers.slice(index, index + 3).map((number) => fetchPurchaseOrder(branch, number))));
+  }
+  return orders;
+}
+
 export async function listAvailablePurchaseOrders(branch: string, supplierCnpj: string, page: number): Promise<{
   orders: PurchaseOrder[]; page: number; totalPages: number; totalItems: number;
 }> {

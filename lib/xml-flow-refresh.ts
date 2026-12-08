@@ -2,7 +2,8 @@ import { env } from "cloudflare:workers";
 import { findSf1HeadersByNumber } from "./invoice-api";
 import { normalizeNumber } from "./nfe-keys";
 import { getStoredSftCredentials } from "./sft-api-credentials";
-import { fetchPurchaseOrder, supplierMatches } from "./xml-purchase-orders";
+import { fetchPurchaseOrders, supplierMatches } from "./xml-purchase-orders";
+import { linkedOrders, makePurchaseLink, type XmlPurchaseLink } from "./xml-purchase-link";
 import { compareXmlWithSf1, type ReceivedXmlNote } from "./xml-sf1-comparison";
 import { nfseRecentStart } from "./nfse-period";
 import { compareNfseWithSf1, normalizeSf1Date } from "./nfse-sf1-comparison";
@@ -10,8 +11,6 @@ import { parseNfseAmounts } from "./nfse-distribution";
 
 type Candidate = ReceivedXmlNote & { kind: "nfe" | "nfse"; purchaseValue: string;
   monetaryValues: string | null; objectKey: string | null };
-type Link = { number: string; supplierCnpj: string; approvalStatus: string; status: string; total: number | null;
-  checkedAt: string; lastCheckError?: string; [key: string]: unknown };
 
 export async function refreshXmlFlow(): Promise<{ checked: number; booked: number; approvalsChanged: number; failures: number; skipped?: boolean }> {
   if (!env.DB) throw new Error("Banco de dados indisponível.");
@@ -55,24 +54,22 @@ export async function refreshXmlFlow(): Promise<{ checked: number; booked: numbe
       .bind(nfseRecentStart()).all<Candidate>();
     for (let start = 0; start < candidates.results.length; start += 3) {
       const batch = await Promise.allSettled(candidates.results.slice(start, start + 3).map(async (invoice) => {
-        const linked = JSON.parse(invoice.purchaseValue) as Link;
-        if (!/^\d{1,12}$/.test(linked.number ?? "")) throw new Error("Número do pedido vinculado inválido.");
+        const linked = JSON.parse(invoice.purchaseValue) as XmlPurchaseLink;
+        const numbers = linkedOrders(linked).map((order) => order.number);
+        if (!numbers.length || numbers.some((number) => !/^\d{1,12}$/.test(number))) throw new Error("Número do pedido vinculado inválido.");
         const issuer = invoice.supplierCnpj || (invoice.kind === "nfe" ? invoice.accessKey.slice(6, 20) : "");
         const invoiceNumber = normalizeNumber(invoice.invoiceNumber ?? "") ||
           (invoice.kind === "nfe" ? normalizeNumber(invoice.accessKey.slice(25, 34)) : "");
         if (!/^\d{1,12}$/.test(invoiceNumber)) throw new Error("Número da NF-e inválido para a SF1.");
         const [purchaseResult, sf1Result] = await Promise.allSettled([
-          fetchPurchaseOrder(invoice.branch, linked.number),
+          fetchPurchaseOrders(invoice.branch, numbers),
           findSf1HeadersByNumber(base, invoice.branch, invoiceNumber, credentials),
         ]);
         const checkedAt = new Date().toISOString();
-        const nextLink: Link = { ...linked, checkedAt };
-        if (purchaseResult.status === "fulfilled" && supplierMatches(issuer, purchaseResult.value.supplierCnpj)) {
-          const purchase = purchaseResult.value;
-          if (linked.approvalStatus !== purchase.approvalStatus) stats.approvalsChanged++;
-          Object.assign(nextLink, { approvalStatus: purchase.approvalStatus, status: purchase.status,
-            total: purchase.total, supplierCnpj: purchase.supplierCnpj, supplierName: purchase.supplierName });
-          delete nextLink.lastCheckError;
+        let nextLink: XmlPurchaseLink = { ...linked, checkedAt };
+        if (purchaseResult.status === "fulfilled" && purchaseResult.value.every((order) => supplierMatches(issuer, order.supplierCnpj))) {
+          nextLink = makePurchaseLink(purchaseResult.value, linked.linkedBy, linked);
+          if (linked.approvalStatus !== nextLink.approvalStatus) stats.approvalsChanged++;
         } else {
           stats.failures++;
           nextLink.lastCheckError = purchaseResult.status === "rejected"

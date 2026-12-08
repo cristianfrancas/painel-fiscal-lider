@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 
 type Order = { number: string; supplierName: string; supplierCnpj: string; approvalStatus: string; status: string; total: number | null;
   openValue?: number | null; issueDate?: string; checkedAt?: string; linkedBy?: string; lastCheckError?: string };
+type Link = Order & { orders?: Order[] };
 type AvailableOrders = { orders: Order[]; page: number; totalPages: number; totalItems: number };
 type Row = { id: string; kind: "nfe" | "nfse"; branch: string; accessKey: string; supplierName: string | null; supplierCnpj: string | null;
   invoiceNumber: string | null; issueDate: string | null; amountCents: number | null; hasFullXml: number;
@@ -25,6 +26,10 @@ function brazilDate(value?: string | null): string {
     ? `${match[3]}/${match[2]}/${match[1]}` : value;
 }
 function parse<T>(value: string | null): T | null { try { return value ? JSON.parse(value) as T : null; } catch { return null; } }
+const ordersFromLink = (link: Link | null): Order[] => link ? (link.orders?.length ? link.orders : [link]) : [];
+const availableCents = (orders: Order[]): number | null => orders.some((order) => order.openValue == null || !Number.isFinite(order.openValue))
+  ? null : orders.reduce((sum, order) => sum + Math.round((order.openValue ?? 0) * 100), 0);
+const selectable = (order: Order) => (order.status === "OPEN" || order.status === "PARTIAL") && (order.approvalStatus === "L" || order.approvalStatus === "B") && order.openValue != null;
 
 export function XmlPurchaseFlow() {
   const [stage, setStage] = useState<"awaiting" | "fiscal" | "completed">("awaiting");
@@ -42,6 +47,7 @@ export function XmlPurchaseFlow() {
   const [selected, setSelected] = useState<Row | null>(null);
   const [number, setNumber] = useState("");
   const [preview, setPreview] = useState<Order | null>(null);
+  const [selectedOrders, setSelectedOrders] = useState<Order[]>([]);
   const [available, setAvailable] = useState<AvailableOrders | null>(null);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -89,7 +95,12 @@ export function XmlPurchaseFlow() {
     return () => clearInterval(timer);
   }, [selectedId]);
 
-  function choose(row: Row) { setSelected(row); setNumber(parse<Order>(row.purchase)?.number ?? ""); setPreview(null); setAvailable(null); setError(""); setMessage(""); setCopyNotice(""); }
+  function choose(row: Row) { const link = parse<Link>(row.purchase); setSelected(row); setSelectedOrders(ordersFromLink(link)); setNumber(""); setPreview(null); setAvailable(null); setError(""); setMessage(""); setCopyNotice(""); }
+  function addOrder(order: Order) {
+    if (!selectable(order)) { setError("Este pedido não tem saldo disponível ou sua situação não permite vínculo."); return; }
+    setSelectedOrders((current) => current.some((item) => Number(item.number) === Number(order.number)) ? current : [...current, order]);
+    setPreview(null); setError("");
+  }
   async function copyValue(value: string, label: string) {
     try {
       await navigator.clipboard.writeText(value);
@@ -116,15 +127,20 @@ export function XmlPurchaseFlow() {
     setBusy(true); setError(""); setMessage("");
     try {
       const response = await fetch("/api/xml-recebidos/fluxo", { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: selected.id, number: chosenNumber ?? number, action }) });
-      const data = await response.json() as { order: Order; error?: string };
+        body: JSON.stringify({ id: selected.id, number: chosenNumber ?? number, numbers: action === "link" ? selectedOrders.map((order) => order.number) : undefined, action }) });
+      const data = await response.json() as { order: Order | Link; error?: string };
       if (!response.ok) throw new Error(data.error ?? "Não foi possível consultar o pedido.");
-      if (action === "preview") setPreview(data.order);
-      else { setPreview(null); setSelected(null); setMessage(action === "unlink" ? "Vínculo removido." : action === "refresh" ? "Aprovação conferida no Protheus." : selected.stage === "completed" ? "Pedido vinculado à nota já escriturada." : "Pedido vinculado. A nota entrou na fila do fiscal."); await load(); }
+      if (action === "preview") setPreview(data.order as Order);
+      else if (action === "refresh") { setSelected((current) => current ? { ...current, purchase: JSON.stringify(data.order) } : current); setSelectedOrders(ordersFromLink(data.order as Link)); setMessage("Pedidos conferidos no Protheus."); await load(); }
+      else { setPreview(null); setSelected(null); setMessage(action === "unlink" ? "Vínculo removido." : selected.stage === "completed" ? "Pedidos vinculados à nota já escriturada." : "Pedidos vinculados. A nota entrou na fila do fiscal."); await load(); }
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Falha na operação."); }
     finally { setBusy(false); }
   }
-  const linked = selected ? parse<Order>(selected.purchase) : null;
+  const linked = selected ? parse<Link>(selected.purchase) : null;
+  const selectedBalance = availableCents(selectedOrders);
+  const invoiceCents = selected?.amountCents;
+  const canLink = selectedOrders.length > 0 && selectedOrders.length <= 10 && selectedOrders.every(selectable) && selectedBalance != null &&
+    invoiceCents != null && invoiceCents > 0 && selectedBalance >= invoiceCents;
   const booked = selected ? parse<Bookkeeping>(selected.bookkeeping) : null;
   const supplierCnpj = selected?.supplierCnpj || (selected?.kind === "nfe" ? selected.accessKey.slice(6, 20) : null);
   return <div className="xml-flow">
@@ -146,10 +162,10 @@ export function XmlPurchaseFlow() {
     {error && <p className="xml-flow-error" role="alert">{error}</p>}
     <section className="xml-flow-panel"><div className="xml-flow-panel-head"><h3>{stageLabel[stage]}</h3><span>{total} nota(s) · {syncError ? "Atualização temporariamente indisponível" : `Tela atualizada ${checkedTime(lastLoaded)}`}</span></div>
       <div className="xml-flow-overflow"><table><thead><tr><th>Documento / filial</th><th>Fornecedor</th><th>Emissão</th><th>Valor</th><th>Pedido de compra</th><th>Aprovação</th><th>Situação</th><th></th></tr></thead><tbody>
-        {rows.map((row) => { const order = parse<Order>(row.purchase); const check = parse<Bookkeeping>(row.bookkeeping);
+        {rows.map((row) => { const order = parse<Link>(row.purchase); const check = parse<Bookkeeping>(row.bookkeeping);
           return <tr key={row.id}><td><span className="xml-flow-kind">{row.kind === "nfse" ? "NFS-e" : "NF-e"}</span> <strong>{row.invoiceNumber ?? "—"}</strong><small>{row.branch} · {row.hasFullXml ? "XML completo" : "Resumo"}</small></td>
             <td>{row.supplierName ?? row.supplierCnpj ?? "Não identificado"}</td><td>{brazilDate(row.issueDate)}</td><td>{money(row.amountCents == null ? null : row.amountCents / 100)}</td>
-            <td>{order?.number ?? "Não vinculado"}</td><td><span className={`xml-flow-badge xml-flow-signal approval-${order?.approvalStatus ?? "none"}`}>{order ? approval(order.approvalStatus) : "—"}</span></td>
+            <td>{order ? ordersFromLink(order).map((item) => item.number).join(", ") : "Não vinculado"}</td><td><span className={`xml-flow-badge xml-flow-signal approval-${order?.approvalStatus ?? "none"}`}>{order ? approval(order.approvalStatus) : "—"}</span></td>
             <td>{check?.status === "booked" ? <span className="xml-flow-badge done">Escriturada{check.entryDate ? ` · ${brazilDate(check.entryDate)}` : ""}</span> : check?.status === "review" ? <span className="xml-flow-badge review">Conferir SF1</span> : check?.status === "unbooked" ? <span className="xml-flow-badge pending">Não escriturada</span> : <span className="xml-flow-badge approval-none">Aguardando conferência</span>}</td>
             <td><button type="button" className="xml-flow-open" onClick={() => choose(row)}>Abrir</button></td></tr>; })}
         {!loading && !rows.length && <tr><td colSpan={8} className="xml-flow-empty">Nenhuma nota nesta etapa para os filtros escolhidos.</td></tr>}
@@ -165,11 +181,11 @@ export function XmlPurchaseFlow() {
       </div>
       <div className="xml-flow-key xml-flow-copy-row"><strong>Chave:</strong> <code>{selected.accessKey}</code><button type="button" className="xml-flow-copy-button" onClick={() => void copyValue(selected.accessKey, "Chave")}>Copiar chave</button></div>
       {copyNotice && <p className="xml-flow-copy-notice" role="status" aria-live="polite">{copyNotice}</p>}
-      {linked && <p className="xml-flow-linked"><strong>Pedido {linked.number}</strong> · <span className={`xml-flow-badge xml-flow-signal approval-${linked.approvalStatus}`}>{approval(linked.approvalStatus)}</span> · última conferência {checkedTime(linked.checkedAt)}</p>}
+      {linked && <p className="xml-flow-linked"><strong>{ordersFromLink(linked).length} pedido(s) vinculado(s): {ordersFromLink(linked).map((order) => order.number).join(", ")}</strong> · <span className={`xml-flow-badge xml-flow-signal approval-${linked.approvalStatus}`}>{approval(linked.approvalStatus)}</span> · conferidos {checkedTime(linked.checkedAt)}</p>}
       {booked?.checkedAt && <p className="xml-flow-check-time">SF1 conferida {checkedTime(booked.checkedAt)}</p>}
       {linked?.lastCheckError && <p className="xml-flow-error">Última consulta do pedido: {linked.lastCheckError}</p>}
       <div className="xml-flow-docs">{selected.hasFullXml === 1 && <><a href={`${selected.kind === "nfse" ? "/api/xml-recebidos/nfse/download" : "/api/xml-recebidos/download"}?id=${encodeURIComponent(selected.id)}`} target="_blank" rel="noreferrer">Baixar XML</a><a href={`${selected.kind === "nfse" ? "/api/xml-recebidos/nfse/danfse" : "/api/xml-recebidos/danfe"}?id=${encodeURIComponent(selected.id)}`} target="_blank" rel="noreferrer">Visualizar {selected.kind === "nfse" ? "DANFSE" : "DANFE"}</a></>}</div>
-      <section className="xml-flow-order-search"><h4>Vincular pedido de compra</h4><p>Digite o número do pedido ou consulte os pedidos disponíveis deste fornecedor na filial.</p>
+      <section className="xml-flow-order-search"><h4>Vincular pedidos de compra</h4><p>Escolha um ou mais pedidos da mesma filial e fornecedor. A soma dos saldos deve cobrir o valor da nota.</p>
       <label className="xml-flow-order-label">Número do pedido de compra<input value={number} onChange={(event) => { setNumber(event.target.value.replace(/\D/g, "")); setPreview(null); }} maxLength={12} placeholder="Ex.: 001234" /></label>
       <div className="xml-flow-actions"><button type="button" disabled={busy || !number} onClick={() => void act("preview")}>Consultar pedido</button><button type="button" disabled={busy} onClick={() => void searchAvailable()}>Buscar pedidos disponíveis</button>{linked && <button type="button" disabled={busy} onClick={() => void act("refresh")}>Atualizar aprovação</button>}</div>
       </section>
@@ -178,15 +194,21 @@ export function XmlPurchaseFlow() {
           <td><strong>{order.number}</strong></td><td>{brazilDate(order.issueDate)}</td><td>{order.status === "PARTIAL" ? "Parcial" : "Em aberto"}</td>
           <td>{money(order.total)}</td><td>{money(order.openValue)}</td>
           <td><span className={`xml-flow-badge xml-flow-signal approval-${order.approvalStatus}`}>{approval(order.approvalStatus)}</span></td>
-          <td><button type="button" className="xml-flow-select-order" disabled={busy} onClick={() => void act("preview", order.number)} aria-label={`Selecionar pedido ${order.number}`}>Selecionar</button></td>
+          <td><button type="button" className="xml-flow-select-order" disabled={busy || !selectable(order) || selectedOrders.some((item) => Number(item.number) === Number(order.number)) || selectedOrders.length >= 10} onClick={() => addOrder(order)} aria-label={`Adicionar pedido ${order.number}`}>{selectedOrders.some((item) => Number(item.number) === Number(order.number)) ? "Adicionado" : "Adicionar"}</button></td>
         </tr>)}</tbody></table></div> : <p className="xml-flow-no-orders" role="status">Nenhum pedido disponível encontrado para este fornecedor nesta filial.</p>}
         {available.page < available.totalPages && available.page < 100 && <button type="button" disabled={busy} onClick={() => void searchAvailable(available.page + 1)}>Mostrar mais pedidos</button>}
       </section>}
-      {preview && <div className="xml-flow-preview"><h4>Confirmar vínculo · pedido {preview.number}</h4><p>{preview.supplierName} · {preview.supplierCnpj}</p><p>Emissão: {brazilDate(preview.issueDate)} · Valor: {money(preview.total)} · Situação: {preview.status === "PARTIAL" ? "Parcial" : preview.status === "OPEN" ? "Em aberto" : preview.status || "Não informada"}</p><span className={`xml-flow-badge xml-flow-signal approval-${preview.approvalStatus}`}>{approval(preview.approvalStatus)}</span>
-        <p>Ao vincular, esta nota entra na fila fiscal. O vínculo não altera o pedido nem lança a nota no Protheus.</p>
-        <button type="button" disabled={busy} onClick={() => void act("link")}>{linked ? "Trocar vínculo" : "Vincular e enviar à fila fiscal"}</button></div>}
-      {linked && <p className="xml-flow-linked">Vinculado ao pedido {linked.number} por {linked.linkedBy ?? "administrador"}.</p>}
-      {linked && <button type="button" className="xml-flow-remove" disabled={busy} onClick={() => { if (window.confirm("Remover o vínculo deste pedido?")) void act("unlink"); }}>Remover vínculo</button>}
+      {preview && <div className="xml-flow-preview"><h4>Pedido {preview.number}</h4><p>{preview.supplierName} · Emissão {brazilDate(preview.issueDate)} · Saldo {money(preview.openValue)}</p><span className={`xml-flow-badge xml-flow-signal approval-${preview.approvalStatus}`}>{approval(preview.approvalStatus)}</span>{" "}
+        <button type="button" disabled={busy || !selectable(preview) || selectedOrders.length >= 10 || selectedOrders.some((item) => Number(item.number) === Number(preview.number))} onClick={() => addOrder(preview)}>Adicionar pedido</button></div>}
+      <section className="xml-flow-selection"><h4>Pedidos selecionados</h4>
+        {selectedOrders.length ? <div className="xml-flow-selected-list">{selectedOrders.map((order) => <div key={order.number} className="xml-flow-selected-row"><strong>{order.number}</strong><span>Saldo {money(order.openValue)}</span><span className={`xml-flow-badge xml-flow-signal approval-${order.approvalStatus}`}>{approval(order.approvalStatus)}</span><button type="button" disabled={busy} onClick={() => setSelectedOrders((current) => current.filter((item) => item.number !== order.number))}>Retirar</button></div>)}</div>
+          : <p>Nenhum pedido selecionado.</p>}
+        <div className="xml-flow-balance"><span>Valor da nota <strong>{money(invoiceCents == null ? null : invoiceCents / 100)}</strong></span><span>Saldo dos pedidos <strong>{money(selectedBalance == null ? null : selectedBalance / 100)}</strong></span>
+          <span className={canLink ? "xml-flow-enough" : "xml-flow-short"}>{selectedBalance != null && invoiceCents != null ? (canLink ? "Saldo suficiente" : `Faltam ${money(Math.max(0, invoiceCents - selectedBalance) / 100)}`) : "Saldo a conferir"}</span></div>
+        <p>Ao confirmar, os saldos e a aprovação são conferidos novamente no Protheus. Pedidos em aprovação são aceitos.</p>
+        <button type="button" className="xml-flow-confirm" disabled={busy || !canLink} onClick={() => void act("link")}>{linked ? "Atualizar vínculo e enviar ao fiscal" : "Vincular e enviar ao fiscal"}</button>
+      </section>
+      {linked && <p className="xml-flow-linked">Vinculado por {linked.linkedBy ?? "administrador"}. <button type="button" className="xml-flow-remove" disabled={busy} onClick={() => { if (window.confirm("Remover todos os pedidos vinculados a esta nota?")) void act("unlink"); }}>Remover todos os vínculos</button></p>}
       {error && <p className="xml-flow-error" role="alert">{error}</p>}</div></div>}
     <style jsx>{`.xml-flow{max-width:1440px;margin:20px auto;padding:0 22px 50px;color:var(--foreground)}.xml-flow-hero,.xml-flow-panel,.xml-flow-filters{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:22px}.xml-flow-hero{display:flex;justify-content:space-between;gap:20px;align-items:center}.xml-flow-hero h2{font-size:27px;margin:6px 0}.xml-flow-hero p{margin:0;line-height:1.5;color:var(--muted-foreground)}.xml-flow-kicker{color:#25805a;font-weight:800;letter-spacing:.1em;font-size:11px}.xml-flow-info{white-space:nowrap;background:#e0f0e8;color:#17563d;border-radius:20px;padding:9px 13px;font-weight:700}.xml-flow-stages{display:flex;gap:8px;margin:18px 0}.xml-flow-stages button,.xml-flow-pages button,.xml-flow-open,.xml-flow-actions button,.xml-flow-preview button,.xml-flow-remove,.xml-flow-panel-head button{cursor:pointer;border:1px solid var(--border);background:var(--card);color:var(--foreground);border-radius:8px;padding:9px 13px;font-weight:700}.xml-flow-stages button[aria-selected=true]{background:#226b4a;color:#fff}.xml-flow-filters{display:flex;align-items:end;gap:12px;margin-bottom:16px}.xml-flow-filters label,.xml-flow-order-label{display:flex;flex-direction:column;gap:6px;font-weight:700;font-size:13px}.xml-flow-filters label:nth-child(2){flex:1}.xml-flow-filters input,.xml-flow-filters select,.xml-flow-order-label input{min-height:40px;border:1px solid var(--border);border-radius:7px;padding:8px;background:var(--background);color:var(--foreground)}.xml-flow-filters button,.xml-flow-preview button{border:0;border-radius:8px;padding:12px 18px;background:#236747;color:#fff;font-weight:750;cursor:pointer}.xml-flow-panel-head{display:flex;justify-content:space-between;align-items:center;gap:16px}.xml-flow-panel h3{margin:0 0 15px}.xml-flow-overflow{overflow:auto}.xml-flow table{width:100%;border-collapse:collapse;min-width:900px}.xml-flow th,.xml-flow td{text-align:left;padding:12px;border-bottom:1px solid var(--border);vertical-align:middle}.xml-flow th{background:var(--background);font-size:12px}.xml-flow td small{display:block;color:var(--muted-foreground);margin-top:3px}.xml-flow-badge{display:inline-block;padding:5px 8px;border-radius:20px;font-weight:700;font-size:12px;white-space:nowrap}.approval-L,.done{background:#d8efe1;color:#145c38}.approval-B,.review{background:#fff0c5;color:#755106}.approval-R,.pending{background:#fbe2e0;color:#8c2525}.approval-unknown,.approval-none{background:#e8eceb;color:#46514e}.xml-flow-empty{text-align:center!important;padding:30px!important;color:var(--muted-foreground)}.xml-flow-pages{display:flex;justify-content:flex-end;align-items:center;gap:12px;margin-top:15px}.xml-flow-pages button:disabled,.xml-flow-actions button:disabled{opacity:.5;cursor:default}.xml-flow-error,.xml-flow-success{padding:11px;border-radius:8px}.xml-flow-error{background:#fbe2e0;color:#8c2525}.xml-flow-success{background:#d8efe1;color:#145c38}.xml-flow-overlay{position:fixed;inset:0;background:#0009;z-index:1000;display:grid;place-items:center;padding:18px}.xml-flow-dialog{background:var(--card);color:var(--foreground);width:min(680px,100%);max-height:92vh;overflow:auto;border-radius:15px;padding:24px;box-shadow:0 16px 60px #0005}.xml-flow-dialog code{overflow-wrap:anywhere;font-size:12px}.xml-flow-docs,.xml-flow-actions{display:flex;gap:9px;margin:16px 0}.xml-flow-docs a{color:#176949;font-weight:750}.xml-flow-order-label input{font-size:17px}.xml-flow-preview{background:var(--background);border:1px solid var(--border);border-radius:10px;padding:17px;margin-top:15px}.xml-flow-preview p{margin:8px 0}.xml-flow-linked{color:var(--muted-foreground)}.xml-flow-remove{color:#9d3434}@media(max-width:700px){.xml-flow-hero,.xml-flow-filters{flex-direction:column;align-items:stretch}.xml-flow-info{white-space:normal}.xml-flow-stages{overflow:auto}.xml-flow-stages button{white-space:nowrap}}`}</style>
     <style jsx>{`.xml-flow-dialog{width:min(860px,100%)}.xml-flow-signal::before{content:"";display:inline-block;width:10px;height:10px;border-radius:50%;background:#6d7773;margin-right:7px;vertical-align:middle}.approval-L.xml-flow-signal::before{background:#168b50}.approval-B.xml-flow-signal::before{background:#e5ae23}.approval-R.xml-flow-signal::before{background:#d33636}.approval-none.xml-flow-signal::before{display:none}.xml-flow-actions{flex-wrap:wrap}.xml-flow-available{border:1px solid var(--border);border-radius:10px;padding:16px;margin-top:14px}.xml-flow-available h4{font-size:17px;margin:0 0 4px}.xml-flow-available>p{color:var(--muted-foreground);margin:0 0 12px}.xml-flow-available-list{max-height:290px;overflow:auto}.xml-flow-order{display:grid;grid-template-columns:minmax(130px,1fr) minmax(125px,1fr) minmax(145px,auto) auto;align-items:center;gap:14px;border-top:1px solid var(--border);padding:11px 0}.xml-flow-order small{display:block;color:var(--muted-foreground);margin-top:4px}.xml-flow-order button,.xml-flow-available>button{border:1px solid var(--border);border-radius:8px;padding:8px 11px;background:var(--card);color:var(--foreground);font-weight:700;cursor:pointer}.xml-flow-available>button{margin-top:12px}.xml-flow-order button:disabled,.xml-flow-available>button:disabled{opacity:.5;cursor:default}@media(max-width:650px){.xml-flow-order{grid-template-columns:1fr 1fr}.xml-flow-order .xml-flow-badge{justify-self:start}}`}</style>
@@ -198,16 +220,16 @@ export function XmlPurchaseFlow() {
       .xml-flow-filter-actions{display:flex;gap:8px;grid-column:span 2}
       .xml-flow-filter-actions .xml-flow-clear{background:var(--card);border:1px solid var(--border);color:var(--foreground)}
       .xml-flow-kind{display:inline-block;padding:3px 6px;margin-right:4px;border-radius:5px;background:#e1eef8;color:#1c5279;font-size:12px;font-weight:800}
-      .xml-flow-dialog{width:min(1020px,100%)}
-      .xml-flow-dialog-head{display:flex;justify-content:space-between;align-items:start;gap:20px;margin-bottom:16px}
+      .xml-flow-dialog{width:min(840px,100%);padding:18px 22px;max-height:90vh}
+      .xml-flow-dialog-head{display:flex;justify-content:space-between;align-items:start;gap:16px;margin-bottom:10px}
       .xml-flow-dialog-head h3{margin:5px 0 3px;font-size:23px}
       .xml-flow-dialog-head p{margin:0;color:var(--muted-foreground)}
       .xml-flow-dialog-head button{cursor:pointer;border:1px solid var(--border);background:var(--card);color:var(--foreground);border-radius:8px;padding:9px 13px;font-weight:700}
-      .xml-flow-invoice-summary{display:grid;grid-template-columns:2fr 1fr 1fr;gap:12px;margin-bottom:12px}
-      .xml-flow-invoice-summary>div{display:flex;flex-direction:column;gap:5px;min-width:0;padding:14px;border:1px solid var(--border);border-radius:9px;background:var(--background)}
+      .xml-flow-invoice-summary{display:grid;grid-template-columns:2fr 1fr 1fr;gap:8px;margin-bottom:8px}
+      .xml-flow-invoice-summary>div{display:flex;flex-direction:column;gap:3px;min-width:0;padding:10px 12px;border:1px solid var(--border);border-radius:9px;background:var(--background)}
       .xml-flow-invoice-summary span,.xml-flow-invoice-summary small{font-size:13px;color:var(--muted-foreground)}
       .xml-flow-invoice-summary strong{font-size:16px;overflow-wrap:anywhere}
-      .xml-flow-key{margin:10px 0;font-size:13px;overflow-wrap:anywhere}
+      .xml-flow-key{margin:6px 0;font-size:13px;overflow-wrap:anywhere}
       .xml-flow-copy-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
       .xml-flow-copy-row small{font-size:13px;color:var(--foreground);font-variant-numeric:tabular-nums}
       .xml-flow-copy-row code{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
@@ -216,20 +238,20 @@ export function XmlPurchaseFlow() {
       .xml-flow-copy-button:focus-visible{outline:3px solid #f0b323;outline-offset:2px}
       .xml-flow-copy-notice{margin:4px 0 10px;color:var(--foreground);font-size:13px;font-weight:700}
       .xml-flow-check-time{color:var(--muted-foreground);font-size:13px}
-      .xml-flow-order-search{border-top:1px solid var(--border);padding-top:18px;margin-top:14px}
+      .xml-flow-order-search{border-top:1px solid var(--border);padding-top:12px;margin-top:8px}
       .xml-flow-order-search h4,.xml-flow-preview h4{font-size:18px;margin:0 0 5px}
-      .xml-flow-order-search p{margin:0 0 15px;color:var(--muted-foreground);font-size:14px}
+      .xml-flow-order-search p{margin:0 0 9px;color:var(--muted-foreground);font-size:14px}
       .xml-flow-order-label{max-width:320px}
       .xml-flow-available{padding:0;overflow:hidden}
-      .xml-flow-available-head{display:flex;justify-content:space-between;align-items:center;gap:15px;padding:16px}
+      .xml-flow-available-head{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 12px}
       .xml-flow-available-head p{margin:4px 0 0;color:var(--muted-foreground);font-size:13px}
       .xml-flow-available-head>strong{white-space:nowrap;font-size:13px;color:var(--muted-foreground)}
-      .xml-flow-available-list{max-height:390px;overflow:auto}
-      .xml-flow-order-table{width:100%;min-width:860px!important;table-layout:fixed;border-collapse:collapse}
+      .xml-flow-available-list{max-height:250px;overflow:auto}
+      .xml-flow-order-table{width:100%;min-width:770px!important;table-layout:fixed;border-collapse:collapse}
       .xml-flow-col-number{width:11%}.xml-flow-col-date{width:14%}.xml-flow-col-status{width:13%}
       .xml-flow-col-total{width:16%}.xml-flow-col-balance{width:16%}.xml-flow-col-approval{width:17%}.xml-flow-col-action{width:13%}
       .xml-flow-order-table th{position:sticky;top:0;z-index:1;white-space:nowrap;background:var(--background);font-weight:750}
-      .xml-flow-order-table td,.xml-flow-order-table th{padding:12px 10px;font-size:14px;vertical-align:middle}
+      .xml-flow-order-table td,.xml-flow-order-table th{padding:9px 7px;font-size:13px;vertical-align:middle}
       .xml-flow-order-table td:first-child strong{font-size:15px;font-variant-numeric:tabular-nums}
       .xml-flow-order-table td:nth-child(2),.xml-flow-order-table td:nth-child(4),.xml-flow-order-table td:nth-child(5){font-variant-numeric:tabular-nums;white-space:nowrap}
       .xml-flow-order-table th:nth-child(4),.xml-flow-order-table th:nth-child(5),.xml-flow-order-table td:nth-child(4),.xml-flow-order-table td:nth-child(5){text-align:right}
@@ -242,8 +264,22 @@ export function XmlPurchaseFlow() {
       .xml-flow-available>button{margin:12px 16px 16px}
       .xml-flow-available .xml-flow-no-orders{margin:0 16px 16px}
       .xml-flow-preview{border-color:#98c8ad;background:var(--card)}
+      .xml-flow-docs,.xml-flow-actions{margin:10px 0;flex-wrap:wrap}
+      .xml-flow-linked{margin:8px 0;font-size:13px}
+      .xml-flow-check-time{margin:5px 0}
+      .xml-flow-selection{border:1px solid var(--border);border-radius:10px;padding:13px;margin-top:12px;background:var(--background)}
+      .xml-flow-selection h4{font-size:16px;margin:0 0 8px}
+      .xml-flow-selection p{margin:9px 0;color:var(--muted-foreground);font-size:13px}
+      .xml-flow-selected-list{display:grid;gap:5px}
+      .xml-flow-selected-row{display:grid;grid-template-columns:1fr 1fr 1fr auto;align-items:center;gap:8px;padding:6px 8px;background:var(--card);border:1px solid var(--border);border-radius:7px;font-size:13px}
+      .xml-flow-selected-row button,.xml-flow-remove{border:1px solid var(--border);background:var(--card);color:var(--foreground);border-radius:7px;padding:7px 9px;font-weight:700;cursor:pointer}
+      .xml-flow-balance{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin-top:10px;padding:10px 0;border-top:1px solid var(--border);font-size:13px}
+      .xml-flow-balance strong{margin-left:4px;font-size:15px;font-variant-numeric:tabular-nums}
+      .xml-flow-enough{color:#126b3d;font-weight:800}.xml-flow-short{color:#a12d2d;font-weight:800}
+      .xml-flow-confirm{background:#236747;color:white;border:0;border-radius:8px;padding:10px 14px;font-weight:800;cursor:pointer}
+      .xml-flow-confirm:disabled{opacity:.5;cursor:default}
       @media(max-width:1000px){.xml-flow-filters{grid-template-columns:repeat(3,minmax(0,1fr))}.xml-flow-filters label:nth-child(3){grid-column:span 1}.xml-flow-filter-actions{grid-column:span 2}}
-      @media(max-width:650px){.xml-flow-filters{grid-template-columns:1fr 1fr}.xml-flow-filters label:nth-child(3){grid-column:span 2}.xml-flow-filter-actions{grid-column:span 2}.xml-flow-dialog{padding:17px}.xml-flow-invoice-summary{grid-template-columns:1fr}.xml-flow-available-head{align-items:start;flex-direction:column}}
+      @media(max-width:650px){.xml-flow-filters{grid-template-columns:1fr 1fr}.xml-flow-filters label:nth-child(3){grid-column:span 2}.xml-flow-filter-actions{grid-column:span 2}.xml-flow-dialog{padding:14px}.xml-flow-invoice-summary{grid-template-columns:1fr}.xml-flow-available-head{align-items:start;flex-direction:column}.xml-flow-selected-row{grid-template-columns:1fr 1fr}.xml-flow-selected-row button{justify-self:start}}
     `}</style>
   </div>;
 }
