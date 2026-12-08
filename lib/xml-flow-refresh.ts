@@ -24,33 +24,32 @@ export async function refreshXmlFlow(): Promise<{ checked: number; booked: numbe
     const base = env.SFT_API_BASE_URL?.trim();
     const credentials = await getStoredSftCredentials();
     if (!base || !credentials) throw new Error("Acesso guardado ao Protheus não disponível.");
-    const candidates = await env.DB.prepare(`SELECT i.id, i.branch, i.kind, i.accessKey, i.supplierName,
-        i.supplierCnpj, i.invoiceNumber, i.issueDate, i.amountCents, i.canceled, i.hasFullXml,
-        i.monetaryValues, i.objectKey, p.value AS purchaseValue
-      FROM (
-        SELECT id, branch, access_key AS accessKey, supplier_name AS supplierName,
-          supplier_cnpj AS supplierCnpj, recipient_cnpj AS recipientCnpj,
-          invoice_number AS invoiceNumber, issue_date AS issueDate, amount_cents AS amountCents,
-          canceled, has_full_xml AS hasFullXml, has_summary AS hasSummary,
-          'nfe' AS kind, substr(access_key, 7, 8) AS issuerBase,
-          NULL AS monetaryValues, NULL AS objectKey FROM received_xml_invoices
-        UNION ALL
-        SELECT d.id, d.branch, d.access_key AS accessKey, d.supplier_name AS supplierName,
-          d.supplier_cnpj AS supplierCnpj, d.recipient_cnpj AS recipientCnpj,
-          d.invoice_number AS invoiceNumber, d.issue_date AS issueDate, d.amount_cents AS amountCents,
-          d.canceled, 1 AS hasFullXml, 0 AS hasSummary,
-          'nfse' AS kind, COALESCE(substr(d.supplier_cnpj, 1, 8), '') AS issuerBase,
-          m.value AS monetaryValues,
-          (SELECT object_key FROM received_nfse_files WHERE document_id = d.id AND kind = 'nfse'
-            ORDER BY received_at DESC LIMIT 1) AS objectKey
-        FROM received_nfse_documents AS d LEFT JOIN site_state AS m ON m.key = 'nfse_values:' || d.id
-        WHERE d.issue_date >= ?
-      ) AS i JOIN site_state AS p ON p.key = 'xml_purchase:' || i.id
-      LEFT JOIN site_state AS b ON b.key = CASE WHEN i.kind = 'nfse' THEN 'nfse_sf1:' ELSE 'xml_sf1:' END || i.id
-      WHERE i.canceled = 0 AND (i.hasSummary = 1 OR i.hasFullXml = 1)
-        AND i.issuerBase <> substr(i.recipientCnpj, 1, 8)
+    const candidates = await env.DB.prepare(`SELECT COALESCE(n.id, s.id) AS id,
+        COALESCE(n.branch, s.branch) AS branch, CASE WHEN n.id IS NOT NULL THEN 'nfe' ELSE 'nfse' END AS kind,
+        COALESCE(n.access_key, s.access_key) AS accessKey,
+        COALESCE(n.supplier_name, s.supplier_name) AS supplierName,
+        COALESCE(n.supplier_cnpj, s.supplier_cnpj) AS supplierCnpj,
+        COALESCE(n.invoice_number, s.invoice_number) AS invoiceNumber,
+        COALESCE(n.issue_date, s.issue_date) AS issueDate,
+        COALESCE(n.amount_cents, s.amount_cents) AS amountCents,
+        COALESCE(n.canceled, s.canceled) AS canceled,
+        CASE WHEN n.id IS NOT NULL THEN n.has_full_xml ELSE 1 END AS hasFullXml,
+        m.value AS monetaryValues,
+        (SELECT object_key FROM received_nfse_files WHERE document_id = s.id AND kind = 'nfse'
+          ORDER BY received_at DESC LIMIT 1) AS objectKey,
+        p.value AS purchaseValue
+      FROM site_state AS p
+      LEFT JOIN received_xml_invoices AS n ON n.id = substr(p.key, 14)
+      LEFT JOIN received_nfse_documents AS s ON s.id = substr(p.key, 14)
+      LEFT JOIN site_state AS b ON b.key = CASE WHEN n.id IS NOT NULL THEN 'xml_sf1:' || n.id ELSE 'nfse_sf1:' || s.id END
+      LEFT JOIN site_state AS m ON m.key = 'nfse_values:' || s.id
+      WHERE p.key >= 'xml_purchase:' AND p.key < 'xml_purchase;'
+        AND COALESCE(n.canceled, s.canceled) = 0
+        AND (n.has_summary = 1 OR n.has_full_xml = 1 OR s.id IS NOT NULL)
+        AND (n.id IS NULL OR substr(n.access_key, 7, 8) <> substr(n.recipient_cnpj, 1, 8))
+        AND (s.id IS NULL OR (s.issue_date >= ? AND COALESCE(substr(s.supplier_cnpj, 1, 8), '') <> substr(s.recipient_cnpj, 1, 8)))
         AND COALESCE(json_extract(b.value, '$.status'), '') <> 'booked'
-      ORDER BY COALESCE(json_extract(p.value, '$.checkedAt'), '') ASC, i.id LIMIT 9`)
+      ORDER BY COALESCE(json_extract(p.value, '$.checkedAt'), '') ASC, p.key LIMIT 9`)
       .bind(nfseRecentStart()).all<Candidate>();
     for (let start = 0; start < candidates.results.length; start += 3) {
       const batch = await Promise.allSettled(candidates.results.slice(start, start + 3).map(async (invoice) => {

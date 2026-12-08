@@ -21,7 +21,8 @@ export async function GET(request: Request): Promise<Response> {
   if (detailId !== null) {
     if (!validId(detailId)) return Response.json({ error: "Documento inválido." }, { status: 400 });
     const nfse = isNfse(detailId);
-    const record = await env.DB.prepare(`SELECT i.id, i.branch, ${nfse ? "'nfse'" : "'nfe'"} AS kind,
+    try {
+      const record = await env.DB.prepare(`SELECT i.id, i.branch, ${nfse ? "'nfse'" : "'nfe'"} AS kind,
       i.access_key AS accessKey, i.supplier_name AS supplierName,
       i.supplier_cnpj AS supplierCnpj, i.invoice_number AS invoiceNumber, i.issue_date AS issueDate,
       i.amount_cents AS amountCents, ${nfse ? "1" : "i.has_full_xml"} AS hasFullXml,
@@ -32,8 +33,12 @@ export async function GET(request: Request): Promise<Response> {
       WHERE i.id = ? AND i.canceled = 0
         AND ${nfse ? "COALESCE(substr(i.supplier_cnpj, 1, 8), '')" : "substr(i.access_key, 7, 8)"} <> substr(i.recipient_cnpj, 1, 8)
         ${nfse ? "AND i.issue_date >= ?" : ""}`).bind(...(nfse ? [detailId, nfseRecentStart()] : [detailId])).first();
-    return record ? Response.json({ record }, { headers: { "Cache-Control": "no-store" } })
-      : Response.json({ error: "Documento não encontrado." }, { status: 404 });
+      return record ? Response.json({ record }, { headers: { "Cache-Control": "no-store" } })
+        : Response.json({ error: "Documento não encontrado." }, { status: 404 });
+    } catch (error) {
+      console.error("Falha ao consultar documento do fluxo XML:", error instanceof Error ? error.message : error);
+      return Response.json({ error: "Consulta temporariamente indisponível. Tente novamente." }, { status: 503 });
+    }
   }
   const branch = query.get("branch") ?? "";
   const stage = query.get("stage") ?? "";
@@ -81,15 +86,13 @@ export async function GET(request: Request): Promise<Response> {
     LEFT JOIN site_state AS b ON b.key = CASE WHEN i.kind = 'nfse' THEN 'nfse_sf1:' ELSE 'xml_sf1:' END || i.id
     WHERE ${where.join(" AND ")}`;
   try {
-    const [records, count] = await Promise.all([
-      env.DB.prepare(`SELECT i.id, i.branch, i.kind, i.accessKey, i.supplierName, i.supplierCnpj,
+    const records = await env.DB.prepare(`SELECT i.id, i.branch, i.kind, i.accessKey, i.supplierName, i.supplierCnpj,
         i.invoiceNumber, i.issueDate, i.amountCents, i.hasFullXml, p.value AS purchase, b.value AS bookkeeping,
-        ${stageSql} AS stage ${from} ORDER BY COALESCE(i.issueDate, i.firstSeenAt) DESC, i.id DESC LIMIT 50 OFFSET ?`)
-        .bind(nfseRecentStart(), ...binds, (page - 1) * 50).all(),
-      env.DB.prepare(`SELECT COUNT(*) AS total ${from}`).bind(nfseRecentStart(), ...binds).first<{ total: number }>(),
-    ]);
-    return Response.json({ records: records.results, total: count?.total ?? 0, page }, { headers: { "Cache-Control": "no-store" } });
-  } catch (error) { console.error("Falha ao listar fluxo XML:", error); return Response.json({ error: "Não foi possível consultar o fluxo." }, { status: 503 }); }
+        ${stageSql} AS stage ${from} ORDER BY COALESCE(i.issueDate, i.firstSeenAt) DESC, i.id DESC LIMIT 51 OFFSET ?`)
+      .bind(nfseRecentStart(), ...binds, (page - 1) * 50).all();
+    return Response.json({ records: records.results.slice(0, 50), hasMore: records.results.length > 50, page },
+      { headers: { "Cache-Control": "no-store" } });
+  } catch (error) { console.error("Falha ao listar fluxo XML:", error instanceof Error ? error.message : error); return Response.json({ error: "Consulta temporariamente indisponível. Tente novamente." }, { status: 503 }); }
 }
 
 export async function POST(request: Request): Promise<Response> {

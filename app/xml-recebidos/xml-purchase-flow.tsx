@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 type Order = { number: string; supplierName: string; supplierCnpj: string; approvalStatus: string; status: string; total: number | null;
   openValue?: number | null; issueDate?: string; checkedAt?: string; linkedBy?: string; lastCheckError?: string };
@@ -43,7 +43,9 @@ export function XmlPurchaseFlow() {
   const [approvalFilter, setApprovalFilter] = useState("");
   const [page, setPage] = useState(1);
   const [rows, setRows] = useState<Row[]>([]);
-  const [total, setTotal] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadedQuery, setLoadedQuery] = useState("");
+  const loadedQueryRef = useRef("");
   const [selected, setSelected] = useState<Row | null>(null);
   const [number, setNumber] = useState("");
   const [preview, setPreview] = useState<Order | null>(null);
@@ -57,43 +59,66 @@ export function XmlPurchaseFlow() {
   const [lastLoaded, setLastLoaded] = useState("");
   const [syncError, setSyncError] = useState(false);
   const selectedId = selected?.id;
+  const requestRef = useRef<{ key: string; controller: AbortController } | null>(null);
+  const requestTokenRef = useRef(0);
+  const queryString = useMemo(() => {
+    const query = new URLSearchParams({ stage, page: String(page) });
+    if (branch) query.set("branch", branch);
+    if (submitted) query.set("search", submitted);
+    if (dateFrom) query.set("from", dateFrom);
+    if (dateTo) query.set("to", dateTo);
+    if (xmlType) query.set("xml", xmlType);
+    if (documentType) query.set("type", documentType);
+    if (approvalFilter && stage !== "awaiting") query.set("approval", approvalFilter);
+    return query.toString();
+  }, [branch, submitted, dateFrom, dateTo, xmlType, documentType, approvalFilter, stage, page]);
 
   const load = useCallback(async (silent = false) => {
+    if (requestRef.current?.key === queryString) return;
+    requestRef.current?.controller.abort();
+    const controller = new AbortController();
+    requestRef.current = { key: queryString, controller };
+    const token = ++requestTokenRef.current;
     if (!silent) { setLoading(true); setError(""); }
     try {
-      const query = new URLSearchParams({ stage, page: String(page) });
-      if (branch) query.set("branch", branch);
-      if (submitted) query.set("search", submitted);
-      if (dateFrom) query.set("from", dateFrom);
-      if (dateTo) query.set("to", dateTo);
-      if (xmlType) query.set("xml", xmlType);
-      if (documentType) query.set("type", documentType);
-      if (approvalFilter && stage !== "awaiting") query.set("approval", approvalFilter);
-      const response = await fetch(`/api/xml-recebidos/fluxo?${query}`, { cache: "no-store" });
-      const data = await response.json() as { records: Row[]; total: number; error?: string };
+      const response = await fetch(`/api/xml-recebidos/fluxo?${queryString}`, { cache: "no-store", signal: controller.signal });
+      const data = await response.json() as { records: Row[]; hasMore: boolean; error?: string };
       if (!response.ok) throw new Error(data.error ?? "Não foi possível carregar as notas.");
-      setRows(data.records); setTotal(data.total); setLastLoaded(new Date().toISOString()); setSyncError(false);
-    } catch (cause) { if (silent) setSyncError(true); else setError(cause instanceof Error ? cause.message : "Falha na consulta."); }
-    finally { if (!silent) setLoading(false); }
-  }, [branch, submitted, dateFrom, dateTo, xmlType, documentType, approvalFilter, stage, page]);
+      if (token !== requestTokenRef.current) return;
+      setRows(data.records); setHasMore(data.hasMore); loadedQueryRef.current = queryString; setLoadedQuery(queryString);
+      setLastLoaded(new Date().toISOString()); setSyncError(false); setError("");
+    } catch (cause) {
+      if (token !== requestTokenRef.current || controller.signal.aborted) return;
+      setSyncError(true);
+      if (!silent || loadedQueryRef.current !== queryString) setError(cause instanceof Error ? cause.message : "Falha na consulta.");
+    } finally {
+      if (token === requestTokenRef.current) { requestRef.current = null; setLoading(false); }
+    }
+  }, [queryString]);
   useEffect(() => { const timer = setTimeout(() => void load(), 0); return () => clearTimeout(timer); }, [load]);
   useEffect(() => {
-    const timer = setInterval(() => { if (document.visibilityState === "visible") void load(true); }, 15_000);
+    const timer = setInterval(() => { if (document.visibilityState === "visible") void load(true); }, 60_000);
     return () => clearInterval(timer);
   }, [load]);
   useEffect(() => {
     if (!selectedId) return;
+    let inFlight = false;
+    let canceled = false;
     const timer = setInterval(async () => {
-      if (document.visibilityState !== "visible") return;
+      if (document.visibilityState !== "visible" || inFlight) return;
+      inFlight = true;
       try {
         const response = await fetch(`/api/xml-recebidos/fluxo?id=${encodeURIComponent(selectedId)}`, { cache: "no-store" });
-        if (!response.ok) return;
+        if (!response.ok || canceled) return;
         const data = await response.json() as { record: Row };
         setSelected((current) => current?.id === data.record.id ? data.record : current);
       } catch { /* A próxima consulta tentará novamente. */ }
-    }, 15_000);
-    return () => clearInterval(timer);
+      finally { inFlight = false; }
+    }, 60_000);
+    return () => { canceled = true; clearInterval(timer); };
   }, [selectedId]);
+  const visibleRows = loadedQuery === queryString ? rows : [];
+  const visibleHasMore = loadedQuery === queryString && hasMore;
 
   function choose(row: Row) { const link = parse<Link>(row.purchase); setSelected(row); setSelectedOrders(ordersFromLink(link)); setNumber(""); setPreview(null); setAvailable(null); setError(""); setMessage(""); setCopyNotice(""); }
   function addOrder(order: Order) {
@@ -159,18 +184,18 @@ export function XmlPurchaseFlow() {
       {stage !== "awaiting" && <label>Aprovação<select value={approvalFilter} onChange={(event) => { setApprovalFilter(event.target.value); setPage(1); }}><option value="">Todas</option><option value="L">Aprovado</option><option value="B">Em aprovação</option><option value="R">Reprovado</option><option value="unknown">Não informada</option></select></label>}
       <div className="xml-flow-filter-actions"><button type="submit">Pesquisar</button><button type="button" className="xml-flow-clear" onClick={() => { setBranch(""); setSearch(""); setSubmitted(""); setDateFrom(""); setDateTo(""); setXmlType(""); setDocumentType(""); setApprovalFilter(""); setPage(1); }}>Limpar</button></div></form>
     {message && <p className="xml-flow-success" role="status">{message}</p>}
-    {error && <p className="xml-flow-error" role="alert">{error}</p>}
-    <section className="xml-flow-panel"><div className="xml-flow-panel-head"><h3>{stageLabel[stage]}</h3><span>{total} nota(s) · {syncError ? "Atualização temporariamente indisponível" : `Tela atualizada ${checkedTime(lastLoaded)}`}</span></div>
+    {error && <p className="xml-flow-error" role="alert">{error} <button type="button" onClick={() => void load()}>Tentar novamente</button></p>}
+    <section className="xml-flow-panel"><div className="xml-flow-panel-head"><h3>{stageLabel[stage]}</h3><span>{loadedQuery !== queryString ? "Carregando esta fila" : `${visibleRows.length} nesta página${visibleHasMore ? " · há mais notas" : ""}`} · {syncError ? "Atualização temporariamente indisponível" : `Tela atualizada ${checkedTime(lastLoaded)}`}</span></div>
       <div className="xml-flow-overflow"><table><thead><tr><th>Documento / filial</th><th>Fornecedor</th><th>Emissão</th><th>Valor</th><th>Pedido de compra</th><th>Aprovação</th><th>Situação</th><th></th></tr></thead><tbody>
-        {rows.map((row) => { const order = parse<Link>(row.purchase); const check = parse<Bookkeeping>(row.bookkeeping);
+        {visibleRows.map((row) => { const order = parse<Link>(row.purchase); const check = parse<Bookkeeping>(row.bookkeeping);
           return <tr key={row.id}><td><span className="xml-flow-kind">{row.kind === "nfse" ? "NFS-e" : "NF-e"}</span> <strong>{row.invoiceNumber ?? "—"}</strong><small>{row.branch} · {row.hasFullXml ? "XML completo" : "Resumo"}</small></td>
             <td>{row.supplierName ?? row.supplierCnpj ?? "Não identificado"}</td><td>{brazilDate(row.issueDate)}</td><td>{money(row.amountCents == null ? null : row.amountCents / 100)}</td>
             <td>{order ? ordersFromLink(order).map((item) => item.number).join(", ") : "Não vinculado"}</td><td><span className={`xml-flow-badge xml-flow-signal approval-${order?.approvalStatus ?? "none"}`}>{order ? approval(order.approvalStatus) : "—"}</span></td>
             <td>{check?.status === "booked" ? <span className="xml-flow-badge done">Escriturada{check.entryDate ? ` · ${brazilDate(check.entryDate)}` : ""}</span> : check?.status === "review" ? <span className="xml-flow-badge review">Conferir SF1</span> : check?.status === "unbooked" ? <span className="xml-flow-badge pending">Não escriturada</span> : <span className="xml-flow-badge approval-none">Aguardando conferência</span>}</td>
             <td><button type="button" className="xml-flow-open" onClick={() => choose(row)}>Abrir</button></td></tr>; })}
-        {!loading && !rows.length && <tr><td colSpan={8} className="xml-flow-empty">Nenhuma nota nesta etapa para os filtros escolhidos.</td></tr>}
+        {!loading && loadedQuery === queryString && !visibleRows.length && <tr><td colSpan={8} className="xml-flow-empty">Nenhuma nota nesta etapa para os filtros escolhidos.</td></tr>}
       </tbody></table></div>{loading && <p className="xml-flow-loading">Consultando notas…</p>}
-      <div className="xml-flow-pages"><button type="button" disabled={page <= 1} onClick={() => setPage(page - 1)}>Anterior</button><span>Página {page} de {Math.max(1, Math.ceil(total / 50))}</span><button type="button" disabled={page * 50 >= total} onClick={() => setPage(page + 1)}>Próxima</button></div>
+      <div className="xml-flow-pages"><button type="button" disabled={page <= 1} onClick={() => setPage(page - 1)}>Anterior</button><span>Página {page}</span><button type="button" disabled={!visibleHasMore} onClick={() => setPage(page + 1)}>Próxima</button></div>
     </section>
     {selected && <div className="xml-flow-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setSelected(null); }}><div className="xml-flow-dialog" role="dialog" aria-modal="true" aria-label="Vínculo do pedido de compra">
       <div className="xml-flow-dialog-head"><div><span className="xml-flow-kicker">DOCUMENTO RECEBIDO</span><h3>{selected.kind === "nfse" ? "NFS-e" : "NF-e"} {selected.invoiceNumber}</h3><p>Filial {selected.branch} · Emissão {brazilDate(selected.issueDate)}</p></div><button type="button" onClick={() => setSelected(null)}>Fechar</button></div>
