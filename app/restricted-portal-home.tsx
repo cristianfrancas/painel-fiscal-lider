@@ -7,7 +7,7 @@ export function RestrictedPortalHome({ viewer }: { viewer: ViewerSession }) {
     viewer.transfersAccess && { href: "/transferencias", label: "Transferências" },
     viewer.portalAccess.modules.agenda && { href: "/toolbox?area=agenda", label: "Agenda Fiscal" },
     viewer.portalAccess.modules.parcelamentos && { href: "/toolbox?area=parcelamentos", label: "Parcelamentos" },
-    viewer.portalAccess.modules.retidos && { href: "/toolbox?area=retidos", label: "Retidos Federais" },
+    viewer.portalAccess.modules.retidos && { href: "/toolbox?area=retidos", label: "Retidos" },
     viewer.orderInvoiceAccess && { href: "/pedido-nf", label: "Pedido ↔ NF" },
     viewer.xmlAccess && { href: "/xml-recebidos", label: "XML Recebidos" },
   ].filter((item): item is { href: string; label: string } => Boolean(item));

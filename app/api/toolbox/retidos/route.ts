@@ -73,7 +73,7 @@ export async function PATCH(request: Request): Promise<Response> {
     return Response.json({ ok: true }, { headers: noStore });
   } catch (error) {
     if (error instanceof RetidosStoreError) return Response.json({ error: error.message }, { status: 409 });
-    console.error("Falha ao atualizar Retidos Federais:", error);
+    console.error("Falha ao atualizar Retidos:", error);
     return Response.json({ error: "Não foi possível atualizar a apuração." }, { status: 500 });
   }
 }

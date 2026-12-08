@@ -52,7 +52,7 @@ export async function POST(request: Request): Promise<Response> {
     if (error instanceof Error && /PDF|guia|valor principal|valores diferentes|1708|5952/.test(error.message)) {
       return Response.json({ error: error.message }, { status: 422 });
     }
-    console.error("Falha ao validar guias de Retidos Federais:", error);
+    console.error("Falha ao validar guias de Retidos:", error);
     return Response.json({ error: "Não foi possível validar as guias. Tente novamente." }, { status: 500 });
   }
 }

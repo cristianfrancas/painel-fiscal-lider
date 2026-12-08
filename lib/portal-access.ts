@@ -12,7 +12,7 @@ export const PORTAL_MODULES = [
   { key: "agenda", label: "Agenda Fiscal", href: "/fiscal?tab=agenda", description: "Fechamento e conferência mensal", icon: "calendar" },
   { key: "errosModalidade", label: "Erro de Modalidade", href: "/erro-modalidade", description: "Alertas da série R", icon: "alert" },
   { key: "parcelamentos", label: "Parcelamentos", href: "/toolbox?area=parcelamentos", description: "Guias e lançamentos", icon: "wallet" },
-  { key: "retidos", label: "Retidos Federais", href: "/toolbox?area=retidos", description: "IRRF, CSRF, INSS e ISS", icon: "receipt" },
+  { key: "retidos", label: "Retidos", href: "/toolbox?area=retidos", description: "IRRF, CSRF, INSS e ISS", icon: "receipt" },
   { key: "transferencias", label: "Transferências", href: "/transferencias", description: "Conciliação entre filiais", icon: "transfer" },
   { key: "pedidoNf", label: "Pedido ↔ NF", href: "/pedido-nf", description: "Consulta rápida por pedido ou nota", icon: "search" },
   { key: "crm", label: "CRM Gerencial", href: "/crm", description: "Vendas, clientes e vendedores", icon: "users" },

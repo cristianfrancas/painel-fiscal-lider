@@ -38,7 +38,7 @@ export async function getRetidosData(): Promise<RetidosData> {
     ]);
     return { periods: periods.results, entries: entries.results, guides: guides.results, issGuides: issGuides.results, storageAvailable: true };
   } catch (error) {
-    console.error("Falha ao ler Retidos Federais:", error);
+    console.error("Falha ao ler Retidos:", error);
     return { periods: [], entries: [], guides: [], issGuides: [], storageAvailable: false };
   }
 }

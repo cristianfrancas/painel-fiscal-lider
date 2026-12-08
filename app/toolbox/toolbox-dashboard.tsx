@@ -39,7 +39,7 @@ function deadlineLabel(day: string, done: boolean, today: string): string {
 
 export function ToolboxDashboard({ branches, fiscal, agenda, keyCounts, retidos, parcelamentos, isOwner, initialArea, canAccessAgenda, canAccessParcelamentos, canAccessRetidos, embedded = false }: Props) {
   const router = useRouter();
-  const areaLabel = { agenda: "Agenda Fiscal", parcelamentos: "Parcelamentos", retidos: "Retidos Federais", chaves: "Correção SPED" }[initialArea];
+  const areaLabel = { agenda: "Agenda Fiscal", parcelamentos: "Parcelamentos", retidos: "Retidos", chaves: "Correção SPED" }[initialArea];
   const [month, setMonth] = useState(fiscal.periods[0]?.month ?? "");
   const [pending, setPending] = useState("");
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);

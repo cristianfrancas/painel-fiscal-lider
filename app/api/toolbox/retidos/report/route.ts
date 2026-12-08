@@ -50,7 +50,7 @@ export async function GET(request: Request): Promise<Response> {
       page.drawLine({ start: { x: 38, y: 765 }, end: { x: 557, y: 765 }, thickness: 1, color: navy });
     };
     let page = pdf.addPage([595, 842]);
-    header(page, "RETIDOS FEDERAIS - RESUMO");
+    header(page, "RETIDOS - RESUMO");
     let y = 742;
     const totalText = `ISS ${money(totals.ISS)}   CSRF ${money(totals.CSRF)}   IRRF ${money(totals.IRRF)}`;
     page.drawText(ascii(totalText), { x: 38, y, size: 10, font: bold, color: navy });
@@ -60,7 +60,7 @@ export async function GET(request: Request): Promise<Response> {
     heading.forEach((label, index) => page.drawText(ascii(label), { x: columns[index], y, size: 8, font: bold, color: navy }));
     y -= 17;
     for (const entry of entries) {
-      if (y < 55) { page = pdf.addPage([595, 842]); header(page, "RETIDOS FEDERAIS - RESUMO (CONT.)"); y = 740; }
+      if (y < 55) { page = pdf.addPage([595, 842]); header(page, "RETIDOS - RESUMO (CONT.)"); y = 740; }
       const values = [entry.codigo, entry.tributo, `${entry.documento}/${entry.serie}`, entry.filial, entry.companyName.slice(0, 20), entry.issCity.slice(0, 18), money(entry.amount)];
       values.forEach((value, index) => page.drawText(ascii(value), { x: columns[index], y, size: 7.5, font: normal, color: navy }));
       page.drawLine({ start: { x: 38, y: y - 5 }, end: { x: 557, y: y - 5 }, thickness: 0.3, color: rgb(0.7, 0.75, 0.8) });
@@ -80,7 +80,7 @@ export async function GET(request: Request): Promise<Response> {
     const bytes = await pdf.save();
     return new Response(new Uint8Array(bytes).buffer, { headers: { "content-type": "application/pdf", "content-disposition": `attachment; filename="RETIDOS_${month}_RESUMO_E_GUIAS.pdf"`, "cache-control": "no-store" } });
   } catch (error) {
-    console.error("Falha ao gerar PDF de Retidos Federais:", error);
+    console.error("Falha ao gerar PDF de Retidos:", error);
     return Response.json({ error: "Não foi possível gerar o PDF. Confira os anexos e tente novamente." }, { status: 500 });
   }
 }
