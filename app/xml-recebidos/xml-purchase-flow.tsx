@@ -47,6 +47,7 @@ export function XmlPurchaseFlow() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const [copyNotice, setCopyNotice] = useState("");
   const [lastLoaded, setLastLoaded] = useState("");
   const [syncError, setSyncError] = useState(false);
   const selectedId = selected?.id;
@@ -88,7 +89,15 @@ export function XmlPurchaseFlow() {
     return () => clearInterval(timer);
   }, [selectedId]);
 
-  function choose(row: Row) { setSelected(row); setNumber(parse<Order>(row.purchase)?.number ?? ""); setPreview(null); setAvailable(null); setError(""); setMessage(""); }
+  function choose(row: Row) { setSelected(row); setNumber(parse<Order>(row.purchase)?.number ?? ""); setPreview(null); setAvailable(null); setError(""); setMessage(""); setCopyNotice(""); }
+  async function copyValue(value: string, label: string) {
+    try {
+      await navigator.clipboard.writeText(value);
+      const notice = `${label} copiado.`;
+      setCopyNotice(notice);
+      window.setTimeout(() => setCopyNotice((current) => current === notice ? "" : current), 2500);
+    } catch { setCopyNotice(`Não foi possível copiar ${label.toLowerCase()}.`); }
+  }
   async function searchAvailable(page = 1) {
     if (!selected || busy) return;
     setBusy(true); setError(""); setPreview(null);
@@ -117,6 +126,7 @@ export function XmlPurchaseFlow() {
   }
   const linked = selected ? parse<Order>(selected.purchase) : null;
   const booked = selected ? parse<Bookkeeping>(selected.bookkeeping) : null;
+  const supplierCnpj = selected?.supplierCnpj || (selected?.kind === "nfe" ? selected.accessKey.slice(6, 20) : null);
   return <div className="xml-flow">
     <header className="xml-flow-hero"><div><span className="xml-flow-kicker">VERSÃO DE TESTE · ACESSO DO ADMINISTRADOR</span><h2>Fluxo de notas recebidas</h2>
       <p>Vincule NF-e ou NFS-e ao pedido de compra. A nota aparece na fila fiscal até a escrituração ser identificada na SF1 da filial.</p></div>
@@ -149,11 +159,12 @@ export function XmlPurchaseFlow() {
     {selected && <div className="xml-flow-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setSelected(null); }}><div className="xml-flow-dialog" role="dialog" aria-modal="true" aria-label="Vínculo do pedido de compra">
       <div className="xml-flow-dialog-head"><div><span className="xml-flow-kicker">DOCUMENTO RECEBIDO</span><h3>{selected.kind === "nfse" ? "NFS-e" : "NF-e"} {selected.invoiceNumber}</h3><p>Filial {selected.branch} · Emissão {brazilDate(selected.issueDate)}</p></div><button type="button" onClick={() => setSelected(null)}>Fechar</button></div>
       <div className="xml-flow-invoice-summary">
-        <div><span>Fornecedor</span><strong>{selected.supplierName ?? "Não identificado"}</strong><small>{selected.supplierCnpj ?? (selected.kind === "nfe" ? selected.accessKey.slice(6, 20) : "CNPJ não informado")}</small></div>
+        <div><span>Fornecedor</span><strong>{selected.supplierName ?? "Não identificado"}</strong><div className="xml-flow-copy-row"><small><b>CNPJ:</b> {supplierCnpj ?? "Não informado"}</small>{supplierCnpj && <button type="button" className="xml-flow-copy-button" onClick={() => void copyValue(supplierCnpj, "CNPJ")}>Copiar CNPJ</button>}</div></div>
         <div><span>Valor da nota</span><strong>{money(selected.amountCents == null ? null : selected.amountCents / 100)}</strong></div>
         <div><span>Escrituração</span><strong>{booked?.status === "booked" ? "Escriturada" : booked?.status === "review" ? "Conferir na SF1" : booked?.status === "unbooked" ? "Não escriturada" : "Aguardando conferência"}</strong>{booked?.entryDate && <small>Entrada {brazilDate(booked.entryDate)}</small>}</div>
       </div>
-      <p className="xml-flow-key"><strong>Chave:</strong> <code>{selected.accessKey}</code></p>
+      <div className="xml-flow-key xml-flow-copy-row"><strong>Chave:</strong> <code>{selected.accessKey}</code><button type="button" className="xml-flow-copy-button" onClick={() => void copyValue(selected.accessKey, "Chave")}>Copiar chave</button></div>
+      {copyNotice && <p className="xml-flow-copy-notice" role="status" aria-live="polite">{copyNotice}</p>}
       {linked && <p className="xml-flow-linked"><strong>Pedido {linked.number}</strong> · <span className={`xml-flow-badge xml-flow-signal approval-${linked.approvalStatus}`}>{approval(linked.approvalStatus)}</span> · última conferência {checkedTime(linked.checkedAt)}</p>}
       {booked?.checkedAt && <p className="xml-flow-check-time">SF1 conferida {checkedTime(booked.checkedAt)}</p>}
       {linked?.lastCheckError && <p className="xml-flow-error">Última consulta do pedido: {linked.lastCheckError}</p>}
@@ -197,6 +208,13 @@ export function XmlPurchaseFlow() {
       .xml-flow-invoice-summary span,.xml-flow-invoice-summary small{font-size:13px;color:var(--muted-foreground)}
       .xml-flow-invoice-summary strong{font-size:16px;overflow-wrap:anywhere}
       .xml-flow-key{margin:10px 0;font-size:13px;overflow-wrap:anywhere}
+      .xml-flow-copy-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+      .xml-flow-copy-row small{font-size:13px;color:var(--foreground);font-variant-numeric:tabular-nums}
+      .xml-flow-copy-row code{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+      .xml-flow-copy-button{min-height:30px;padding:5px 9px;border:1px solid var(--border);border-radius:6px;background:var(--card);color:var(--foreground);font:inherit;font-size:12px;font-weight:750;white-space:nowrap;cursor:pointer}
+      .xml-flow-copy-button:hover{background:var(--background);border-color:#2e7754}
+      .xml-flow-copy-button:focus-visible{outline:3px solid #f0b323;outline-offset:2px}
+      .xml-flow-copy-notice{margin:4px 0 10px;color:var(--foreground);font-size:13px;font-weight:700}
       .xml-flow-check-time{color:var(--muted-foreground);font-size:13px}
       .xml-flow-order-search{border-top:1px solid var(--border);padding-top:18px;margin-top:14px}
       .xml-flow-order-search h4,.xml-flow-preview h4{font-size:18px;margin:0 0 5px}
