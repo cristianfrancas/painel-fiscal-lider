@@ -163,11 +163,11 @@ export function XmlPurchaseFlow() {
       <div className="xml-flow-actions"><button type="button" disabled={busy || !number} onClick={() => void act("preview")}>Consultar pedido</button><button type="button" disabled={busy} onClick={() => void searchAvailable()}>Buscar pedidos disponíveis</button>{linked && <button type="button" disabled={busy} onClick={() => void act("refresh")}>Atualizar aprovação</button>}</div>
       </section>
       {available && <section className="xml-flow-available"><div className="xml-flow-available-head"><div><h4>Pedidos disponíveis</h4><p>Fornecedor da nota · filial {selected.branch} · pedidos abertos ou parciais</p></div><strong>{available.orders.length} exibido(s)</strong></div>
-        {available.orders.length ? <div className="xml-flow-available-list"><table className="xml-flow-order-table"><thead><tr><th>Pedido</th><th>Emissão</th><th>Situação</th><th>Valor total</th><th>Saldo</th><th>Aprovação</th><th>Ação</th></tr></thead><tbody>{available.orders.map((order) => <tr key={order.number}>
+        {available.orders.length ? <div className="xml-flow-available-list"><table className="xml-flow-order-table"><colgroup><col className="xml-flow-col-number" /><col className="xml-flow-col-date" /><col className="xml-flow-col-status" /><col className="xml-flow-col-total" /><col className="xml-flow-col-balance" /><col className="xml-flow-col-approval" /><col className="xml-flow-col-action" /></colgroup><thead><tr><th scope="col">Pedido</th><th scope="col">Emissão</th><th scope="col">Situação</th><th scope="col">Valor total</th><th scope="col">Saldo</th><th scope="col">Aprovação</th><th scope="col">Ação</th></tr></thead><tbody>{available.orders.map((order) => <tr key={order.number}>
           <td><strong>{order.number}</strong></td><td>{brazilDate(order.issueDate)}</td><td>{order.status === "PARTIAL" ? "Parcial" : "Em aberto"}</td>
           <td>{money(order.total)}</td><td>{money(order.openValue)}</td>
           <td><span className={`xml-flow-badge xml-flow-signal approval-${order.approvalStatus}`}>{approval(order.approvalStatus)}</span></td>
-          <td><button type="button" disabled={busy} onClick={() => void act("preview", order.number)}>Selecionar</button></td>
+          <td><button type="button" className="xml-flow-select-order" disabled={busy} onClick={() => void act("preview", order.number)} aria-label={`Selecionar pedido ${order.number}`}>Selecionar</button></td>
         </tr>)}</tbody></table></div> : <p className="xml-flow-no-orders" role="status">Nenhum pedido disponível encontrado para este fornecedor nesta filial.</p>}
         {available.page < available.totalPages && available.page < 100 && <button type="button" disabled={busy} onClick={() => void searchAvailable(available.page + 1)}>Mostrar mais pedidos</button>}
       </section>}
@@ -207,12 +207,20 @@ export function XmlPurchaseFlow() {
       .xml-flow-available-head p{margin:4px 0 0;color:var(--muted-foreground);font-size:13px}
       .xml-flow-available-head>strong{white-space:nowrap;font-size:13px;color:var(--muted-foreground)}
       .xml-flow-available-list{max-height:390px;overflow:auto}
-      .xml-flow-order-table{min-width:790px!important}
-      .xml-flow-order-table th{position:sticky;top:0;z-index:1;white-space:nowrap}
-      .xml-flow-order-table td,.xml-flow-order-table th{padding:11px 12px;font-size:13px}
-      .xml-flow-order-table td:nth-child(4),.xml-flow-order-table td:nth-child(5){white-space:nowrap;text-align:right}
-      .xml-flow-order-table td:nth-child(4) strong{font-weight:750}
+      .xml-flow-order-table{width:100%;min-width:860px!important;table-layout:fixed;border-collapse:collapse}
+      .xml-flow-col-number{width:11%}.xml-flow-col-date{width:14%}.xml-flow-col-status{width:13%}
+      .xml-flow-col-total{width:16%}.xml-flow-col-balance{width:16%}.xml-flow-col-approval{width:17%}.xml-flow-col-action{width:13%}
+      .xml-flow-order-table th{position:sticky;top:0;z-index:1;white-space:nowrap;background:var(--background);font-weight:750}
+      .xml-flow-order-table td,.xml-flow-order-table th{padding:12px 10px;font-size:14px;vertical-align:middle}
+      .xml-flow-order-table td:first-child strong{font-size:15px;font-variant-numeric:tabular-nums}
+      .xml-flow-order-table td:nth-child(2),.xml-flow-order-table td:nth-child(4),.xml-flow-order-table td:nth-child(5){font-variant-numeric:tabular-nums;white-space:nowrap}
+      .xml-flow-order-table th:nth-child(4),.xml-flow-order-table th:nth-child(5),.xml-flow-order-table td:nth-child(4),.xml-flow-order-table td:nth-child(5){text-align:right}
+      .xml-flow-order-table th:nth-child(6),.xml-flow-order-table th:nth-child(7),.xml-flow-order-table td:nth-child(6),.xml-flow-order-table td:nth-child(7){text-align:center}
       .xml-flow-order-table tr:hover td{background:var(--background)}
+      .xml-flow-select-order{display:inline-flex;align-items:center;justify-content:center;min-width:102px;min-height:36px;padding:8px 12px;border:1px solid #1d6241;border-radius:8px;background:#246c48;color:#fff;font:inherit;font-size:13px;font-weight:750;line-height:1;cursor:pointer;box-shadow:0 1px 2px #0002}
+      .xml-flow-select-order:hover:not(:disabled){background:#175538;box-shadow:0 2px 6px #0002}
+      .xml-flow-select-order:focus-visible{outline:3px solid #f0b323;outline-offset:2px}
+      .xml-flow-select-order:disabled{opacity:.55;cursor:default}
       .xml-flow-available>button{margin:12px 16px 16px}
       .xml-flow-available .xml-flow-no-orders{margin:0 16px 16px}
       .xml-flow-preview{border-color:#98c8ad;background:var(--card)}
