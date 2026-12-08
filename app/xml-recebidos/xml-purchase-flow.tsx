@@ -1,0 +1,103 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+
+type Order = { number: string; supplierName: string; supplierCnpj: string; approvalStatus: string; status: string; total: number | null; checkedAt?: string; linkedBy?: string };
+type Row = { id: string; branch: string; accessKey: string; supplierName: string | null; supplierCnpj: string | null;
+  invoiceNumber: string | null; issueDate: string | null; amountCents: number | null; hasFullXml: number;
+  purchase: string | null; bookkeeping: string | null; stage: "awaiting" | "fiscal" | "completed" };
+type Bookkeeping = { status?: string; entryDate?: string; checkedAt?: string; detail?: string };
+
+const money = (value: number | null | undefined) => value == null ? "—" : new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(value);
+const approval = (value: string) => value === "L" ? "Aprovado" : value === "B" ? "Em aprovação" : value === "R" ? "Reprovado" : "Aprovação não informada";
+const stageLabel = { awaiting: "Aguardando pedido", fiscal: "Fila do fiscal", completed: "Concluídas" };
+function parse<T>(value: string | null): T | null { try { return value ? JSON.parse(value) as T : null; } catch { return null; } }
+
+export function XmlPurchaseFlow() {
+  const [stage, setStage] = useState<"awaiting" | "fiscal" | "completed">("awaiting");
+  const [branch, setBranch] = useState("");
+  const [search, setSearch] = useState("");
+  const [submitted, setSubmitted] = useState("");
+  const [page, setPage] = useState(1);
+  const [rows, setRows] = useState<Row[]>([]);
+  const [total, setTotal] = useState(0);
+  const [selected, setSelected] = useState<Row | null>(null);
+  const [number, setNumber] = useState("");
+  const [preview, setPreview] = useState<Order | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+
+  const load = useCallback(async () => {
+    setLoading(true); setError("");
+    try {
+      const query = new URLSearchParams({ stage, page: String(page) });
+      if (branch) query.set("branch", branch);
+      if (submitted) query.set("search", submitted);
+      const response = await fetch(`/api/xml-recebidos/fluxo?${query}`, { cache: "no-store" });
+      const data = await response.json() as { records: Row[]; total: number; error?: string };
+      if (!response.ok) throw new Error(data.error ?? "Não foi possível carregar as notas.");
+      setRows(data.records); setTotal(data.total);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Falha na consulta."); }
+    finally { setLoading(false); }
+  }, [branch, submitted, stage, page]);
+  useEffect(() => { const timer = setTimeout(() => void load(), 0); return () => clearTimeout(timer); }, [load]);
+
+  function choose(row: Row) { setSelected(row); setNumber(parse<Order>(row.purchase)?.number ?? ""); setPreview(null); setError(""); setMessage(""); }
+  async function act(action: "preview" | "link" | "refresh" | "unlink") {
+    if (!selected) return;
+    setBusy(true); setError(""); setMessage("");
+    try {
+      const response = await fetch("/api/xml-recebidos/fluxo", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: selected.id, number, action }) });
+      const data = await response.json() as { order: Order; error?: string };
+      if (!response.ok) throw new Error(data.error ?? "Não foi possível consultar o pedido.");
+      if (action === "preview") setPreview(data.order);
+      else { setPreview(null); setSelected(null); setMessage(action === "unlink" ? "Vínculo removido." : action === "refresh" ? "Aprovação conferida no Protheus." : "Pedido vinculado. A nota entrou na fila do fiscal."); await load(); }
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Falha na operação."); }
+    finally { setBusy(false); }
+  }
+  const linked = selected ? parse<Order>(selected.purchase) : null;
+  const booked = selected ? parse<Bookkeeping>(selected.bookkeeping) : null;
+  return <div className="xml-flow">
+    <header className="xml-flow-hero"><div><span className="xml-flow-kicker">VERSÃO DE TESTE · ACESSO DO ADMINISTRADOR</span><h2>Fluxo de notas recebidas</h2>
+      <p>Vincule a NF-e ao pedido de compra. A nota aparece na fila fiscal até a escrituração ser identificada na SF1 da filial.</p></div>
+      <span className="xml-flow-info">Busca e Ciência: a cada hora</span></header>
+    <div className="xml-flow-stages" role="tablist" aria-label="Etapas do fluxo">{(["awaiting", "fiscal", "completed"] as const).map((item) =>
+      <button type="button" key={item} role="tab" aria-selected={stage === item} onClick={() => { setStage(item); setPage(1); }}>{stageLabel[item]}</button>)}</div>
+    <form className="xml-flow-filters" onSubmit={(event) => { event.preventDefault(); setSubmitted(search.trim()); setPage(1); }}>
+      <label>Filial<select value={branch} onChange={(event) => { setBranch(event.target.value); setPage(1); }}><option value="">Todas</option>{Array.from({ length: 12 }, (_, index) => `01${String(index + 1).padStart(2, "0")}`).map((code) => <option key={code} value={code}>{code}</option>)}</select></label>
+      <label>Buscar NF, chave, fornecedor ou pedido<input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Digite para localizar" maxLength={80} /></label>
+      <button type="submit">Pesquisar</button></form>
+    {message && <p className="xml-flow-success" role="status">{message}</p>}
+    {error && <p className="xml-flow-error" role="alert">{error}</p>}
+    <section className="xml-flow-panel"><div className="xml-flow-panel-head"><h3>{stageLabel[stage]}</h3><span>{total} nota(s)</span></div>
+      <div className="xml-flow-overflow"><table><thead><tr><th>NF-e / filial</th><th>Fornecedor</th><th>Emissão</th><th>Valor</th><th>Pedido de compra</th><th>Aprovação</th><th>Situação</th><th></th></tr></thead><tbody>
+        {rows.map((row) => { const order = parse<Order>(row.purchase); const check = parse<Bookkeeping>(row.bookkeeping);
+          return <tr key={row.id}><td><strong>{row.invoiceNumber ?? "—"}</strong><small>{row.branch} · {row.hasFullXml ? "XML completo" : "Resumo"}</small></td>
+            <td>{row.supplierName ?? row.supplierCnpj ?? "Não identificado"}</td><td>{row.issueDate ?? "—"}</td><td>{money(row.amountCents == null ? null : row.amountCents / 100)}</td>
+            <td>{order?.number ?? "Não vinculado"}</td><td><span className={`xml-flow-badge approval-${order?.approvalStatus ?? "none"}`}>{order ? approval(order.approvalStatus) : "—"}</span></td>
+            <td>{check?.status === "booked" ? <span className="xml-flow-badge done">Escriturada{check.entryDate ? ` · ${check.entryDate}` : ""}</span> : check?.status === "review" ? <span className="xml-flow-badge review">Conferir SF1</span> : <span className="xml-flow-badge pending">Não escriturada</span>}</td>
+            <td><button type="button" className="xml-flow-open" onClick={() => choose(row)}>Abrir</button></td></tr>; })}
+        {!loading && !rows.length && <tr><td colSpan={8} className="xml-flow-empty">Nenhuma nota nesta etapa para os filtros escolhidos.</td></tr>}
+      </tbody></table></div>{loading && <p className="xml-flow-loading">Consultando notas…</p>}
+      <div className="xml-flow-pages"><button type="button" disabled={page <= 1} onClick={() => setPage(page - 1)}>Anterior</button><span>Página {page} de {Math.max(1, Math.ceil(total / 50))}</span><button type="button" disabled={page * 50 >= total} onClick={() => setPage(page + 1)}>Próxima</button></div>
+    </section>
+    {selected && <div className="xml-flow-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setSelected(null); }}><div className="xml-flow-dialog" role="dialog" aria-modal="true" aria-label="Vínculo do pedido de compra">
+      <div className="xml-flow-panel-head"><h3>NF-e {selected.invoiceNumber} · {selected.branch}</h3><button type="button" onClick={() => setSelected(null)}>Fechar</button></div>
+      <p><strong>Fornecedor:</strong> {selected.supplierName ?? "Não identificado"} · {selected.supplierCnpj ?? selected.accessKey.slice(6, 20)}</p>
+      <p><strong>Chave:</strong> <code>{selected.accessKey}</code></p><p><strong>Valor:</strong> {money(selected.amountCents == null ? null : selected.amountCents / 100)}</p>
+      <p><strong>Escrituração:</strong> {booked?.status === "booked" ? `Concluída${booked.entryDate ? ` em ${booked.entryDate}` : ""}` : booked?.status === "review" ? "Conferir na SF1" : "Pendente"}</p>
+      <div className="xml-flow-docs">{selected.hasFullXml === 1 && <><a href={`/api/xml-recebidos/download?id=${encodeURIComponent(selected.id)}`} target="_blank" rel="noreferrer">Baixar XML</a><a href={`/api/xml-recebidos/danfe?id=${encodeURIComponent(selected.id)}`} target="_blank" rel="noreferrer">Visualizar DANFE</a></>}</div>
+      <label className="xml-flow-order-label">Número do pedido de compra<input value={number} onChange={(event) => { setNumber(event.target.value.replace(/\D/g, "")); setPreview(null); }} maxLength={12} placeholder="Ex.: 001234" /></label>
+      <div className="xml-flow-actions"><button type="button" disabled={busy || !number} onClick={() => void act("preview")}>Consultar pedido</button>{linked && <button type="button" disabled={busy} onClick={() => void act("refresh")}>Atualizar aprovação</button>}</div>
+      {preview && <div className="xml-flow-preview"><strong>Pedido {preview.number}</strong><p>{preview.supplierName} · {preview.supplierCnpj}</p><p>Valor: {money(preview.total)} · Situação: {preview.status || "Não informada"}</p><span className={`xml-flow-badge approval-${preview.approvalStatus}`}>{approval(preview.approvalStatus)}</span>
+        <p>Ao vincular, esta nota entra na fila fiscal. O vínculo não altera o pedido nem lança a nota no Protheus.</p>
+        <button type="button" disabled={busy} onClick={() => void act("link")}>{linked ? "Trocar vínculo" : "Vincular e enviar à fila fiscal"}</button></div>}
+      {linked && <p className="xml-flow-linked">Vinculado ao pedido {linked.number} por {linked.linkedBy ?? "administrador"}.</p>}
+      {linked && <button type="button" className="xml-flow-remove" disabled={busy} onClick={() => { if (window.confirm("Remover o vínculo deste pedido?")) void act("unlink"); }}>Remover vínculo</button>}
+      {error && <p className="xml-flow-error" role="alert">{error}</p>}</div></div>}
+    <style jsx>{`.xml-flow{max-width:1440px;margin:20px auto;padding:0 22px 50px;color:var(--foreground)}.xml-flow-hero,.xml-flow-panel,.xml-flow-filters{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:22px}.xml-flow-hero{display:flex;justify-content:space-between;gap:20px;align-items:center}.xml-flow-hero h2{font-size:27px;margin:6px 0}.xml-flow-hero p{margin:0;line-height:1.5;color:var(--muted-foreground)}.xml-flow-kicker{color:#25805a;font-weight:800;letter-spacing:.1em;font-size:11px}.xml-flow-info{white-space:nowrap;background:#e0f0e8;color:#17563d;border-radius:20px;padding:9px 13px;font-weight:700}.xml-flow-stages{display:flex;gap:8px;margin:18px 0}.xml-flow-stages button,.xml-flow-pages button,.xml-flow-open,.xml-flow-actions button,.xml-flow-preview button,.xml-flow-remove,.xml-flow-panel-head button{cursor:pointer;border:1px solid var(--border);background:var(--card);color:var(--foreground);border-radius:8px;padding:9px 13px;font-weight:700}.xml-flow-stages button[aria-selected=true]{background:#226b4a;color:#fff}.xml-flow-filters{display:flex;align-items:end;gap:12px;margin-bottom:16px}.xml-flow-filters label,.xml-flow-order-label{display:flex;flex-direction:column;gap:6px;font-weight:700;font-size:13px}.xml-flow-filters label:nth-child(2){flex:1}.xml-flow-filters input,.xml-flow-filters select,.xml-flow-order-label input{min-height:40px;border:1px solid var(--border);border-radius:7px;padding:8px;background:var(--background);color:var(--foreground)}.xml-flow-filters button,.xml-flow-preview button{border:0;border-radius:8px;padding:12px 18px;background:#236747;color:#fff;font-weight:750;cursor:pointer}.xml-flow-panel-head{display:flex;justify-content:space-between;align-items:center;gap:16px}.xml-flow-panel h3{margin:0 0 15px}.xml-flow-overflow{overflow:auto}.xml-flow table{width:100%;border-collapse:collapse;min-width:900px}.xml-flow th,.xml-flow td{text-align:left;padding:12px;border-bottom:1px solid var(--border);vertical-align:middle}.xml-flow th{background:var(--background);font-size:12px}.xml-flow td small{display:block;color:var(--muted-foreground);margin-top:3px}.xml-flow-badge{display:inline-block;padding:5px 8px;border-radius:20px;font-weight:700;font-size:12px;white-space:nowrap}.approval-L,.done{background:#d8efe1;color:#145c38}.approval-B,.review{background:#fff0c5;color:#755106}.approval-R,.pending{background:#fbe2e0;color:#8c2525}.approval-unknown,.approval-none{background:#e8eceb;color:#46514e}.xml-flow-empty{text-align:center!important;padding:30px!important;color:var(--muted-foreground)}.xml-flow-pages{display:flex;justify-content:flex-end;align-items:center;gap:12px;margin-top:15px}.xml-flow-pages button:disabled,.xml-flow-actions button:disabled{opacity:.5;cursor:default}.xml-flow-error,.xml-flow-success{padding:11px;border-radius:8px}.xml-flow-error{background:#fbe2e0;color:#8c2525}.xml-flow-success{background:#d8efe1;color:#145c38}.xml-flow-overlay{position:fixed;inset:0;background:#0009;z-index:1000;display:grid;place-items:center;padding:18px}.xml-flow-dialog{background:var(--card);color:var(--foreground);width:min(680px,100%);max-height:92vh;overflow:auto;border-radius:15px;padding:24px;box-shadow:0 16px 60px #0005}.xml-flow-dialog code{overflow-wrap:anywhere;font-size:12px}.xml-flow-docs,.xml-flow-actions{display:flex;gap:9px;margin:16px 0}.xml-flow-docs a{color:#176949;font-weight:750}.xml-flow-order-label input{font-size:17px}.xml-flow-preview{background:var(--background);border:1px solid var(--border);border-radius:10px;padding:17px;margin-top:15px}.xml-flow-preview p{margin:8px 0}.xml-flow-linked{color:var(--muted-foreground)}.xml-flow-remove{color:#9d3434}@media(max-width:700px){.xml-flow-hero,.xml-flow-filters{flex-direction:column;align-items:stretch}.xml-flow-info{white-space:normal}.xml-flow-stages{overflow:auto}.xml-flow-stages button{white-space:nowrap}}`}</style>
+  </div>;
+}

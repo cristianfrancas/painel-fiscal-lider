@@ -244,8 +244,8 @@ export default {
         ...(env.NFSE_AUTOSYNC === "1" ? [(async () => { await syncNfse(env, undefined, group); await refreshBookkeeping(env, group, "nfse"); })()] : [])]);
       for (const result of jobs) if (result.status === "rejected") console.error("Rotina horária XML:", result.reason);
     }
-    else if (event.cron === "0 10 * * *") await autoCiencia(env, 0);
-    else if (event.cron === "2 10 * * *") await autoCiencia(env, 1);
+    else if (event.cron === "55 * * * *") await autoCiencia(env, 0);
+    else if (event.cron === "57 * * * *") await autoCiencia(env, 1);
   },
   async fetch(request, env) {
     const url = new URL(request.url);

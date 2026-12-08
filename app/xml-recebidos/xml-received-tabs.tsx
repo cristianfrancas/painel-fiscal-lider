@@ -4,25 +4,30 @@ import { useEffect, useState } from "react";
 import { XmlReceivedDashboard } from "./xml-received-dashboard";
 import { NfseReceivedDashboard } from "./nfse-received-dashboard";
 import { IssuedNfeDashboard } from "./issued-nfe-dashboard";
+import { XmlPurchaseFlow } from "./xml-purchase-flow";
 
-export function XmlReceivedTabs() {
+export function XmlReceivedTabs({ owner = false }: { owner?: boolean }) {
   const [selected, setSelected] = useState<"nfe" | "nfse">("nfe");
-  const [nfeSource, setNfeSource] = useState<"recebidas" | "emitidas">("recebidas");
+  const [nfeSource, setNfeSource] = useState<"recebidas" | "emitidas" | "fluxo">("recebidas");
   useEffect(() => {
-    const query = new URLSearchParams(window.location.search);
-    if (query.get("tipo") === "nfse") setSelected("nfse");
-    if (query.get("origem") === "emitidas") setNfeSource("emitidas");
-  }, []);
+    const timer = setTimeout(() => {
+      const query = new URLSearchParams(window.location.search);
+      if (query.get("tipo") === "nfse") setSelected("nfse");
+      if (query.get("origem") === "emitidas") setNfeSource("emitidas");
+      if (owner && query.get("origem") === "fluxo") setNfeSource("fluxo");
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [owner]);
   function choose(tab: "nfe" | "nfse") {
     setSelected(tab);
     const url = new URL(window.location.href);
     if (tab === "nfse") url.searchParams.set("tipo", "nfse"); else url.searchParams.delete("tipo");
     window.history.replaceState(null, "", url.pathname + url.search);
   }
-  function chooseSource(source: "recebidas" | "emitidas") {
+  function chooseSource(source: "recebidas" | "emitidas" | "fluxo") {
     setNfeSource(source);
     const url = new URL(window.location.href);
-    if (source === "emitidas") url.searchParams.set("origem", "emitidas"); else url.searchParams.delete("origem");
+    if (source !== "recebidas") url.searchParams.set("origem", source); else url.searchParams.delete("origem");
     window.history.replaceState(null, "", url.pathname + url.search);
   }
   return <>
@@ -33,9 +38,10 @@ export function XmlReceivedTabs() {
     {selected === "nfe" && <div className="xml-source-tabs" role="tablist" aria-label="Origem da NF-e">
       <button type="button" role="tab" aria-selected={nfeSource === "recebidas"} onClick={() => chooseSource("recebidas")}>Recebidas</button>
       <button type="button" role="tab" aria-selected={nfeSource === "emitidas"} onClick={() => chooseSource("emitidas")}>Emitidas</button>
+      {owner && <button type="button" role="tab" aria-selected={nfeSource === "fluxo"} onClick={() => chooseSource("fluxo")}>Fluxo de entrada · teste</button>}
     </div>}
     <div role="tabpanel" id={`xml-panel-${selected}`} aria-labelledby={`xml-tab-${selected}`}>
-      {selected === "nfe" ? nfeSource === "recebidas" ? <XmlReceivedDashboard /> : <IssuedNfeDashboard /> : <NfseReceivedDashboard />}
+      {selected === "nfe" ? nfeSource === "recebidas" ? <XmlReceivedDashboard /> : nfeSource === "emitidas" ? <IssuedNfeDashboard /> : owner ? <XmlPurchaseFlow /> : <XmlReceivedDashboard /> : <NfseReceivedDashboard />}
     </div>
     <style jsx>{`.xml-type-tabs,.xml-source-tabs{max-width:1440px;margin:26px auto 0;padding:0 22px;display:flex;gap:8px}.xml-source-tabs{margin-top:14px}.xml-type-tabs button,.xml-source-tabs button{background:var(--card);color:var(--foreground);border:1px solid var(--border);border-radius:10px;padding:12px 24px;font-size:16px;font-weight:750;cursor:pointer}.xml-type-tabs button[aria-selected="true"],.xml-source-tabs button[aria-selected="true"]{background:#276b4b;color:#fff;border-color:#276b4b}.xml-type-tabs button:focus-visible,.xml-source-tabs button:focus-visible{outline:2px solid #276b4b;outline-offset:2px}@media(max-width:600px){.xml-type-tabs{margin-top:12px}}`}</style>
   </>;

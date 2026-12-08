@@ -7,5 +7,5 @@ export const dynamic = "force-dynamic";
 export default async function XmlReceivedPage() {
   const actor = await getXmlActor();
   if (!actor) redirect("/entrar");
-  return <XmlReceivedTabs />;
+  return <XmlReceivedTabs owner={actor.owner} />;
 }
