@@ -6,7 +6,7 @@ import { XML_FLOW_START } from "@/lib/xml-flow-period";
 
 type Order = { number: string; supplierName: string; supplierCnpj: string; approvalStatus: string; status: string; total: number | null;
   openValue?: number | null; issueDate?: string; checkedAt?: string; linkedBy?: string; lastCheckError?: string };
-type Link = Order & { orders?: Order[] };
+type Link = Order & { orders?: Order[]; observation?: string };
 type AvailableOrders = { orders: Order[]; page: number; totalPages: number; totalItems: number };
 type Row = { id: string; kind: "nfe" | "nfse"; branch: string; accessKey: string; supplierName: string | null; supplierCnpj: string | null;
   invoiceNumber: string | null; issueDate: string | null; amountCents: number | null; hasFullXml: number;
@@ -55,6 +55,7 @@ export function XmlPurchaseFlow({ role, owner = false }: { role: XmlFlowRole; ow
   const loadedQueryRef = useRef("");
   const [selected, setSelected] = useState<Row | null>(null);
   const [number, setNumber] = useState("");
+  const [observation, setObservation] = useState("");
   const [preview, setPreview] = useState<Order | null>(null);
   const [selectedOrders, setSelectedOrders] = useState<Order[]>([]);
   const [available, setAvailable] = useState<AvailableOrders | null>(null);
@@ -133,7 +134,7 @@ export function XmlPurchaseFlow({ role, owner = false }: { role: XmlFlowRole; ow
   const visibleRows = loadedQuery === queryString ? rows : [];
   const visibleHasMore = loadedQuery === queryString && hasMore;
 
-  function choose(row: Row) { const link = parse<Link>(row.purchase); setSelected(row); setSelectedOrders(ordersFromLink(link)); setNumber(""); setPreview(null); setAvailable(null); setRejectOpen(false); setRejectReason(""); setError(""); setMessage(""); setCopyNotice(""); }
+  function choose(row: Row) { const link = parse<Link>(row.purchase); setSelected(row); setSelectedOrders(ordersFromLink(link)); setNumber(""); setObservation(link?.observation ?? ""); setPreview(null); setAvailable(null); setRejectOpen(false); setRejectReason(""); setError(""); setMessage(""); setCopyNotice(""); }
   async function registerManifest() {
     if (!manifestRow || busy || !manifestConfirmed || Array.from(manifestReason.trim()).length < 15) return;
     setBusy(true); setError(""); setMessage("");
@@ -182,7 +183,7 @@ export function XmlPurchaseFlow({ role, owner = false }: { role: XmlFlowRole; ow
     setBusy(true); setError(""); setMessage("");
     try {
       const response = await fetch("/api/xml-recebidos/fluxo", { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: selected.id, number: chosenNumber ?? number, numbers: action === "link" ? selectedOrders.map((order) => order.number) : undefined, reason: action === "reject" ? rejectReason.trim() : undefined, action }) });
+        body: JSON.stringify({ id: selected.id, number: chosenNumber ?? number, numbers: action === "link" ? selectedOrders.map((order) => order.number) : undefined, observation: action === "link" ? observation.trim() : undefined, reason: action === "reject" ? rejectReason.trim() : undefined, action }) });
       const data = await response.json() as { order: Order | Link; error?: string };
       if (!response.ok) throw new Error(data.error ?? "Não foi possível consultar o pedido.");
       if (action === "preview") setPreview(data.order as Order);
@@ -226,7 +227,7 @@ export function XmlPurchaseFlow({ role, owner = false }: { role: XmlFlowRole; ow
         {visibleRows.map((row) => { const order = parse<Link>(row.purchase); const check = parse<Bookkeeping>(row.bookkeeping); const returned = parse<Refusal>(row.refusal); const manifestation = parse<NonRealized>(row.nonRealized);
           return <tr key={row.id} className={row.kind === "nfse" ? "xml-flow-row-nfse" : "xml-flow-row-nfe"} onClick={() => choose(row)}><td><button type="button" className="xml-flow-note-trigger" onClick={(event) => { event.stopPropagation(); choose(row); }} aria-label={`Abrir ${row.kind === "nfse" ? "NFS-e" : "NF-e"} ${row.invoiceNumber ?? "sem número"}`}><span className={`xml-flow-kind xml-flow-kind-${row.kind}`}>{row.kind === "nfse" ? "NFS-e" : "NF-e"}</span> <strong>{row.invoiceNumber ?? "—"}</strong><small>{row.branch} · {row.hasFullXml ? "XML completo" : "Resumo"}</small></button></td>
             <td>{row.supplierName ?? row.supplierCnpj ?? "Não identificado"}</td><td>{brazilDate(row.issueDate)}</td><td>{money(row.amountCents == null ? null : row.amountCents / 100)}</td>
-            <td>{order ? ordersFromLink(order).map((item) => item.number).join(", ") : "Não vinculado"}</td><td><span className={`xml-flow-badge xml-flow-signal approval-${order?.approvalStatus ?? "none"}`}>{order ? approval(order.approvalStatus) : "—"}</span></td>
+            <td>{order ? ordersFromLink(order).map((item) => item.number).join(", ") : "Não vinculado"}{order?.observation && <small className="xml-flow-observation-indicator">Com observações</small>}</td><td><span className={`xml-flow-badge xml-flow-signal approval-${order?.approvalStatus ?? "none"}`}>{order ? approval(order.approvalStatus) : "—"}</span></td>
             <td>{manifestation ? <span className="xml-flow-badge pending">Operação não realizada</span> : returned && !order ? <span className="xml-flow-badge pending">Devolvida pelo fiscal</span> : check?.status === "booked" ? <span className="xml-flow-badge done">Escriturada{check.entryDate ? ` · ${brazilDate(check.entryDate)}` : ""}</span> : check?.status === "review" ? <span className="xml-flow-badge review">Conferir SF1</span> : check?.status === "unbooked" ? <span className="xml-flow-badge pending">Não escriturada</span> : <span className="xml-flow-badge approval-none">Aguardando conferência</span>}</td>
             <td>{manifestation ? <a className="xml-flow-open" href={`/api/central-de-notas/comprovante?id=${encodeURIComponent(row.id)}`} onClick={(event) => event.stopPropagation()}>Comprovante</a> : row.stage === "awaiting" && row.kind === "nfe" && (owner || role !== "fiscal") ? <button type="button" className="xml-flow-line-refuse" title="Recusar NF-e ao fornecedor" onClick={(event) => { event.stopPropagation(); setManifestRow(row); setManifestReason(""); setManifestConfirmed(false); setError(""); }}><span aria-hidden="true">×</span> Recusar NF-e</button> : null}</td></tr>; })}
         {!loading && loadedQuery === queryString && !visibleRows.length && <tr><td colSpan={8} className="xml-flow-empty">Nenhuma nota nesta etapa para os filtros escolhidos.</td></tr>}
@@ -243,6 +244,7 @@ export function XmlPurchaseFlow({ role, owner = false }: { role: XmlFlowRole; ow
       <div className="xml-flow-key xml-flow-copy-row"><strong>Chave:</strong> <code>{selected.accessKey}</code><button type="button" className="xml-flow-copy-button" onClick={() => void copyValue(selected.accessKey, "Chave")}>Copiar chave</button></div>
       {copyNotice && <p className="xml-flow-copy-notice" role="status" aria-live="polite">{copyNotice}</p>}
       {linked && <p className="xml-flow-linked"><strong>{ordersFromLink(linked).length} pedido(s) vinculado(s): {ordersFromLink(linked).map((order) => order.number).join(", ")}</strong> · <span className={`xml-flow-badge xml-flow-signal approval-${linked.approvalStatus}`}>{approval(linked.approvalStatus)}</span> · conferidos {checkedTime(linked.checkedAt)}</p>}
+      {linked?.observation && <div className="xml-flow-observation" role="note"><strong>Observações para o fiscal</strong><p>{linked.observation}</p><small>Informadas por {linked.linkedBy} ao vincular os pedidos.</small></div>}
       {nonRealized && <div className="xml-flow-refusal-alert" role="status"><strong>Operação não realizada · protocolo {nonRealized.protocol}</strong><p>{nonRealized.justification}</p><small>Registrada {checkedTime(nonRealized.at)}{nonRealized.registeredBy ? ` por ${nonRealized.registeredBy}` : ""}. Esta NF-e não pode ser enviada ao fiscal por esta Central.</small><p><a href={`/api/central-de-notas/comprovante?id=${encodeURIComponent(selected.id)}`}>Baixar comprovante em PDF</a></p></div>}
       {selected.stage === "awaiting" && refusal && <div className="xml-flow-refusal-alert" role="alert"><strong>Devolvida pelo fiscal · {checkedTime(refusal.rejectedAt)}</strong><p>{refusal.reason}</p><small>Registrada por {refusal.rejectedBy}. Revise a justificativa antes de vincular novos pedidos.</small></div>}
       {booked?.checkedAt && <p className="xml-flow-check-time">SF1 conferida {checkedTime(booked.checkedAt)}</p>}
@@ -272,6 +274,7 @@ export function XmlPurchaseFlow({ role, owner = false }: { role: XmlFlowRole; ow
           : <p>Nenhum pedido selecionado.</p>}
         <div className="xml-flow-balance"><span>Valor da nota <strong>{money(invoiceCents == null ? null : invoiceCents / 100)}</strong></span><span>Saldo dos pedidos <strong>{money(selectedBalance == null ? null : selectedBalance / 100)}</strong></span>
           <span className={canLink ? "xml-flow-enough" : "xml-flow-short"}>{selectedBalance != null && invoiceCents != null ? (canLink ? "Saldo suficiente" : `Faltam ${money(Math.max(0, invoiceCents - selectedBalance) / 100)}`) : "Saldo a conferir"}</span></div>
+        <label className="xml-flow-observation-input" htmlFor="xml-flow-observation"><strong>Observações para o fiscal <span>(opcional)</span></strong><textarea id="xml-flow-observation" value={observation} onChange={(event) => setObservation(event.target.value)} maxLength={1000} rows={3} placeholder="Informe algo que ajude o fiscal a conferir esta nota" /><small>{observation.length}/1.000 caracteres</small></label>
         <p>Ao confirmar, os saldos e a aprovação são conferidos novamente no Protheus. Pedidos em aprovação são aceitos.</p>
         <button type="button" className="xml-flow-confirm" disabled={busy || !canLink} onClick={() => void act("link")}>Vincular e enviar ao fiscal</button>
       </section>}
@@ -354,6 +357,13 @@ export function XmlPurchaseFlow({ role, owner = false }: { role: XmlFlowRole; ow
       .xml-flow-selection{border:1px solid var(--border);border-radius:10px;padding:13px;margin-top:12px;background:var(--background)}
       .xml-flow-selection h4{font-size:16px;margin:0 0 8px}
       .xml-flow-selection p{margin:9px 0;color:var(--muted-foreground);font-size:13px}
+      .xml-flow-observation-input{display:flex;flex-direction:column;gap:6px;margin-top:14px;font-size:14px}
+      .xml-flow-observation-input strong span{font-weight:500;color:var(--muted-foreground)}
+      .xml-flow-observation-input textarea{width:100%;resize:vertical;min-height:82px;padding:10px;border:1px solid var(--border);border-radius:7px;background:var(--card);color:var(--foreground);font:inherit;line-height:1.4}
+      .xml-flow-observation-input small{align-self:flex-end;color:var(--muted-foreground);font-size:12px}
+      .xml-flow-observation{margin:10px 0;padding:12px 14px;border:1px solid var(--border);border-left:4px solid #2a7653;border-radius:8px;background:var(--background)}
+      .xml-flow-observation strong{font-size:14px}.xml-flow-observation p{margin:7px 0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5}.xml-flow-observation small{color:var(--muted-foreground);font-size:12px}
+      .xml-flow-observation-indicator{color:#21724d!important;font-weight:750}
       .xml-flow-selected-list{display:grid;gap:5px}
       .xml-flow-selected-row{display:grid;grid-template-columns:1fr 1fr 1fr auto;align-items:center;gap:8px;padding:6px 8px;background:var(--card);border:1px solid var(--border);border-radius:7px;font-size:13px}
       .xml-flow-selected-row button,.xml-flow-remove{border:1px solid var(--border);background:var(--card);color:var(--foreground);border-radius:7px;padding:7px 9px;font-weight:700;cursor:pointer}

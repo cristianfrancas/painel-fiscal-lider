@@ -116,12 +116,17 @@ export async function POST(request: Request): Promise<Response> {
   if (request.headers.get("origin") !== new URL(request.url).origin) return Response.json({ error: "Origem não permitida." }, { status: 403 });
   if (!request.headers.get("content-type")?.includes("application/json")) return new Response(null, { status: 415 });
   if (!env.DB) return Response.json({ error: "Banco de dados indisponível." }, { status: 503 });
-  const body = await request.json().catch(() => null) as { id?: unknown; number?: unknown; numbers?: unknown; reason?: unknown; action?: unknown; page?: unknown } | null;
+  const body = await request.json().catch(() => null) as { id?: unknown; number?: unknown; numbers?: unknown; reason?: unknown; observation?: unknown; action?: unknown; page?: unknown } | null;
   const id = body?.id;
   const action = body?.action;
   if (typeof id !== "string" || !validId(id) || !["preview", "link", "refresh", "reject", "list"].includes(String(action))) {
     return Response.json({ error: "Pedido ou nota inválidos." }, { status: 400 });
   }
+  if (action === "link" && body?.observation !== undefined && typeof body.observation !== "string")
+    return Response.json({ error: "Observação inválida." }, { status: 400 });
+  const observation = action === "link" && typeof body?.observation === "string" ? body.observation.trim() : "";
+  if (observation.length > 1000 || /[\u0000-\u0008\u000B\u000C\u000E-\u001F]/u.test(observation))
+    return Response.json({ error: "A observação deve ter no máximo 1.000 caracteres válidos." }, { status: 400 });
   const nfse = isNfse(id);
   const invoice = await env.DB.prepare(`SELECT id, branch, supplier_cnpj AS supplierCnpj, access_key AS accessKey, amount_cents AS amountCents, canceled
     FROM ${nfse ? "received_nfse_documents" : "received_xml_invoices"} WHERE id = ?
@@ -199,6 +204,7 @@ export async function POST(request: Request): Promise<Response> {
     }
     const link = makePurchaseLink(orders, actor.username, previous);
     if (action === "link") {
+      if (observation) link.observation = observation;
       if (!nfse) {
         const [manifested, manifestLock] = await Promise.all([
           env.DB.prepare("SELECT value FROM site_state WHERE key = ?").bind(`xml_nao_realizada:${id}`).first(),

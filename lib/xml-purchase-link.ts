@@ -13,6 +13,7 @@ export type XmlPurchaseLink = {
   linkedAt: string;
   checkedAt: string;
   lastCheckError?: string;
+  observation?: string;
 };
 
 export function linkedOrders(link: XmlPurchaseLink | null): PurchaseOrder[] {
@@ -40,5 +41,6 @@ export function makePurchaseLink(orders: PurchaseOrder[], actor: string, previou
   return { number: first.number, supplierName: first.supplierName, supplierCnpj: first.supplierCnpj,
     approvalStatus: aggregateApproval(orders), status: first.status, total: first.total,
     openValue: first.openValue, orders, linkedBy: previous?.linkedBy ?? actor,
-    linkedAt: previous?.linkedAt ?? now, checkedAt: now };
+    linkedAt: previous?.linkedAt ?? now, checkedAt: now,
+    ...(previous?.observation ? { observation: previous.observation } : {}) };
 }
