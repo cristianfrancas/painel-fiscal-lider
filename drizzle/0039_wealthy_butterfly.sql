@@ -1,0 +1,1 @@
+ALTER TABLE `manual_faturas` ADD `observation` text DEFAULT '' NOT NULL;

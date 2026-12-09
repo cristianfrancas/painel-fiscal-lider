@@ -4,6 +4,7 @@ import { canSeeFlowInvoice, protectedSuppliers } from "@/lib/xml-flow-privacy";
 import { fetchPurchaseOrders, listAvailablePurchaseOrders, supplierMatches } from "@/lib/xml-purchase-orders";
 import { balanceCents, linkedOrders, makePurchaseLink, type XmlPurchaseLink } from "@/lib/xml-purchase-link";
 import { XML_FLOW_START } from "@/lib/xml-flow-period";
+import { manualFaturaRecord, readManualFatura, validFaturaId } from "@/lib/manual-faturas";
 
 export const dynamic = "force-dynamic";
 
@@ -19,6 +20,16 @@ export async function GET(request: Request): Promise<Response> {
   const detailId = query.get("id");
   const stageSql = "CASE WHEN nr.value IS NOT NULL THEN 'rejected' WHEN json_extract(b.value, '$.status') = 'booked' THEN 'completed' WHEN p.value IS NOT NULL THEN 'fiscal' ELSE 'awaiting' END";
   if (detailId !== null) {
+    if (validFaturaId(detailId)) {
+      try {
+        const fatura = await readManualFatura(detailId, actor);
+        return fatura ? Response.json({ record: manualFaturaRecord(fatura) }, { headers: { "Cache-Control": "no-store" } })
+          : Response.json({ error: "Documento não encontrado." }, { status: 404 });
+      } catch (error) {
+        console.error("Falha ao consultar fatura na Central:", error);
+        return Response.json({ error: "Consulta temporariamente indisponível. Tente novamente." }, { status: 503 });
+      }
+    }
     if (!validId(detailId)) return Response.json({ error: "Documento inválido." }, { status: 400 });
     const nfse = isNfse(detailId);
     try {
@@ -55,7 +66,7 @@ export async function GET(request: Request): Promise<Response> {
   if ((branch && !/^01\d{2}$/.test(branch)) || !["", "awaiting", "fiscal", "completed", "rejected"].includes(stage) || search.length > 80 ||
     (fromDate && !/^\d{4}-\d{2}-\d{2}$/.test(fromDate)) || (toDate && !/^\d{4}-\d{2}-\d{2}$/.test(toDate)) ||
     (fromDate && toDate && fromDate > toDate) || !["", "full", "summary"].includes(xmlType) ||
-    !["", "nfe", "nfse"].includes(documentType) ||
+    !["", "nfe", "nfse", "fatura"].includes(documentType) ||
     !["", "L", "B", "R", "unknown"].includes(approvalFilter)) {
     return Response.json({ error: "Filtros inválidos." }, { status: 400 });
   }
@@ -76,8 +87,8 @@ export async function GET(request: Request): Promise<Response> {
   if (documentType) { where.push("i.kind = ?"); binds.push(documentType); }
   if (fromDate) { where.push("i.issueDate >= ?"); binds.push(fromDate); }
   if (toDate) { where.push("i.issueDate <= ?"); binds.push(toDate); }
-  if (xmlType === "full") where.push("i.hasFullXml = 1");
-  if (xmlType === "summary") where.push("i.hasFullXml = 0 AND i.hasSummary = 1");
+  if (xmlType === "full") where.push("i.kind <> 'fatura' AND i.hasFullXml = 1");
+  if (xmlType === "summary") where.push("i.kind <> 'fatura' AND i.hasFullXml = 0 AND i.hasSummary = 1");
   if (approvalFilter === "unknown") where.push("p.value IS NOT NULL AND COALESCE(json_extract(p.value, '$.approvalStatus'), 'unknown') NOT IN ('L', 'B', 'R')");
   else if (approvalFilter) { where.push("json_extract(p.value, '$.approvalStatus') = ?"); binds.push(approvalFilter); }
   if (search) { where.push("(i.supplierName LIKE ? OR i.supplierCnpj LIKE ? OR i.invoiceNumber LIKE ? OR i.accessKey LIKE ? OR json_extract(p.value, '$.number') LIKE ? OR EXISTS (SELECT 1 FROM json_each(p.value, '$.orders') AS linked_order WHERE json_extract(linked_order.value, '$.number') LIKE ?))");
@@ -87,22 +98,32 @@ export async function GET(request: Request): Promise<Response> {
     SELECT id, branch, access_key AS accessKey, supplier_name AS supplierName, supplier_cnpj AS supplierCnpj,
       recipient_cnpj AS recipientCnpj, invoice_number AS invoiceNumber, issue_date AS issueDate,
       amount_cents AS amountCents, has_full_xml AS hasFullXml, has_summary AS hasSummary,
-      first_seen_at AS firstSeenAt, canceled, 'nfe' AS kind, substr(access_key, 7, 8) AS issuerBase
+      first_seen_at AS firstSeenAt, canceled, 'nfe' AS kind, substr(access_key, 7, 8) AS issuerBase,
+      NULL AS dueDate, NULL AS fileName
     FROM received_xml_invoices
     UNION ALL
     SELECT id, branch, access_key AS accessKey, supplier_name AS supplierName, supplier_cnpj AS supplierCnpj,
       recipient_cnpj AS recipientCnpj, invoice_number AS invoiceNumber, issue_date AS issueDate,
       amount_cents AS amountCents, 1 AS hasFullXml, 0 AS hasSummary,
-      first_seen_at AS firstSeenAt, canceled, 'nfse' AS kind, COALESCE(substr(supplier_cnpj, 1, 8), '') AS issuerBase
+      first_seen_at AS firstSeenAt, canceled, 'nfse' AS kind, COALESCE(substr(supplier_cnpj, 1, 8), '') AS issuerBase,
+      NULL AS dueDate, NULL AS fileName
     FROM received_nfse_documents
+    UNION ALL
+    SELECT id, branch, '' AS accessKey, supplier_name AS supplierName, supplier_cnpj AS supplierCnpj,
+      '' AS recipientCnpj, invoice_number AS invoiceNumber, issue_date AS issueDate,
+      amount_cents AS amountCents, 0 AS hasFullXml, 1 AS hasSummary,
+      created_at AS firstSeenAt, 0 AS canceled, 'fatura' AS kind, substr(supplier_cnpj, 1, 8) AS issuerBase,
+      due_date AS dueDate, attachment_name AS fileName
+    FROM manual_faturas
   ) AS i LEFT JOIN site_state AS p ON p.key = 'xml_purchase:' || i.id
-    LEFT JOIN site_state AS b ON b.key = CASE WHEN i.kind = 'nfse' THEN 'nfse_sf1:' ELSE 'xml_sf1:' END || i.id
+    LEFT JOIN site_state AS b ON b.key = CASE WHEN i.kind = 'nfse' THEN 'nfse_sf1:' WHEN i.kind = 'fatura' THEN 'fatura_sf1:' ELSE 'xml_sf1:' END || i.id
     LEFT JOIN site_state AS r ON r.key = 'xml_purchase_refusal:' || i.id
     LEFT JOIN site_state AS nr ON nr.key = 'xml_nao_realizada:' || i.id
     WHERE ${where.join(" AND ")}`;
   try {
     const records = await env.DB.prepare(`SELECT i.id, i.branch, i.kind, i.accessKey, i.supplierName, i.supplierCnpj,
-        i.invoiceNumber, i.issueDate, i.amountCents, i.hasFullXml, p.value AS purchase, b.value AS bookkeeping, r.value AS refusal, nr.value AS nonRealized,
+        i.invoiceNumber, i.issueDate, i.dueDate, i.fileName, i.amountCents, i.hasFullXml,
+        p.value AS purchase, b.value AS bookkeeping, r.value AS refusal, nr.value AS nonRealized,
         ${stageSql} AS stage ${from} ORDER BY COALESCE(i.issueDate, i.firstSeenAt) DESC, i.id DESC LIMIT 51 OFFSET ?`)
       .bind(...binds, (page - 1) * 50).all();
     return Response.json({ records: records.results.slice(0, 50), hasMore: records.results.length > 50, page },

@@ -267,6 +267,20 @@
       "when": 1796341520164,
       "tag": "0037_flowery_the_order",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "6",
+      "when": 1796824450697,
+      "tag": "0038_fast_squadron_sinister",
+      "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "6",
+      "when": 1796824504781,
+      "tag": "0039_wealthy_butterfly",
+      "breakpoints": true
     }
   ]
 }

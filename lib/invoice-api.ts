@@ -95,6 +95,27 @@ export async function findSf1HeadersByNumber(base: string, branch: string, invoi
   return result.data.filter((row) => !row.deleted);
 }
 
+/** Faturas podem ter número alfanumérico; a SF1 aceita esse formato na rota de consulta individual. */
+export async function findSf1FaturaByNumber(base: string, branch: string, invoice: string,
+  credentials: FiscalBookCredentials, fetcher: typeof fetch = fetch): Promise<Sf1Header[]> {
+  if (!/^[A-Za-z0-9._/-]{1,20}$/.test(invoice)) throw new Error("Número da fatura inválido.");
+  const url = invoiceBase(base, "sf1", branch);
+  url.pathname += `/${encodeURIComponent(invoice)}`;
+  url.searchParams.set("DELETED", "N");
+  const result = await readResponse(url, credentials, fetcher) as InvoiceResponse<Sf1Header> | null;
+  if (result === null) return [];
+  const normalized = (value: string) => /^\d+$/.test(value.trim()) ? normalizeNumber(value.trim()) : value.trim().toUpperCase();
+  if (result.apiVersion !== "1.0.0" || !Array.isArray(result.data) || result.data.length > 20 ||
+    result.data.some((row) => !row || row.branch !== branch || typeof row.invoice !== "string" ||
+      normalized(row.invoice) !== normalized(invoice) || typeof row.supplierTaxId !== "string" ||
+      typeof row.totalValue !== "number" || !Number.isFinite(row.totalValue) ||
+      typeof row.deleted !== "boolean" || typeof row.classified !== "boolean" ||
+      typeof row.entryDate !== "string")) {
+    throw new Error(`Resposta SF1 inválida para a fatura ${invoice} da filial ${branch}.`);
+  }
+  return result.data.filter((row) => !row.deleted);
+}
+
 export async function listSf1HeadersPage(base: string, branch: string, from: string, to: string, page: number,
   credentials: FiscalBookCredentials, fetcher: typeof fetch = fetch): Promise<{ records: Sf1Header[]; totalPages: number; totalItems: number }> {
   if (!/^20\d{2}-\d{2}-\d{2}$/.test(from) || !/^20\d{2}-\d{2}-\d{2}$/.test(to) || from > to ||

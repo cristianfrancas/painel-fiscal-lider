@@ -435,6 +435,29 @@ export const receivedXmlCursors = sqliteTable("received_xml_cursors", {
   lastError: text("last_error"),
 });
 
+export const manualFaturas = sqliteTable("manual_faturas", {
+  id: text("id").primaryKey(),
+  branch: text("branch").notNull(),
+  supplierCnpj: text("supplier_cnpj").notNull(),
+  supplierName: text("supplier_name").notNull(),
+  invoiceNumber: text("invoice_number").notNull(),
+  normalizedNumber: text("normalized_number").notNull(),
+  issueDate: text("issue_date").notNull(),
+  dueDate: text("due_date").notNull(),
+  amountCents: integer("amount_cents").notNull(),
+  observation: text("observation").notNull().default(""),
+  attachmentKey: text("attachment_key").notNull(),
+  attachmentName: text("attachment_name").notNull(),
+  attachmentType: text("attachment_type").notNull(),
+  attachmentSize: integer("attachment_size").notNull(),
+  createdAt: text("created_at").notNull(),
+  createdBy: text("created_by").notNull(),
+}, (table) => [
+  index("idx_manual_faturas_branch_date").on(table.branch, table.issueDate),
+  index("idx_manual_faturas_supplier").on(table.supplierCnpj),
+  uniqueIndex("uniq_manual_faturas_identity").on(table.branch, table.supplierCnpj, table.normalizedNumber, table.issueDate),
+]);
+
 export const receivedXmlSyncRuns = sqliteTable("received_xml_sync_runs", {
   id: text("id").primaryKey(),
   branch: text("branch").notNull(),

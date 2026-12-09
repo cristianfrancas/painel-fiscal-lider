@@ -3,6 +3,7 @@ import { listSf1HeadersPage, type Sf1Header } from "@/lib/invoice-api";
 import { getStoredSftCredentials } from "@/lib/sft-api-credentials";
 import { getTransferConfig } from "@/lib/transfer-store";
 import { compareXmlWithSf1, type ComparisonRow, type ReceivedXmlNote } from "@/lib/xml-sf1-comparison";
+import { refreshFaturaBookkeeping } from "@/lib/fatura-bookkeeping";
 
 type BookkeepingStatus = "booked" | "unbooked" | "review";
 type MonthResult = { month: string; compared: number; booked: number; unbooked: number; review: number };
@@ -28,6 +29,15 @@ export async function refreshXmlBookkeeping(branch: string): Promise<{
   const checkedAt = new Date().toISOString();
   const months: MonthResult[] = [];
   const errors: { month: string; message: string }[] = [];
+  try {
+    const faturas = await refreshFaturaBookkeeping(branch);
+    if (faturas.errors) errors.push({ month: "faturas",
+      message: `${faturas.errors} fatura(s) não puderam ser conferidas na SF1 nesta execução.` });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Falha na conferência de faturas.";
+    console.error(`Conferência de faturas/SF1 ${branch}:`, error);
+    errors.push({ month: "faturas", message });
+  }
   for (const { month } of monthRows.results) {
     try {
       const from = `${month}-01`;

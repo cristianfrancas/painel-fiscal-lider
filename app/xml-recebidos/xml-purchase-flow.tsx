@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { BRANCH_NAMES, type XmlFlowRole } from "@/lib/portal-access";
 import { XML_FLOW_START } from "@/lib/xml-flow-period";
 
@@ -8,9 +8,10 @@ type Order = { number: string; supplierName: string; supplierCnpj: string; appro
   openValue?: number | null; issueDate?: string; checkedAt?: string; linkedBy?: string; lastCheckError?: string };
 type Link = Order & { orders?: Order[]; observation?: string };
 type AvailableOrders = { orders: Order[]; page: number; totalPages: number; totalItems: number };
-type Row = { id: string; kind: "nfe" | "nfse"; branch: string; accessKey: string; supplierName: string | null; supplierCnpj: string | null;
-  invoiceNumber: string | null; issueDate: string | null; amountCents: number | null; hasFullXml: number;
+type Row = { id: string; kind: "nfe" | "nfse" | "fatura"; branch: string; accessKey: string; supplierName: string | null; supplierCnpj: string | null;
+  invoiceNumber: string | null; issueDate: string | null; dueDate?: string | null; fileName?: string | null; amountCents: number | null; hasFullXml: number;
   purchase: string | null; bookkeeping: string | null; refusal: string | null; nonRealized: string | null; stage: "awaiting" | "fiscal" | "completed" | "rejected" };
+type FaturaSupplier = { name: string; cnpj: string; code?: string; store?: string };
 type Bookkeeping = { status?: string; entryDate?: string; checkedAt?: string; detail?: string };
 type Refusal = { reason: string; rejectedBy: string; rejectedAt: string; orderNumbers: string[] };
 type NonRealized = { protocol: string; at: string; justification: string; registeredBy?: string };
@@ -45,8 +46,17 @@ const selectable = (order: Order) => (order.status === "OPEN" || order.status ==
 const exactBalanceMatch = (order: Order, invoiceCents: number | null | undefined) =>
   invoiceCents != null && invoiceCents > 0 && selectable(order) && Number.isFinite(order.openValue) &&
   Math.round(order.openValue! * 100) === invoiceCents;
+function currencyCents(input: string): number | null {
+  const raw = input.trim().replace(/\s/g, "");
+  const decimal = /^\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?$/.test(raw) ? raw.replace(/\./g, "").replace(",", ".")
+    : /^\d+(?:[.,]\d{1,2})?$/.test(raw) ? raw.replace(",", ".") : null;
+  if (decimal === null) return null;
+  const [whole, fraction = ""] = decimal.split(".");
+  const cents = Number(whole) * 100 + Number(fraction.padEnd(2, "0"));
+  return Number.isSafeInteger(cents) && cents > 0 ? cents : null;
+}
 
-export function XmlPurchaseFlow({ role, owner = false }: { role: XmlFlowRole; owner?: boolean }) {
+export function XmlPurchaseFlow({ role, owner = false, allowedBranches = null }: { role: XmlFlowRole; owner?: boolean; allowedBranches?: string[] | null }) {
   const [stage, setStage] = useState<Row["stage"]>(role === "fiscal" ? "fiscal" : "awaiting");
   const [branch, setBranch] = useState("");
   const [search, setSearch] = useState("");
@@ -78,8 +88,23 @@ export function XmlPurchaseFlow({ role, owner = false }: { role: XmlFlowRole; ow
   const [manifestRow, setManifestRow] = useState<Row | null>(null);
   const [manifestReason, setManifestReason] = useState("");
   const [manifestConfirmed, setManifestConfirmed] = useState(false);
+  const [faturaOpen, setFaturaOpen] = useState(false);
+  const [faturaBranch, setFaturaBranch] = useState("");
+  const [faturaCnpj, setFaturaCnpj] = useState("");
+  const [faturaNumber, setFaturaNumber] = useState("");
+  const [faturaAmount, setFaturaAmount] = useState("");
+  const [faturaIssueDate, setFaturaIssueDate] = useState("");
+  const [faturaDueDate, setFaturaDueDate] = useState("");
+  const [faturaFile, setFaturaFile] = useState<File | null>(null);
+  const [faturaObservation, setFaturaObservation] = useState("");
+  const [faturaSupplier, setFaturaSupplier] = useState<FaturaSupplier | null>(null);
+  const [faturaSupplierBusy, setFaturaSupplierBusy] = useState(false);
+  const [faturaSupplierError, setFaturaSupplierError] = useState("");
+  const [faturaBusy, setFaturaBusy] = useState(false);
+  const [faturaError, setFaturaError] = useState("");
   const [lastLoaded, setLastLoaded] = useState("");
   const [syncError, setSyncError] = useState(false);
+  const branchOptions = useMemo(() => Object.keys(BRANCH_NAMES).filter((code) => allowedBranches === null || allowedBranches.includes(code)), [allowedBranches]);
   const selectedId = selected?.id;
   const requestRef = useRef<{ key: string; controller: AbortController } | null>(null);
   const requestTokenRef = useRef(0);
@@ -139,10 +164,73 @@ export function XmlPurchaseFlow({ role, owner = false }: { role: XmlFlowRole; ow
     }, 60_000);
     return () => { canceled = true; clearInterval(timer); };
   }, [selectedId]);
+  useEffect(() => {
+    if (!faturaOpen || !faturaBranch || faturaCnpj.length !== 14) {
+      setFaturaSupplierBusy(false);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setFaturaSupplierBusy(true);
+      setFaturaSupplierError("");
+      try {
+        const query = new URLSearchParams({ branch: faturaBranch, cnpj: faturaCnpj });
+        const response = await fetch(`/api/central-de-notas/faturas/supplier?${query}`, { cache: "no-store", signal: controller.signal });
+        const data = await response.json() as { supplier?: FaturaSupplier; error?: string };
+        if (!response.ok || !data.supplier) throw new Error(data.error ?? "Fornecedor não encontrado nesta filial.");
+        if (data.supplier.cnpj.replace(/\D/g, "") !== faturaCnpj) throw new Error("A API retornou outro fornecedor. Confira o CNPJ.");
+        setFaturaSupplier(data.supplier);
+      } catch (cause) {
+        if (controller.signal.aborted) return;
+        setFaturaSupplier(null);
+        setFaturaSupplierError(cause instanceof Error ? cause.message : "Falha na consulta ao fornecedor.");
+      } finally { if (!controller.signal.aborted) setFaturaSupplierBusy(false); }
+    }, 350);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [faturaOpen, faturaBranch, faturaCnpj]);
   const visibleRows = loadedQuery === queryString ? rows : [];
   const visibleHasMore = loadedQuery === queryString && hasMore;
 
   function choose(row: Row) { const link = parse<Link>(row.purchase); setSelected(row); setSelectedOrders(ordersFromLink(link)); setNumber(""); setObservation(link?.observation ?? ""); setPreview(null); setAvailable(null); setRejectOpen(false); setRejectReason(""); setError(""); setMessage(""); setCopyNotice(""); }
+  function openFatura() {
+    setFaturaBranch(branchOptions.includes(branch) ? branch : branchOptions.length === 1 ? branchOptions[0] : "");
+    setFaturaCnpj(""); setFaturaNumber(""); setFaturaAmount(""); setFaturaIssueDate(""); setFaturaDueDate("");
+    setFaturaFile(null); setFaturaObservation(""); setFaturaSupplier(null); setFaturaSupplierError(""); setFaturaError("");
+    setFaturaOpen(true);
+  }
+  async function createFatura(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (faturaBusy) return;
+    const amountCents = currencyCents(faturaAmount);
+    const supplierMatchesInput = faturaSupplier?.cnpj.replace(/\D/g, "") === faturaCnpj;
+    if (!faturaBranch || !branchOptions.includes(faturaBranch) || !supplierMatchesInput || !/^[A-Za-z0-9._/-]{1,20}$/.test(faturaNumber.trim()) || !amountCents ||
+      !faturaIssueDate || !faturaDueDate || !faturaFile) {
+      setFaturaError("Preencha filial, número, fornecedor confirmado, valor, datas e anexo da fatura."); return;
+    }
+    if (faturaDueDate < faturaIssueDate) { setFaturaError("O vencimento deve ser igual ou posterior à emissão."); return; }
+    if (!['application/pdf', 'image/jpeg', 'image/png', 'image/webp'].includes(faturaFile.type) || faturaFile.size > 10 * 1024 * 1024) {
+      setFaturaError("Anexe um PDF, JPG, PNG ou WebP de até 10 MB."); return;
+    }
+    setFaturaBusy(true); setFaturaError("");
+    try {
+      const body = new FormData();
+      body.set("branch", faturaBranch); body.set("cnpj", faturaCnpj); body.set("invoiceNumber", faturaNumber.trim());
+      body.set("amountCents", String(amountCents)); body.set("issueDate", faturaIssueDate); body.set("dueDate", faturaDueDate);
+      body.set("observation", faturaObservation.trim()); body.set("file", faturaFile);
+      const response = await fetch("/api/central-de-notas/faturas", { method: "POST", body });
+      const data = await response.json() as { fatura?: { id?: string }; error?: string };
+      if (!response.ok || !data.fatura?.id) throw new Error(data.error ?? "Não foi possível cadastrar a fatura.");
+      let record: Row | undefined;
+      const detail = await fetch(`/api/xml-recebidos/fluxo?id=${encodeURIComponent(data.fatura.id)}`, { cache: "no-store" });
+      if (detail.ok) record = (await detail.json() as { record?: Row }).record;
+      setFaturaOpen(false); setStage("awaiting"); setPage(1); setDocumentType("fatura"); setBranch(faturaBranch);
+      setSearch(""); setSubmitted(""); setDateFrom(""); setDateTo(""); setXmlType("");
+      if (record) { choose(record); setObservation(faturaObservation.trim()); }
+      setMessage(role === "fiscal" && !owner ? "Fatura cadastrada. Ela aguarda o vínculo do pedido pelo setor responsável." :
+        "Fatura cadastrada. Confira e vincule os pedidos para enviar ao fiscal.");
+    } catch (cause) { setFaturaError(cause instanceof Error ? cause.message : "Falha ao cadastrar a fatura."); }
+    finally { setFaturaBusy(false); }
+  }
   async function registerManifest() {
     if (!manifestRow || busy || !manifestConfirmed || Array.from(manifestReason.trim()).length < 15) return;
     setBusy(true); setError(""); setMessage("");
@@ -177,7 +265,7 @@ export function XmlPurchaseFlow({ role, owner = false }: { role: XmlFlowRole; ow
     if (!selected || busy) return;
     setBusy(true); setError(""); setPreview(null);
     try {
-      const response = await fetch("/api/xml-recebidos/fluxo", { method: "POST", headers: { "Content-Type": "application/json" },
+      const response = await fetch(selected.kind === "fatura" ? "/api/central-de-notas/faturas/pedidos" : "/api/xml-recebidos/fluxo", { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id: selected.id, action: "list", page }) });
       const data = await response.json() as AvailableOrders & { error?: string };
       if (!response.ok) throw new Error(data.error ?? "Não foi possível buscar os pedidos.");
@@ -190,13 +278,13 @@ export function XmlPurchaseFlow({ role, owner = false }: { role: XmlFlowRole; ow
     if (chosenNumber) setNumber(chosenNumber);
     setBusy(true); setError(""); setMessage("");
     try {
-      const response = await fetch("/api/xml-recebidos/fluxo", { method: "POST", headers: { "Content-Type": "application/json" },
+      const response = await fetch(selected.kind === "fatura" ? "/api/central-de-notas/faturas/pedidos" : "/api/xml-recebidos/fluxo", { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id: selected.id, number: chosenNumber ?? number, numbers: action === "link" ? selectedOrders.map((order) => order.number) : undefined, observation: action === "link" ? observation.trim() : undefined, reason: action === "reject" ? rejectReason.trim() : undefined, action }) });
       const data = await response.json() as { order: Order | Link; error?: string };
       if (!response.ok) throw new Error(data.error ?? "Não foi possível consultar o pedido.");
       if (action === "preview") setPreview(data.order as Order);
       else if (action === "refresh") { setSelected((current) => current ? { ...current, purchase: JSON.stringify(data.order) } : current); setSelectedOrders(ordersFromLink(data.order as Link)); setMessage("Pedidos conferidos no Protheus."); await load(false, true); }
-      else { setPreview(null); setSelected(null); setRejectOpen(false); setRejectReason(""); setMessage(action === "reject" ? "Recusa registrada. A nota voltou para Aguardando pedido com a justificativa em destaque." : "Pedidos vinculados. A nota está aguardando escrituração."); await load(false, true); }
+      else { setPreview(null); setSelected(null); setRejectOpen(false); setRejectReason(""); setMessage(action === "reject" ? `Recusa registrada. A ${selected.kind === "fatura" ? "fatura" : "nota"} voltou para Aguardando pedido com a justificativa em destaque.` : `Pedidos vinculados. A ${selected.kind === "fatura" ? "fatura" : "nota"} está aguardando escrituração.`); await load(false, true); }
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Falha na operação."); }
     finally { setBusy(false); }
   }
@@ -213,44 +301,65 @@ export function XmlPurchaseFlow({ role, owner = false }: { role: XmlFlowRole; ow
   const nonRealized = selected ? parse<NonRealized>(selected.nonRealized) : null;
   const selectedSeries = selected?.kind === "nfe" ? nfeSeries(selected.accessKey) : null;
   const supplierCnpj = selected?.supplierCnpj || (selected?.kind === "nfe" ? selected.accessKey.slice(6, 20) : null);
+  const documentLabel = selected?.kind === "fatura" ? "fatura" : "nota";
   return <div className="xml-flow">
-    <header className="xml-flow-hero"><div><span className="xml-flow-kicker">CENTRAL DE NOTAS</span><h2>Notas recebidas</h2>
-      <p>Acompanhe a nota desde o vínculo com o pedido até a escrituração no Protheus.</p></div>
-      <div className="xml-flow-info"><strong>Desde 15/11/2026</strong><span>Emissão de NF-e e NFS-e</span></div></header>
+    <header className="xml-flow-hero"><div><span className="xml-flow-kicker">CENTRAL DE NOTAS</span><h2>Documentos recebidos</h2>
+      <p>Acompanhe NF-e, NFS-e e faturas desde o vínculo com o pedido até o lançamento no Protheus.</p></div>
+      <div className="xml-flow-info"><strong>Desde 15/11/2026</strong><span>NF-e, NFS-e e faturas</span></div></header>
     <div className="xml-flow-stages" role="tablist" aria-label="Etapas do fluxo">{(["awaiting", "fiscal", "completed", "rejected"] as const).map((item) =>
       <button type="button" key={item} role="tab" aria-selected={stage === item} onClick={() => { setStage(item); setPage(1); }}><strong>{stageLabel[item]}</strong><small>{item === "awaiting" ? "Vincular pedido" : item === "fiscal" ? "Com o fiscal" : item === "completed" ? "Escrituradas" : "Manifestadas na SEFAZ"}</small></button>)}</div>
     <form className="xml-flow-filters" onSubmit={(event) => { event.preventDefault(); setSubmitted(search.trim()); setPage(1); }}>
-      <div className="xml-flow-filter-heading"><h3>Filtrar notas</h3><span>Somente emissões desde 15/11/2026</span></div>
-      <label>Documento<select value={documentType} onChange={(event) => { setDocumentType(event.target.value); setPage(1); }}><option value="">NF-e e NFS-e</option><option value="nfe">NF-e</option><option value="nfse">NFS-e</option></select></label>
+      <div className="xml-flow-filter-heading"><h3>Filtrar documentos</h3><span>Somente emissões desde 15/11/2026</span></div>
+      <label>Documento<select value={documentType} onChange={(event) => { setDocumentType(event.target.value); if (event.target.value === "fatura") setXmlType(""); setPage(1); }}><option value="">Todos os documentos</option><option value="nfe">NF-e</option><option value="nfse">NFS-e</option><option value="fatura">Fatura</option></select></label>
       <label>Filial<select value={branch} onChange={(event) => { setBranch(event.target.value); setPage(1); }}><option value="">Todas</option>{Object.keys(BRANCH_NAMES).map((code) => <option key={code} value={code}>{branchLabel(code)}</option>)}</select></label>
-      <label>Buscar NF, chave, fornecedor ou pedido<input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Digite para localizar" maxLength={80} /></label>
+      <label>Buscar documento, chave, fornecedor ou pedido<input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Digite para localizar" maxLength={80} /></label>
       <label>Emissão de<input type="date" value={dateFrom} min={XML_FLOW_START} max={dateTo || undefined} onChange={(event) => { setDateFrom(event.target.value); setPage(1); }} /></label>
       <label>Emissão até<input type="date" value={dateTo} min={dateFrom || XML_FLOW_START} onChange={(event) => { setDateTo(event.target.value); setPage(1); }} /></label>
-      <label>XML<select value={xmlType} onChange={(event) => { setXmlType(event.target.value); setPage(1); }}><option value="">Todos</option><option value="full">Completo</option><option value="summary">Somente resumo</option></select></label>
+      {documentType !== "fatura" && <label>XML<select value={xmlType} onChange={(event) => { setXmlType(event.target.value); setPage(1); }}><option value="">Todos</option><option value="full">Completo</option><option value="summary">Somente resumo</option></select></label>}
       {(stage === "fiscal" || stage === "completed") && <label>Aprovação<select value={approvalFilter} onChange={(event) => { setApprovalFilter(event.target.value); setPage(1); }}><option value="">Todas</option><option value="L">Aprovado</option><option value="B">Em aprovação</option><option value="R">Reprovado</option><option value="unknown">Não informada</option></select></label>}
-      <div className="xml-flow-filter-actions"><button type="submit">Pesquisar</button><button type="button" className="xml-flow-clear" onClick={() => { setBranch(""); setSearch(""); setSubmitted(""); setDateFrom(""); setDateTo(""); setXmlType(""); setDocumentType(""); setApprovalFilter(""); setPage(1); }}>Limpar</button></div></form>
+      <div className="xml-flow-filter-actions"><button type="submit">Pesquisar</button><button type="button" className="xml-flow-clear" onClick={() => { setBranch(""); setSearch(""); setSubmitted(""); setDateFrom(""); setDateTo(""); setXmlType(""); setDocumentType(""); setApprovalFilter(""); setPage(1); }}>Limpar</button>{stage === "awaiting" && <button type="button" className="xml-flow-insert-fatura" disabled={!branchOptions.length} onClick={openFatura}>Inserir fatura</button>}</div></form>
     {message && <p className="xml-flow-success" role="status">{message} {successProofId && <a href={`/api/central-de-notas/comprovante?id=${encodeURIComponent(successProofId)}`}>Baixar comprovante em PDF</a>}</p>}
     {error && <p className="xml-flow-error" role="alert">{error} <button type="button" onClick={() => void load()}>Tentar novamente</button></p>}
     <section className="xml-flow-panel"><div className="xml-flow-panel-head"><h3>{stageLabel[stage]}</h3><span>{loadedQuery !== queryString ? "Carregando esta fila" : `${visibleRows.length} nesta página${visibleHasMore ? " · há mais notas" : ""}`} · {syncError ? "Atualização temporariamente indisponível" : `Tela atualizada ${checkedTime(lastLoaded)}`}</span></div>
       <div className="xml-flow-overflow"><table><thead><tr><th>Documento / filial</th><th>Fornecedor</th><th>Emissão</th><th>Valor</th><th>Pedido de compra</th><th>Aprovação</th><th>Situação</th><th>Ação</th></tr></thead><tbody>
         {visibleRows.map((row) => { const order = parse<Link>(row.purchase); const check = parse<Bookkeeping>(row.bookkeeping); const returned = parse<Refusal>(row.refusal); const manifestation = parse<NonRealized>(row.nonRealized);
-          return <tr key={row.id} className={row.kind === "nfse" ? "xml-flow-row-nfse" : "xml-flow-row-nfe"} onClick={() => choose(row)}><td><button type="button" className="xml-flow-note-trigger" onClick={(event) => { event.stopPropagation(); choose(row); }} aria-label={`Abrir ${row.kind === "nfse" ? "NFS-e" : "NF-e"} ${row.invoiceNumber ?? "sem número"}`}><span className={`xml-flow-kind xml-flow-kind-${row.kind}`}>{row.kind === "nfse" ? "NFS-e" : "NF-e"}</span> <strong>{row.invoiceNumber ?? "—"}</strong><small>{branchLabel(row.branch)} · {row.hasFullXml ? "XML completo" : "Resumo"}</small></button></td>
+          return <tr key={row.id} className={`xml-flow-row-${row.kind}`} onClick={() => choose(row)}><td><button type="button" className="xml-flow-note-trigger" onClick={(event) => { event.stopPropagation(); choose(row); }} aria-label={`Abrir ${row.kind === "fatura" ? "fatura" : row.kind === "nfse" ? "NFS-e" : "NF-e"} ${row.invoiceNumber ?? "sem número"}`}><span className={`xml-flow-kind xml-flow-kind-${row.kind}`}>{row.kind === "fatura" ? "Fatura" : row.kind === "nfse" ? "NFS-e" : "NF-e"}</span> <strong>{row.invoiceNumber ?? "—"}</strong><small>{branchLabel(row.branch)} · {row.kind === "fatura" ? "Fatura anexada" : row.hasFullXml ? "XML completo" : "Resumo"}</small></button></td>
             <td>{row.supplierName ?? row.supplierCnpj ?? "Não identificado"}</td><td>{brazilDate(row.issueDate)}</td><td>{money(row.amountCents == null ? null : row.amountCents / 100)}</td>
             <td>{order ? ordersFromLink(order).map((item) => item.number).join(", ") : "Não vinculado"}{order?.observation && <small className="xml-flow-observation-indicator">Com observações</small>}</td><td><span className={`xml-flow-badge xml-flow-signal approval-${order?.approvalStatus ?? "none"}`}>{order ? approval(order.approvalStatus) : "—"}</span></td>
             <td>{manifestation ? <span className="xml-flow-badge pending">Operação não realizada</span> : returned && !order ? <span className="xml-flow-badge pending">Devolvida pelo fiscal</span> : check?.status === "booked" ? <span className="xml-flow-badge done">Escriturada{check.entryDate ? ` · ${brazilDate(check.entryDate)}` : ""}</span> : check?.status === "review" ? <span className="xml-flow-badge review">Conferir SF1</span> : check?.status === "unbooked" ? <span className="xml-flow-badge pending">Não escriturada</span> : <span className="xml-flow-badge approval-none">Aguardando conferência</span>}</td>
             <td>{manifestation ? <a className="xml-flow-open" href={`/api/central-de-notas/comprovante?id=${encodeURIComponent(row.id)}`} onClick={(event) => event.stopPropagation()}>Comprovante</a> : row.stage === "awaiting" && row.kind === "nfe" && (owner || role !== "fiscal") ? <button type="button" className="xml-flow-line-refuse" title="Recusar NF-e ao fornecedor" onClick={(event) => { event.stopPropagation(); setManifestRow(row); setManifestReason(""); setManifestConfirmed(false); setError(""); }}><span aria-hidden="true">×</span> Recusar NF-e</button> : null}</td></tr>; })}
-        {!loading && loadedQuery === queryString && !visibleRows.length && <tr><td colSpan={8} className="xml-flow-empty">Nenhuma nota nesta etapa para os filtros escolhidos.</td></tr>}
-      </tbody></table></div>{loading && <p className="xml-flow-loading">Consultando notas…</p>}
+        {!loading && loadedQuery === queryString && !visibleRows.length && <tr><td colSpan={8} className="xml-flow-empty">Nenhum documento nesta etapa para os filtros escolhidos.</td></tr>}
+      </tbody></table></div>{loading && <p className="xml-flow-loading">Consultando documentos…</p>}
       <div className="xml-flow-pages"><button type="button" disabled={page <= 1} onClick={() => setPage(page - 1)}>Anterior</button><span>Página {page}</span><button type="button" disabled={!visibleHasMore} onClick={() => setPage(page + 1)}>Próxima</button></div>
     </section>
+    {faturaOpen && <div className="xml-flow-overlay" role="presentation"><div className="xml-flow-dialog xml-flow-fatura-dialog" role="dialog" aria-modal="true" aria-labelledby="xml-flow-fatura-title">
+      <div className="xml-flow-dialog-head"><div><span className="xml-flow-kind xml-flow-kind-fatura">Fatura</span><h3 id="xml-flow-fatura-title">Inserir fatura</h3><p>Cadastre o documento e anexe a fatura para acompanhar o lançamento.</p></div><button type="button" disabled={faturaBusy} onClick={() => setFaturaOpen(false)}>Fechar</button></div>
+      <form className="xml-flow-fatura-form" onSubmit={(event) => void createFatura(event)}>
+        <div className="xml-flow-fatura-grid">
+          <label>Filial <span aria-hidden="true">*</span><select required value={faturaBranch} onChange={(event) => { setFaturaBranch(event.target.value); setFaturaSupplier(null); setFaturaSupplierError(""); }}><option value="">Selecione a filial</option>{branchOptions.map((code) => <option key={code} value={code}>{branchLabel(code)}</option>)}</select></label>
+          <label>Número da fatura <span aria-hidden="true">*</span><input required value={faturaNumber} onChange={(event) => setFaturaNumber(event.target.value)} maxLength={20} pattern="[A-Za-z0-9._/\-]{1,20}" placeholder="Ex.: FAT-001234" autoComplete="off" /></label>
+          <label className="xml-flow-fatura-cnpj">CNPJ do fornecedor <span aria-hidden="true">*</span><input required inputMode="numeric" value={faturaCnpj} onChange={(event) => { setFaturaCnpj(event.target.value.replace(/\D/g, "").slice(0, 14)); setFaturaSupplier(null); setFaturaSupplierError(""); }} minLength={14} maxLength={14} placeholder="Digite os 14 números" autoComplete="off" />
+            {faturaSupplierBusy ? <small role="status">Consultando fornecedor no Protheus…</small> : faturaSupplier ? <small className="xml-flow-fatura-found" role="status">Fornecedor encontrado: <strong>{faturaSupplier.name}</strong></small> : faturaSupplierError ? <small className="xml-flow-fatura-not-found" role="alert">{faturaSupplierError}</small> : <small>O fornecedor será identificado automaticamente pelo CNPJ e filial.</small>}
+          </label>
+          <label>Valor da fatura (R$) <span aria-hidden="true">*</span><input required inputMode="decimal" value={faturaAmount} onChange={(event) => setFaturaAmount(event.target.value)} placeholder="Ex.: 1.250,00" autoComplete="off" /></label>
+          <label>Emissão <span aria-hidden="true">*</span><input required type="date" min={XML_FLOW_START} value={faturaIssueDate} max={faturaDueDate || undefined} onChange={(event) => setFaturaIssueDate(event.target.value)} /></label>
+          <label>Vencimento <span aria-hidden="true">*</span><input required type="date" min={faturaIssueDate || XML_FLOW_START} value={faturaDueDate} onChange={(event) => setFaturaDueDate(event.target.value)} /></label>
+          <label className="xml-flow-fatura-full">Anexo da fatura <span aria-hidden="true">*</span><input required type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp" onChange={(event) => setFaturaFile(event.target.files?.[0] ?? null)} /><small>PDF ou imagem (JPG, PNG ou WebP), até 10 MB.</small></label>
+          <label className="xml-flow-fatura-full">Observações <small>(opcional)</small><textarea value={faturaObservation} onChange={(event) => setFaturaObservation(event.target.value)} maxLength={1000} rows={3} placeholder="Informações úteis para o vínculo do pedido e o fiscal" /></label>
+        </div>
+        {faturaError && <p className="xml-flow-error" role="alert">{faturaError}</p>}
+        <div className="xml-flow-fatura-actions"><button type="button" disabled={faturaBusy} onClick={() => setFaturaOpen(false)}>Cancelar</button><button type="submit" disabled={faturaBusy || !faturaSupplier || faturaSupplierBusy || faturaSupplier.cnpj.replace(/\D/g, "") !== faturaCnpj}>{faturaBusy ? "Cadastrando fatura…" : role === "fiscal" && !owner ? "Cadastrar fatura" : "Cadastrar e escolher pedidos"}</button></div>
+        <p className="xml-flow-fatura-help">{role === "fiscal" && !owner ? "A fatura ficará em Aguardando pedido para o setor responsável vinculá-la." : "Após o cadastro, selecione os pedidos disponíveis. A fatura permanece em Aguardando pedido até o envio ao fiscal."}</p>
+      </form>
+    </div></div>}
     {selected && <div className="xml-flow-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setSelected(null); }}><div className="xml-flow-dialog" role="dialog" aria-modal="true" aria-label="Vínculo do pedido de compra">
-      <div className="xml-flow-dialog-head"><div><span className={`xml-flow-kind xml-flow-kind-${selected.kind}`}>{selected.kind === "nfse" ? "NFS-e" : "NF-e"}</span><h3>Nota {selected.invoiceNumber}{selectedSeries !== null ? ` · Série ${selectedSeries}` : ""}</h3><p>Filial {branchLabel(selected.branch)} · Emissão {brazilDate(selected.issueDate)}</p></div><button type="button" onClick={() => setSelected(null)}>Fechar</button></div>
+      <div className="xml-flow-dialog-head"><div><span className={`xml-flow-kind xml-flow-kind-${selected.kind}`}>{selected.kind === "fatura" ? "Fatura" : selected.kind === "nfse" ? "NFS-e" : "NF-e"}</span><h3>{selected.kind === "fatura" ? "Fatura" : "Nota"} {selected.invoiceNumber}{selectedSeries !== null ? ` · Série ${selectedSeries}` : ""}</h3><p>Filial {branchLabel(selected.branch)} · Emissão {brazilDate(selected.issueDate)}{selected.kind === "fatura" && selected.dueDate ? ` · Vencimento ${brazilDate(selected.dueDate)}` : ""}</p></div><button type="button" onClick={() => setSelected(null)}>Fechar</button></div>
       <div className="xml-flow-invoice-summary">
         <div><span>Fornecedor</span><strong>{selected.supplierName ?? "Não identificado"}</strong><div className="xml-flow-copy-row"><small><b>CNPJ:</b> {supplierCnpj ?? "Não informado"}</small>{supplierCnpj && <button type="button" className="xml-flow-copy-button" onClick={() => void copyValue(supplierCnpj, "CNPJ")}>Copiar CNPJ</button>}</div></div>
-        <div><span>Valor da nota</span><strong>{money(selected.amountCents == null ? null : selected.amountCents / 100)}</strong></div>
-        <div><span>Escrituração</span><strong>{booked?.status === "booked" ? "Escriturada" : booked?.status === "review" ? "Conferir na SF1" : booked?.status === "unbooked" ? "Não escriturada" : "Aguardando conferência"}</strong>{booked?.entryDate && <small>Entrada {brazilDate(booked.entryDate)}</small>}</div>
+        <div><span>Valor da {selected.kind === "fatura" ? "fatura" : "nota"}</span><strong>{money(selected.amountCents == null ? null : selected.amountCents / 100)}</strong></div>
+        <div><span>{selected.kind === "fatura" ? "Lançamento" : "Escrituração"}</span><strong>{booked?.status === "booked" ? "Escriturada" : booked?.status === "review" ? "Conferir na SF1" : booked?.status === "unbooked" ? "Não escriturada" : "Aguardando conferência"}</strong>{booked?.entryDate && <small>Entrada {brazilDate(booked.entryDate)}</small>}</div>
       </div>
-      <div className="xml-flow-key xml-flow-copy-row"><strong>Chave:</strong> <code>{selected.accessKey}</code><button type="button" className="xml-flow-copy-button" onClick={() => void copyValue(selected.accessKey, "Chave")}>Copiar chave</button></div>
+      {selected.kind !== "fatura" && <div className="xml-flow-key xml-flow-copy-row"><strong>Chave:</strong> <code>{selected.accessKey}</code><button type="button" className="xml-flow-copy-button" onClick={() => void copyValue(selected.accessKey, "Chave")}>Copiar chave</button></div>}
       {copyNotice && <p className="xml-flow-copy-notice" role="status" aria-live="polite">{copyNotice}</p>}
       {linked && <p className="xml-flow-linked"><strong>{ordersFromLink(linked).length} pedido(s) vinculado(s): {ordersFromLink(linked).map((order) => order.number).join(", ")}</strong> · <span className={`xml-flow-badge xml-flow-signal approval-${linked.approvalStatus}`}>{approval(linked.approvalStatus)}</span> · conferidos {checkedTime(linked.checkedAt)}</p>}
       {linked?.observation && <div className="xml-flow-observation" role="note"><strong>Observações para o fiscal</strong><p>{linked.observation}</p><small>Informadas por {linked.linkedBy} ao vincular os pedidos.</small></div>}
@@ -258,38 +367,38 @@ export function XmlPurchaseFlow({ role, owner = false }: { role: XmlFlowRole; ow
       {selected.stage === "awaiting" && refusal && <div className="xml-flow-refusal-alert" role="alert"><strong>Devolvida pelo fiscal · {checkedTime(refusal.rejectedAt)}</strong><p>{refusal.reason}</p><small>Registrada por {refusal.rejectedBy}. Revise a justificativa antes de vincular novos pedidos.</small></div>}
       {booked?.checkedAt && <p className="xml-flow-check-time">SF1 conferida {checkedTime(booked.checkedAt)}</p>}
       {linked?.lastCheckError && <p className="xml-flow-error">Última consulta do pedido: {linked.lastCheckError}</p>}
-      <div className="xml-flow-docs">{selected.hasFullXml === 1 && <><a href={`${selected.kind === "nfse" ? "/api/xml-recebidos/nfse/download" : "/api/xml-recebidos/download"}?id=${encodeURIComponent(selected.id)}`} target="_blank" rel="noreferrer">Baixar XML</a><a href={`${selected.kind === "nfse" ? "/api/xml-recebidos/nfse/danfse" : "/api/xml-recebidos/danfe"}?id=${encodeURIComponent(selected.id)}`} target="_blank" rel="noreferrer">Visualizar {selected.kind === "nfse" ? "DANFSE" : "DANFE"}</a></>}</div>
-      {selected.stage === "awaiting" && (owner || role !== "fiscal") && <section className="xml-flow-order-search"><h4>Vincular pedidos de compra</h4><p>Escolha um ou mais pedidos da mesma filial e fornecedor. A soma dos saldos deve cobrir o valor da nota.</p>
+      <div className="xml-flow-docs">{selected.kind === "fatura" ? <a href={`/api/central-de-notas/faturas/anexo?id=${encodeURIComponent(selected.id)}`} target="_blank" rel="noreferrer">Abrir fatura anexada{selected.fileName ? ` · ${selected.fileName}` : ""}</a> : selected.hasFullXml === 1 && <><a href={`${selected.kind === "nfse" ? "/api/xml-recebidos/nfse/download" : "/api/xml-recebidos/download"}?id=${encodeURIComponent(selected.id)}`} target="_blank" rel="noreferrer">Baixar XML</a><a href={`${selected.kind === "nfse" ? "/api/xml-recebidos/nfse/danfse" : "/api/xml-recebidos/danfe"}?id=${encodeURIComponent(selected.id)}`} target="_blank" rel="noreferrer">Visualizar {selected.kind === "nfse" ? "DANFSE" : "DANFE"}</a></>}</div>
+      {selected.stage === "awaiting" && (owner || role !== "fiscal") && <section className="xml-flow-order-search"><h4>Vincular pedidos de compra</h4><p>Escolha um ou mais pedidos da mesma filial e fornecedor. A soma dos saldos deve cobrir o valor {selected.kind === "fatura" ? "da fatura" : "da nota"}.</p>
       <label className="xml-flow-order-label">Número do pedido de compra<input value={number} onChange={(event) => { setNumber(event.target.value.replace(/\D/g, "")); setPreview(null); }} maxLength={12} placeholder="Ex.: 001234" /></label>
       <div className="xml-flow-actions"><button type="button" disabled={busy || !number} onClick={() => void act("preview")}>Consultar pedido</button><button type="button" disabled={busy} onClick={() => void searchAvailable()}>Buscar pedidos disponíveis</button></div>
       </section>}
-      {selected.stage === "fiscal" && <section className="xml-flow-fiscal"><h4>Consulta do fiscal</h4><p>Os pedidos desta nota são somente para leitura. Confira o saldo no Protheus antes de escriturar.</p>
+      {selected.stage === "fiscal" && <section className="xml-flow-fiscal"><h4>Consulta do fiscal</h4><p>Os pedidos deste documento são somente para leitura. Confira o saldo no Protheus antes de escriturar.</p>
         {linked && <div className="xml-flow-fiscal-orders">{ordersFromLink(linked).map((order) => <div key={order.number}><strong>Pedido {order.number}</strong><span>Saldo na última conferência: {money(order.openValue)}</span><span className={`xml-flow-badge xml-flow-signal approval-${order.approvalStatus}`}>{approval(order.approvalStatus)}</span></div>)}</div>}
         <button type="button" className="xml-flow-view-orders" disabled={busy} onClick={() => void searchAvailable()}>Listar pedidos de compra disponíveis</button>
       </section>}
-      {available && selected.stage !== "completed" && <section className="xml-flow-available"><div className="xml-flow-available-head"><div><h4>Pedidos disponíveis</h4><p>Fornecedor da nota · filial {branchLabel(selected.branch)} · pedidos abertos ou parciais{selected.stage === "fiscal" ? " · somente consulta" : ""}</p><p>O destaque compara o saldo disponível com o valor da nota, não o total original do pedido.</p></div><strong>{available.orders.length} carregado(s)</strong></div>
-        {matchingAvailableCount > 0 && <div className="xml-flow-match-notice" role="status"><strong>{matchingAvailableCount === 1 ? "1 pedido com saldo igual ao valor da nota" : `${matchingAvailableCount} pedidos com saldo igual ao valor da nota`}</strong><span>Sugestão por valor entre os pedidos carregados. Confira os itens e a aprovação antes de prosseguir.</span></div>}
+      {available && selected.stage !== "completed" && <section className="xml-flow-available"><div className="xml-flow-available-head"><div><h4>Pedidos disponíveis</h4><p>Fornecedor da {documentLabel} · filial {branchLabel(selected.branch)} · pedidos abertos ou parciais{selected.stage === "fiscal" ? " · somente consulta" : ""}</p><p>O destaque compara o saldo disponível com o valor da {documentLabel}, não o total original do pedido.</p></div><strong>{available.orders.length} carregado(s)</strong></div>
+        {matchingAvailableCount > 0 && <div className="xml-flow-match-notice" role="status"><strong>{matchingAvailableCount === 1 ? `1 pedido com saldo igual ao valor da ${documentLabel}` : `${matchingAvailableCount} pedidos com saldo igual ao valor da ${documentLabel}`}</strong><span>Sugestão por valor entre os pedidos carregados. Confira os itens e a aprovação antes de prosseguir.</span></div>}
         {available.orders.length ? <div className="xml-flow-available-list"><table className={`xml-flow-order-table ${selected.stage === "fiscal" ? "xml-flow-fiscal-table" : ""}`}><colgroup>{selected.stage === "awaiting" ? <><col className="xml-flow-col-number" /><col className="xml-flow-col-date" /><col className="xml-flow-col-status" /><col className="xml-flow-col-total" /><col className="xml-flow-col-balance" /><col className="xml-flow-col-approval" /><col className="xml-flow-col-action" /></> : <><col style={{ width: "50%" }} /><col style={{ width: "50%" }} /></>}</colgroup><thead><tr><th scope="col">Pedido</th>{selected.stage === "awaiting" && <><th scope="col">Emissão</th><th scope="col">Situação</th><th scope="col">Valor total</th></>}<th scope="col">Saldo disponível</th>{selected.stage === "awaiting" && <><th scope="col">Aprovação</th><th scope="col">Ação</th></>}</tr></thead><tbody>{displayedAvailableOrders.map((order) => <tr key={order.number} className={exactBalanceMatch(order, invoiceCents) ? "xml-flow-order-match" : undefined}>
-          <td><strong>{order.number}</strong>{exactBalanceMatch(order, invoiceCents) && <small className="xml-flow-match-badge">Saldo igual à nota</small>}</td>{selected.stage === "awaiting" && <><td>{brazilDate(order.issueDate)}</td><td>{order.status === "PARTIAL" ? "Parcial" : "Em aberto"}</td><td>{money(order.total)}</td></>}<td>{money(order.openValue)}</td>
+          <td><strong>{order.number}</strong>{exactBalanceMatch(order, invoiceCents) && <small className="xml-flow-match-badge">Saldo igual à {documentLabel}</small>}</td>{selected.stage === "awaiting" && <><td>{brazilDate(order.issueDate)}</td><td>{order.status === "PARTIAL" ? "Parcial" : "Em aberto"}</td><td>{money(order.total)}</td></>}<td>{money(order.openValue)}</td>
           {selected.stage === "awaiting" && <td><span className={`xml-flow-badge xml-flow-signal approval-${order.approvalStatus}`}>{approval(order.approvalStatus)}</span></td>}
           {selected.stage === "awaiting" && <td><button type="button" className="xml-flow-select-order" disabled={busy || !selectable(order) || selectedOrders.some((item) => Number(item.number) === Number(order.number)) || selectedOrders.length >= 10} onClick={() => addOrder(order)} aria-label={`Adicionar pedido ${order.number}`}>{selectedOrders.some((item) => Number(item.number) === Number(order.number)) ? "Adicionado" : "Adicionar"}</button></td>}
         </tr>)}</tbody></table></div> : <p className="xml-flow-no-orders" role="status">Nenhum pedido disponível encontrado para este fornecedor nesta filial.</p>}
         {available.page < available.totalPages && available.page < 100 && <button type="button" disabled={busy} onClick={() => void searchAvailable(available.page + 1)}>Mostrar mais pedidos</button>}
       </section>}
-      {selected.stage === "awaiting" && (owner || role !== "fiscal") && preview && <div className="xml-flow-preview"><h4>Pedido {preview.number}</h4><p>{preview.supplierName} · Emissão {brazilDate(preview.issueDate)} · Saldo {money(preview.openValue)}</p>{exactBalanceMatch(preview, invoiceCents) && <p className="xml-flow-preview-match">Saldo igual ao valor da nota · confira os itens antes de vincular.</p>}<span className={`xml-flow-badge xml-flow-signal approval-${preview.approvalStatus}`}>{approval(preview.approvalStatus)}</span>{" "}
+      {selected.stage === "awaiting" && (owner || role !== "fiscal") && preview && <div className="xml-flow-preview"><h4>Pedido {preview.number}</h4><p>{preview.supplierName} · Emissão {brazilDate(preview.issueDate)} · Saldo {money(preview.openValue)}</p>{exactBalanceMatch(preview, invoiceCents) && <p className="xml-flow-preview-match">Saldo igual ao valor da {documentLabel} · confira os itens antes de vincular.</p>}<span className={`xml-flow-badge xml-flow-signal approval-${preview.approvalStatus}`}>{approval(preview.approvalStatus)}</span>{" "}
         <button type="button" disabled={busy || !selectable(preview) || selectedOrders.length >= 10 || selectedOrders.some((item) => Number(item.number) === Number(preview.number))} onClick={() => addOrder(preview)}>Adicionar pedido</button></div>}
       {selected.stage === "awaiting" && (owner || role !== "fiscal") && <section className="xml-flow-selection"><h4>Pedidos selecionados</h4>
         {selectedOrders.length ? <div className="xml-flow-selected-list">{selectedOrders.map((order) => <div key={order.number} className="xml-flow-selected-row"><strong>{order.number}</strong><span>Saldo {money(order.openValue)}</span><span className={`xml-flow-badge xml-flow-signal approval-${order.approvalStatus}`}>{approval(order.approvalStatus)}</span><button type="button" disabled={busy} onClick={() => setSelectedOrders((current) => current.filter((item) => item.number !== order.number))}>Retirar</button></div>)}</div>
           : <p>Nenhum pedido selecionado.</p>}
-        <div className="xml-flow-balance"><span>Valor da nota <strong>{money(invoiceCents == null ? null : invoiceCents / 100)}</strong></span><span>Saldo dos pedidos <strong>{money(selectedBalance == null ? null : selectedBalance / 100)}</strong></span>
+        <div className="xml-flow-balance"><span>Valor da {documentLabel} <strong>{money(invoiceCents == null ? null : invoiceCents / 100)}</strong></span><span>Saldo dos pedidos <strong>{money(selectedBalance == null ? null : selectedBalance / 100)}</strong></span>
           <span className={canLink ? "xml-flow-enough" : "xml-flow-short"}>{selectedBalance != null && invoiceCents != null ? (canLink ? "Saldo suficiente" : `Faltam ${money(Math.max(0, invoiceCents - selectedBalance) / 100)}`) : "Saldo a conferir"}</span></div>
-        <label className="xml-flow-observation-input" htmlFor="xml-flow-observation"><strong>Observações para o fiscal <span>(opcional)</span></strong><textarea id="xml-flow-observation" value={observation} onChange={(event) => setObservation(event.target.value)} maxLength={1000} rows={3} placeholder="Informe algo que ajude o fiscal a conferir esta nota" /><small>{observation.length}/1.000 caracteres</small></label>
+        <label className="xml-flow-observation-input" htmlFor="xml-flow-observation"><strong>Observações para o fiscal <span>(opcional)</span></strong><textarea id="xml-flow-observation" value={observation} onChange={(event) => setObservation(event.target.value)} maxLength={1000} rows={3} placeholder={`Informe algo que ajude o fiscal a conferir esta ${documentLabel}`} /><small>{observation.length}/1.000 caracteres</small></label>
         <p>Ao confirmar, os saldos e a aprovação são conferidos novamente no Protheus. Pedidos em aprovação são aceitos.</p>
         <button type="button" className="xml-flow-confirm" disabled={busy || !canLink} onClick={() => void act("link")}>Vincular e enviar ao fiscal</button>
       </section>}
       {selected.stage === "fiscal" && linked && (owner || role === "fiscal") && <section className="xml-flow-refuse"><button type="button" className="xml-flow-reject-button" disabled={busy} onClick={() => setRejectOpen(true)}>Recusar escrituração</button>
         {rejectOpen && <div className="xml-flow-reject-form"><label htmlFor="xml-flow-reason">Justificativa obrigatória da recusa</label><textarea id="xml-flow-reason" value={rejectReason} onChange={(event) => setRejectReason(event.target.value)} maxLength={500} rows={3} placeholder="Descreva o que precisa ser corrigido antes de enviar novamente ao fiscal" />
-          <p>A nota e a justificativa voltarão para Aguardando pedido. O vínculo atual será desfeito.</p><div><button type="button" className="xml-flow-reject-button" disabled={busy || rejectReason.trim().length < 5} onClick={() => void act("reject")}>Confirmar recusa</button><button type="button" disabled={busy} onClick={() => { setRejectOpen(false); setRejectReason(""); }}>Cancelar</button></div></div>}
+          <p>A {documentLabel} e a justificativa voltarão para Aguardando pedido. O vínculo atual será desfeito.</p><div><button type="button" className="xml-flow-reject-button" disabled={busy || rejectReason.trim().length < 5} onClick={() => void act("reject")}>Confirmar recusa</button><button type="button" disabled={busy} onClick={() => { setRejectOpen(false); setRejectReason(""); }}>Cancelar</button></div></div>}
       </section>}
       {error && <p className="xml-flow-error" role="alert">{error}</p>}</div></div>}
     {manifestRow && <div className="xml-flow-overlay" role="presentation"><div className="xml-flow-dialog xml-flow-manifest-dialog" role="dialog" aria-modal="true" aria-label="Registrar operação não realizada">
@@ -457,6 +566,28 @@ export function XmlPurchaseFlow({ role, owner = false }: { role: XmlFlowRole; ow
       .xml-flow-order-table tbody tr.xml-flow-order-match:hover td{background:color-mix(in srgb,#268557 17%,var(--card))}
       .xml-flow-order-table .xml-flow-match-badge{display:block;width:max-content;max-width:100%;margin-top:5px;padding:3px 7px;border-radius:5px;background:#d8efe1;color:#145c38;font-size:11px;font-weight:800;line-height:1.2}
       .xml-flow-preview .xml-flow-preview-match{margin:5px 0 10px;color:#14653e;font-weight:750}
+    `}</style>
+    <style jsx>{`
+      .xml-flow-row-fatura td:first-child{border-left-color:#d49b17!important}
+      .xml-flow-kind-fatura{background:#fff0bd;color:#704a00}
+      .xml-flow-filter-actions .xml-flow-insert-fatura{background:#d79b16;color:#241b08;white-space:nowrap}
+      .xml-flow-filter-actions .xml-flow-insert-fatura:hover:not(:disabled){background:#e9ae25}
+      .xml-flow-fatura-dialog{width:min(780px,100%)}
+      .xml-flow-fatura-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 16px}
+      .xml-flow-fatura-grid label{display:flex;flex-direction:column;gap:5px;min-width:0;font-size:13px;font-weight:750}
+      .xml-flow-fatura-grid label>span{color:#9a3e1b}
+      .xml-flow-fatura-grid input,.xml-flow-fatura-grid select,.xml-flow-fatura-grid textarea{width:100%;min-height:40px;padding:9px 10px;border:1px solid var(--border);border-radius:8px;background:var(--background);color:var(--foreground);font:inherit;font-weight:500}
+      .xml-flow-fatura-grid textarea{resize:vertical;line-height:1.45}
+      .xml-flow-fatura-grid small{font-size:12px;line-height:1.4;font-weight:500;color:var(--muted-foreground)}
+      .xml-flow-fatura-grid .xml-flow-fatura-found{color:#14693f;font-weight:700}
+      .xml-flow-fatura-grid .xml-flow-fatura-not-found{color:#a22929;font-weight:700}
+      .xml-flow-fatura-cnpj,.xml-flow-fatura-full{grid-column:1/-1}
+      .xml-flow-fatura-actions{display:flex;justify-content:flex-end;gap:9px;flex-wrap:wrap;margin-top:16px}
+      .xml-flow-fatura-actions button{padding:10px 14px;border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--foreground);font-weight:750;cursor:pointer}
+      .xml-flow-fatura-actions button[type=submit]{background:#246c48;color:#fff;border-color:#246c48}
+      .xml-flow-fatura-actions button:disabled{opacity:.55;cursor:default}
+      .xml-flow-fatura-help{margin:8px 0 0;color:var(--muted-foreground);font-size:12px;line-height:1.45}
+      @media(max-width:650px){.xml-flow-fatura-grid{grid-template-columns:1fr}.xml-flow-fatura-cnpj,.xml-flow-fatura-full{grid-column:1}.xml-flow-filter-actions{flex-wrap:wrap}}
     `}</style>
   </div>;
 }
