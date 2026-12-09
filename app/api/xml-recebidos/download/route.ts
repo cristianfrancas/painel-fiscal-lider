@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { zipSync, strToU8 } from "fflate";
-import { getXmlActor } from "@/lib/fiscal-access";
+import { getXmlActor, getXmlFlowActor } from "@/lib/fiscal-access";
+import { canAccessFlowDocument } from "@/lib/xml-flow-privacy";
 import { branchAllowed } from "@/lib/portal-access";
 
 export const dynamic = "force-dynamic";
@@ -23,7 +24,9 @@ function filename(file: StoredFile): string {
 }
 
 export async function GET(request: Request): Promise<Response> {
-  const actor = await getXmlActor();
+  const xmlActor = await getXmlActor();
+  const flowActor = await getXmlFlowActor();
+  const actor = xmlActor ?? flowActor;
   if (!actor) return new Response(null, { status: 403 });
   if (!env.DB || !env.BUCKET) return new Response(null, { status: 503 });
   const id = new URL(request.url).searchParams.get("id") ?? "";
@@ -32,7 +35,7 @@ export async function GET(request: Request): Promise<Response> {
   if (requestedKind && requestedKind !== "event") return new Response(null, { status: 400 });
   let file: StoredFile | undefined = (await filesFor([id]))[0];
   if (requestedKind === "event") file = await env.DB.prepare("SELECT invoice_id AS invoiceId, branch, access_key AS accessKey, kind, object_key AS objectKey, nsu FROM received_xml_files WHERE invoice_id = ? AND kind = 'event' ORDER BY nsu DESC LIMIT 1").bind(id).first<StoredFile>() ?? undefined;
-  if (!file || !branchAllowed(actor.portalAccess, file.branch)) return new Response(null, { status: 404 });
+  if (!file || !((xmlActor && branchAllowed(xmlActor.portalAccess, file.branch)) || (flowActor && await canAccessFlowDocument(flowActor, id)))) return new Response(null, { status: 404 });
   const object = await env.BUCKET.get(file.objectKey);
   if (!object) return new Response(null, { status: 404 });
   return new Response(object.body, { headers: { "Content-Type": "application/xml; charset=utf-8", "Content-Disposition": `attachment; filename="${filename(file)}"`, "Cache-Control": "no-store" } });

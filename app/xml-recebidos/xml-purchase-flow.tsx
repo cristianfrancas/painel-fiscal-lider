@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { XmlFlowRole } from "@/lib/portal-access";
 
 type Order = { number: string; supplierName: string; supplierCnpj: string; approvalStatus: string; status: string; total: number | null;
   openValue?: number | null; issueDate?: string; checkedAt?: string; linkedBy?: string; lastCheckError?: string };
@@ -32,8 +33,8 @@ const availableCents = (orders: Order[]): number | null => orders.some((order) =
   ? null : orders.reduce((sum, order) => sum + Math.round((order.openValue ?? 0) * 100), 0);
 const selectable = (order: Order) => (order.status === "OPEN" || order.status === "PARTIAL") && (order.approvalStatus === "L" || order.approvalStatus === "B") && order.openValue != null;
 
-export function XmlPurchaseFlow() {
-  const [stage, setStage] = useState<"awaiting" | "fiscal" | "completed">("awaiting");
+export function XmlPurchaseFlow({ role, owner = false }: { role: XmlFlowRole; owner?: boolean }) {
+  const [stage, setStage] = useState<"awaiting" | "fiscal" | "completed">(role === "fiscal" ? "fiscal" : "awaiting");
   const [branch, setBranch] = useState("");
   const [search, setSearch] = useState("");
   const [submitted, setSubmitted] = useState("");
@@ -173,7 +174,7 @@ export function XmlPurchaseFlow() {
   const refusal = selected ? parse<Refusal>(selected.refusal) : null;
   const supplierCnpj = selected?.supplierCnpj || (selected?.kind === "nfe" ? selected.accessKey.slice(6, 20) : null);
   return <div className="xml-flow">
-    <header className="xml-flow-hero"><div><span className="xml-flow-kicker">VERSÃO DE TESTE · ACESSO DO ADMINISTRADOR</span><h2>Fluxo de notas recebidas</h2>
+    <header className="xml-flow-hero"><div><span className="xml-flow-kicker">FLUXO DE LANÇAMENTO</span><h2>Notas recebidas</h2>
       <p>Vincule NF-e ou NFS-e ao pedido de compra. A nota aparece na fila fiscal até a escrituração ser identificada na SF1 da filial.</p></div>
       <span className="xml-flow-info">Busca e Ciência agendadas a cada hora</span></header>
     <div className="xml-flow-stages" role="tablist" aria-label="Etapas do fluxo">{(["awaiting", "fiscal", "completed"] as const).map((item) =>
@@ -215,7 +216,7 @@ export function XmlPurchaseFlow() {
       {booked?.checkedAt && <p className="xml-flow-check-time">SF1 conferida {checkedTime(booked.checkedAt)}</p>}
       {linked?.lastCheckError && <p className="xml-flow-error">Última consulta do pedido: {linked.lastCheckError}</p>}
       <div className="xml-flow-docs">{selected.hasFullXml === 1 && <><a href={`${selected.kind === "nfse" ? "/api/xml-recebidos/nfse/download" : "/api/xml-recebidos/download"}?id=${encodeURIComponent(selected.id)}`} target="_blank" rel="noreferrer">Baixar XML</a><a href={`${selected.kind === "nfse" ? "/api/xml-recebidos/nfse/danfse" : "/api/xml-recebidos/danfe"}?id=${encodeURIComponent(selected.id)}`} target="_blank" rel="noreferrer">Visualizar {selected.kind === "nfse" ? "DANFSE" : "DANFE"}</a></>}</div>
-      {selected.stage === "awaiting" && <section className="xml-flow-order-search"><h4>Vincular pedidos de compra</h4><p>Escolha um ou mais pedidos da mesma filial e fornecedor. A soma dos saldos deve cobrir o valor da nota.</p>
+      {selected.stage === "awaiting" && (owner || role !== "fiscal") && <section className="xml-flow-order-search"><h4>Vincular pedidos de compra</h4><p>Escolha um ou mais pedidos da mesma filial e fornecedor. A soma dos saldos deve cobrir o valor da nota.</p>
       <label className="xml-flow-order-label">Número do pedido de compra<input value={number} onChange={(event) => { setNumber(event.target.value.replace(/\D/g, "")); setPreview(null); }} maxLength={12} placeholder="Ex.: 001234" /></label>
       <div className="xml-flow-actions"><button type="button" disabled={busy || !number} onClick={() => void act("preview")}>Consultar pedido</button><button type="button" disabled={busy} onClick={() => void searchAvailable()}>Buscar pedidos disponíveis</button></div>
       </section>}
@@ -231,9 +232,9 @@ export function XmlPurchaseFlow() {
         </tr>)}</tbody></table></div> : <p className="xml-flow-no-orders" role="status">Nenhum pedido disponível encontrado para este fornecedor nesta filial.</p>}
         {available.page < available.totalPages && available.page < 100 && <button type="button" disabled={busy} onClick={() => void searchAvailable(available.page + 1)}>Mostrar mais pedidos</button>}
       </section>}
-      {selected.stage === "awaiting" && preview && <div className="xml-flow-preview"><h4>Pedido {preview.number}</h4><p>{preview.supplierName} · Emissão {brazilDate(preview.issueDate)} · Saldo {money(preview.openValue)}</p><span className={`xml-flow-badge xml-flow-signal approval-${preview.approvalStatus}`}>{approval(preview.approvalStatus)}</span>{" "}
+      {selected.stage === "awaiting" && (owner || role !== "fiscal") && preview && <div className="xml-flow-preview"><h4>Pedido {preview.number}</h4><p>{preview.supplierName} · Emissão {brazilDate(preview.issueDate)} · Saldo {money(preview.openValue)}</p><span className={`xml-flow-badge xml-flow-signal approval-${preview.approvalStatus}`}>{approval(preview.approvalStatus)}</span>{" "}
         <button type="button" disabled={busy || !selectable(preview) || selectedOrders.length >= 10 || selectedOrders.some((item) => Number(item.number) === Number(preview.number))} onClick={() => addOrder(preview)}>Adicionar pedido</button></div>}
-      {selected.stage === "awaiting" && <section className="xml-flow-selection"><h4>Pedidos selecionados</h4>
+      {selected.stage === "awaiting" && (owner || role !== "fiscal") && <section className="xml-flow-selection"><h4>Pedidos selecionados</h4>
         {selectedOrders.length ? <div className="xml-flow-selected-list">{selectedOrders.map((order) => <div key={order.number} className="xml-flow-selected-row"><strong>{order.number}</strong><span>Saldo {money(order.openValue)}</span><span className={`xml-flow-badge xml-flow-signal approval-${order.approvalStatus}`}>{approval(order.approvalStatus)}</span><button type="button" disabled={busy} onClick={() => setSelectedOrders((current) => current.filter((item) => item.number !== order.number))}>Retirar</button></div>)}</div>
           : <p>Nenhum pedido selecionado.</p>}
         <div className="xml-flow-balance"><span>Valor da nota <strong>{money(invoiceCents == null ? null : invoiceCents / 100)}</strong></span><span>Saldo dos pedidos <strong>{money(selectedBalance == null ? null : selectedBalance / 100)}</strong></span>
@@ -241,7 +242,7 @@ export function XmlPurchaseFlow() {
         <p>Ao confirmar, os saldos e a aprovação são conferidos novamente no Protheus. Pedidos em aprovação são aceitos.</p>
         <button type="button" className="xml-flow-confirm" disabled={busy || !canLink} onClick={() => void act("link")}>Vincular e enviar ao fiscal</button>
       </section>}
-      {selected.stage === "fiscal" && linked && <section className="xml-flow-refuse"><button type="button" className="xml-flow-reject-button" disabled={busy} onClick={() => setRejectOpen(true)}>Recusar escrituração</button>
+      {selected.stage === "fiscal" && linked && (owner || role === "fiscal") && <section className="xml-flow-refuse"><button type="button" className="xml-flow-reject-button" disabled={busy} onClick={() => setRejectOpen(true)}>Recusar escrituração</button>
         {rejectOpen && <div className="xml-flow-reject-form"><label htmlFor="xml-flow-reason">Justificativa obrigatória da recusa</label><textarea id="xml-flow-reason" value={rejectReason} onChange={(event) => setRejectReason(event.target.value)} maxLength={500} rows={3} placeholder="Descreva o que precisa ser corrigido antes de enviar novamente ao fiscal" />
           <p>A nota e a justificativa voltarão para Aguardando pedido. O vínculo atual será desfeito.</p><div><button type="button" className="xml-flow-reject-button" disabled={busy || rejectReason.trim().length < 5} onClick={() => void act("reject")}>Confirmar recusa</button><button type="button" disabled={busy} onClick={() => { setRejectOpen(false); setRejectReason(""); }}>Cancelar</button></div></div>}
       </section>}

@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers";
-import { getXmlActor } from "@/lib/fiscal-access";
+import { getXmlActor, getXmlFlowActor } from "@/lib/fiscal-access";
+import { canAccessFlowDocument } from "@/lib/xml-flow-privacy";
 import { branchAllowed } from "@/lib/portal-access";
 import { nfseRecentStart } from "@/lib/nfse-period";
 
@@ -8,7 +9,9 @@ export const dynamic = "force-dynamic";
 type FileRow = { branch: string; accessKey: string; objectKey: string };
 
 export async function GET(request: Request): Promise<Response> {
-  const actor = await getXmlActor();
+  const xmlActor = await getXmlActor();
+  const flowActor = await getXmlFlowActor();
+  const actor = xmlActor ?? flowActor;
   if (!actor) return new Response(null, { status: 403 });
   if (!env.DB || !env.BUCKET) return Response.json({ error: "Armazenamento indisponível." }, { status: 503 });
   const query = new URL(request.url).searchParams;
@@ -18,7 +21,7 @@ export async function GET(request: Request): Promise<Response> {
     FROM received_nfse_documents d JOIN received_nfse_files f ON f.document_id = d.id AND f.kind = 'nfse'
     WHERE d.id = ? AND d.issue_date >= ? ORDER BY CAST(f.nsu AS INTEGER) DESC LIMIT 1`)
     .bind(id, nfseRecentStart()).first<FileRow>();
-  if (!note || !branchAllowed(actor.portalAccess, note.branch)) return new Response(null, { status: 404 });
+  if (!note || !((xmlActor && branchAllowed(xmlActor.portalAccess, note.branch)) || (flowActor && await canAccessFlowDocument(flowActor, id)))) return new Response(null, { status: 404 });
   const cachedKey = `received-nfse/danfse/${note.accessKey}.pdf`;
   let pdf = await env.BUCKET.get(cachedKey);
   if (!pdf) {

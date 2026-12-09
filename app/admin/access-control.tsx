@@ -3,10 +3,12 @@
 import { useState } from "react";
 import { BRANCH_NAMES, PORTAL_MODULES, type PortalAccess, type PortalModule } from "@/lib/portal-access";
 import type { ViewerAccount } from "@/lib/viewer-auth";
+import { RhSuppliers } from "./rh-suppliers";
 
 const emptyAccess = (): PortalAccess => ({
   modules: Object.fromEntries(PORTAL_MODULES.map(({ key }) => [key, false])) as PortalAccess["modules"],
   branchCodes: null,
+  xmlFlowRole: "comum",
 });
 
 function AccessEditor({ value, onChange, disabled, idPrefix }: { value: PortalAccess; onChange: (value: PortalAccess) => void; disabled?: boolean; idPrefix: string }) {
@@ -23,7 +25,12 @@ function AccessEditor({ value, onChange, disabled, idPrefix }: { value: PortalAc
         <span>{label}{key === "atualizarSft" && <small className="block">Atualiza todas as filiais com o acesso pessoal do Protheus</small>}</span>
       </label>)}
     </div></fieldset>
-    <fieldset disabled={disabled}><legend>Filiais permitidas em todas as funções</legend>
+    <fieldset disabled={disabled || !value.modules.fluxoXml}><legend>Perfil no fluxo de lançamento</legend>
+      <div className="access-scope-options"><label><input type="radio" name={`xml-role-${idPrefix}`} checked={value.xmlFlowRole === "comum"} onChange={() => onChange({ ...value, xmlFlowRole: "comum" })} /> Usuário comum: filiais permitidas, sem fornecedores restritos</label>
+      <label><input type="radio" name={`xml-role-${idPrefix}`} checked={value.xmlFlowRole === "rh"} onChange={() => onChange({ ...value, xmlFlowRole: "rh" })} /> RH: todas as notas e filiais</label>
+      <label><input type="radio" name={`xml-role-${idPrefix}`} checked={value.xmlFlowRole === "fiscal"} onChange={() => onChange({ ...value, xmlFlowRole: "fiscal" })} /> Fiscal: todas as notas e filiais; pode recusar escrituração</label></div>
+    </fieldset>
+    <fieldset disabled={disabled}><legend>Filiais permitidas (RH e fiscal veem todas no fluxo de lançamento)</legend>
       <div className="access-scope-options"><label><input type="radio" name={`scope-${idPrefix}`} checked={value.branchCodes === null} onChange={() => onChange({ ...value, branchCodes: null })} /> Todas as filiais</label><label><input type="radio" name={`scope-${idPrefix}`} checked={value.branchCodes !== null} onChange={() => onChange({ ...value, branchCodes: [] })} /> Selecionar filiais</label></div>
       {value.branchCodes !== null && <div className="access-branch-grid">{Object.entries(BRANCH_NAMES).map(([code, name]) => <label key={code}><input type="checkbox" checked={value.branchCodes?.includes(code) ?? false} onChange={(event) => onChange({ ...value, branchCodes: event.target.checked ? [...(value.branchCodes ?? []), code] : (value.branchCodes ?? []).filter((item) => item !== code) })} /> {code} · {name}</label>)}</div>}
     </fieldset>
@@ -80,6 +87,7 @@ export function AccessControl({ initialAccounts, ownerEmail }: { initialAccounts
       <AccessEditor value={newAccess} onChange={setNewAccess} disabled={busy} idPrefix="new" /><button className="primary-button" type="submit" disabled={busy || !/^\d{6}$/.test(password) || (newAccess.branchCodes !== null && !newAccess.branchCodes.length)}>Criar usuário</button>
     </form></section>
     {feedback && <p role={feedback.ok ? "status" : "alert"} className={feedback.ok ? "upload-success" : "upload-error"}>{feedback.message}</p>}
+    <RhSuppliers />
     <section className="surface-card"><div className="surface-heading"><h3>Contas cadastradas</h3><span className="surface-note">{accounts?.length ?? 0} usuário(s)</span></div>{!accounts && <p className="storage-warning">Não foi possível carregar as contas. Atualize a página.</p>}{accounts?.length === 0 && <p className="empty-note">Ainda não há usuários cadastrados.</p>}<div className="access-account-list">{accounts?.map((account) => <AccountCard key={account.username} account={account} busy={busy} onSubmit={submit} onDelete={setDeleting} />)}</div></section>
     {deleting && <div className="access-confirm-backdrop" role="presentation"><div className="surface-card access-confirm" role="dialog" aria-modal="true" aria-label="Excluir usuário"><h3>Excluir {deleting.username}?</h3><p className="toolbox-muted mt-2">O acesso e as sessões serão encerrados. As anotações dessa conta no CRM também serão removidas.</p><div className="access-actions mt-4"><button className="danger-button" type="button" disabled={busy} onClick={() => void submit("DELETE", { username: deleting.username }, "Usuário excluído.").then((ok) => { if (ok) setDeleting(null); })}>Excluir usuário</button><button className="text-button" type="button" disabled={busy} onClick={() => setDeleting(null)}>Cancelar</button></div></div></div>}
   </div>;

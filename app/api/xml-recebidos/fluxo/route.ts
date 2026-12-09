@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers";
-import { getXmlActor } from "@/lib/fiscal-access";
+import { getXmlFlowActor } from "@/lib/fiscal-access";
+import { canSeeFlowInvoice, protectedSuppliers } from "@/lib/xml-flow-privacy";
 import { fetchPurchaseOrders, listAvailablePurchaseOrders, supplierMatches } from "@/lib/xml-purchase-orders";
 import { balanceCents, linkedOrders, makePurchaseLink, type XmlPurchaseLink } from "@/lib/xml-purchase-link";
 import { nfseRecentStart } from "@/lib/nfse-period";
@@ -10,10 +11,9 @@ type Invoice = { id: string; branch: string; supplierCnpj: string | null; access
 const validId = (id: string) => /^01\d{2}:(?:\d{44}|\d{50})$/.test(id);
 const isNfse = (id: string) => id.split(":")[1]?.length === 50;
 
-async function owner() { const actor = await getXmlActor(); return actor?.owner ? actor : null; }
-
 export async function GET(request: Request): Promise<Response> {
-  if (!await owner()) return Response.json({ error: "Acesso não autorizado." }, { status: 403 });
+  const actor = await getXmlFlowActor();
+  if (!actor) return Response.json({ error: "Acesso não autorizado." }, { status: 403 });
   if (!env.DB) return Response.json({ error: "Banco de dados indisponível." }, { status: 503 });
   const query = new URL(request.url).searchParams;
   const detailId = query.get("id");
@@ -34,7 +34,8 @@ export async function GET(request: Request): Promise<Response> {
       WHERE i.id = ? AND i.canceled = 0
         AND ${nfse ? "COALESCE(substr(i.supplier_cnpj, 1, 8), '')" : "substr(i.access_key, 7, 8)"} <> substr(i.recipient_cnpj, 1, 8)
         ${nfse ? "AND i.issue_date >= ?" : ""}`).bind(...(nfse ? [detailId, nfseRecentStart()] : [detailId])).first();
-      return record ? Response.json({ record }, { headers: { "Cache-Control": "no-store" } })
+      const allowed = record && canSeeFlowInvoice(actor, record as { branch: string; supplierCnpj: string | null; accessKey: string }, await protectedSuppliers());
+      return allowed ? Response.json({ record }, { headers: { "Cache-Control": "no-store" } })
         : Response.json({ error: "Documento não encontrado." }, { status: 404 });
     } catch (error) {
       console.error("Falha ao consultar documento do fluxo XML:", error instanceof Error ? error.message : error);
@@ -60,6 +61,16 @@ export async function GET(request: Request): Promise<Response> {
   const where = ["i.canceled = 0", "(i.hasSummary = 1 OR i.hasFullXml = 1)",
     "i.issuerBase <> substr(i.recipientCnpj, 1, 8)"];
   const binds: (string | number)[] = [];
+  if (!actor.owner && actor.portalAccess.xmlFlowRole === "comum") {
+    const branches = actor.portalAccess.branchCodes;
+    if (branches !== null) {
+      if (!branches.length) return Response.json({ records: [], hasMore: false, page }, { headers: { "Cache-Control": "no-store" } });
+      where.push(`i.branch IN (${branches.map(() => "?").join(",")})`); binds.push(...branches);
+    }
+    const restricted = [...await protectedSuppliers()];
+    where.push("length(i.supplierCnpj) = 14");
+    if (restricted.length) { where.push(`i.supplierCnpj NOT IN (${restricted.map(() => "?").join(",")})`); binds.push(...restricted); }
+  }
   if (branch) { where.push("i.branch = ?"); binds.push(branch); }
   if (documentType) { where.push("i.kind = ?"); binds.push(documentType); }
   if (fromDate) { where.push("i.issueDate >= ?"); binds.push(fromDate); }
@@ -98,7 +109,7 @@ export async function GET(request: Request): Promise<Response> {
 }
 
 export async function POST(request: Request): Promise<Response> {
-  const actor = await owner();
+  const actor = await getXmlFlowActor();
   if (!actor) return Response.json({ error: "Acesso não autorizado." }, { status: 403 });
   if (request.headers.get("origin") !== new URL(request.url).origin) return Response.json({ error: "Origem não permitida." }, { status: 403 });
   if (!request.headers.get("content-type")?.includes("application/json")) return new Response(null, { status: 415 });
@@ -115,6 +126,9 @@ export async function POST(request: Request): Promise<Response> {
       AND ${nfse ? "COALESCE(substr(supplier_cnpj, 1, 8), '')" : "substr(access_key, 7, 8)"} <> substr(recipient_cnpj, 1, 8)
       ${nfse ? "AND issue_date >= ?" : ""}`).bind(...(nfse ? [id, nfseRecentStart()] : [id])).first<Invoice>();
   if (!invoice || invoice.canceled) return Response.json({ error: "Documento não encontrado ou cancelado." }, { status: 404 });
+  if (!canSeeFlowInvoice(actor, invoice, await protectedSuppliers())) return Response.json({ error: "Documento não encontrado." }, { status: 404 });
+  if (action === "reject" && !actor.owner && actor.portalAccess.xmlFlowRole !== "fiscal") return Response.json({ error: "Apenas o fiscal pode recusar escrituração." }, { status: 403 });
+  if ((action === "preview" || action === "link") && !actor.owner && actor.portalAccess.xmlFlowRole === "fiscal") return Response.json({ error: "O fiscal consulta os pedidos; o vínculo é feito na etapa anterior." }, { status: 403 });
   const issuerCnpj = invoice.supplierCnpj || (nfse ? "" : invoice.accessKey.slice(6, 20));
   if (action === "list") {
     const page = body?.page;

@@ -29,7 +29,7 @@ async function validateCrmBranches(branches: string[], accounts: Awaited<ReturnT
 
 function requestedPortalAccess(value: unknown): PortalAccess | null {
   if (!value || typeof value !== "object") return null;
-  const item = value as { modules?: unknown; branchCodes?: unknown };
+  const item = value as { modules?: unknown; branchCodes?: unknown; xmlFlowRole?: unknown };
   if (!item.modules || typeof item.modules !== "object") return null;
   const modules = item.modules as Record<string, unknown>;
   if (PORTAL_MODULES.some(({ key }) => typeof modules[key] !== "boolean")) return null;
@@ -39,7 +39,8 @@ function requestedPortalAccess(value: unknown): PortalAccess | null {
     new Set(branchCodes).size !== branchCodes.length)) return null;
   if (modules.ajustes && !modules.apuracao) return null;
   if (modules.modalidadesCrm && !modules.crm) return null;
-  return { modules: Object.fromEntries(PORTAL_MODULES.map(({ key }) => [key, modules[key]])) as PortalAccess["modules"], branchCodes: branchCodes as string[] | null };
+  if (item.xmlFlowRole !== "comum" && item.xmlFlowRole !== "rh" && item.xmlFlowRole !== "fiscal") return null;
+  return { modules: Object.fromEntries(PORTAL_MODULES.map(({ key }) => [key, modules[key]])) as PortalAccess["modules"], branchCodes: branchCodes as string[] | null, xmlFlowRole: item.xmlFlowRole };
 }
 
 async function authorize(request: Request): Promise<Response | null> {

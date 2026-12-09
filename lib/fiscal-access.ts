@@ -24,7 +24,7 @@ export async function getPortalActor(): Promise<FiscalActor | null> {
   const chatGPTUser = await getChatGPTUser();
   if (chatGPTUser && isOwner(chatGPTUser.email)) {
     return { username: chatGPTUser.email, owner: true, fiscalAccess: true, adjustmentAccess: true, toolboxAccess: true, crmAccess: true, crmModalitiesAccess: true, crmBranches: [], transfersAccess: true, orderInvoiceAccess: true, xmlAccess: true, mustChangePassword: false, signOutPath: chatGPTSignOutPath("/"),
-      portalAccess: { modules: Object.fromEntries(PORTAL_MODULES.map(({ key }) => [key, true])) as PortalAccess["modules"], branchCodes: null } };
+      portalAccess: { modules: Object.fromEntries(PORTAL_MODULES.map(({ key }) => [key, true])) as PortalAccess["modules"], branchCodes: null, xmlFlowRole: "fiscal" } };
   }
   const viewer = await getViewerSession();
   if (!viewer) return null;
@@ -89,4 +89,9 @@ export async function getOrderInvoiceActor(): Promise<FiscalActor | null> {
 export async function getXmlActor(): Promise<FiscalActor | null> {
   const actor = await getPortalActor();
   return actor?.xmlAccess && !actor.mustChangePassword ? actor : null;
+}
+
+export async function getXmlFlowActor(): Promise<FiscalActor | null> {
+  const actor = await getPortalActor();
+  return actor?.portalAccess.modules.fluxoXml && !actor.mustChangePassword ? actor : null;
 }

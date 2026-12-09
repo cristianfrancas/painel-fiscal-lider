@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { zipSync } from "fflate";
-import { getXmlActor } from "@/lib/fiscal-access";
+import { getXmlActor, getXmlFlowActor } from "@/lib/fiscal-access";
+import { canAccessFlowDocument } from "@/lib/xml-flow-privacy";
 import { branchAllowed } from "@/lib/portal-access";
 import { nfseRecentStart } from "@/lib/nfse-period";
 
@@ -18,12 +19,14 @@ async function files(ids: string[]): Promise<FileRow[]> {
 }
 
 export async function GET(request: Request): Promise<Response> {
-  const actor = await getXmlActor();
+  const xmlActor = await getXmlActor();
+  const flowActor = await getXmlFlowActor();
+  const actor = xmlActor ?? flowActor;
   if (!actor || !env.DB || !env.BUCKET) return new Response(null, { status: 403 });
   const id = new URL(request.url).searchParams.get("id");
   if (!validId(id)) return new Response(null, { status: 400 });
   const file = (await files([id]))[0];
-  if (!file || !branchAllowed(actor.portalAccess, file.branch)) return new Response(null, { status: 404 });
+  if (!file || !((xmlActor && branchAllowed(xmlActor.portalAccess, file.branch)) || (flowActor && await canAccessFlowDocument(flowActor, id)))) return new Response(null, { status: 404 });
   const object = await env.BUCKET.get(file.objectKey);
   if (!object) return new Response(null, { status: 404 });
   return new Response(object.body, { headers: { "Content-Type": "application/xml; charset=utf-8",
