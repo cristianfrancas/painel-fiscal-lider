@@ -31,7 +31,7 @@ export function RhSuppliers() {
   }
   const filtered = suppliers.filter((item) => `${item.cnpj} ${item.name}`.toLocaleLowerCase("pt-BR").includes(search.toLocaleLowerCase("pt-BR")));
   return <section className="surface-card"><div className="surface-heading"><div><p className="section-eyebrow">FLUXO DE LANÇAMENTO</p><h3>Fornecedores restritos ao RH</h3></div><span className="surface-note">{suppliers.length} fornecedor(es)</span></div>
-    <p className="access-description">Notas destes CNPJs ficam ocultas dos usuários comuns na etapa de vincular pedidos. RH e fiscal veem todas as notas, de todas as filiais. A lista inicial veio da planilha de 08/12/2026.</p>
+    <p className="access-description">Notas destes CNPJs ficam ocultas dos usuários comuns na etapa de vincular pedidos. RH e fiscal veem todas as notas, de todas as filiais. A lista inicial reúne os 79 fornecedores informados em 09/12/2026.</p>
     <form className="access-create-fields" onSubmit={(event) => { event.preventDefault(); void change(cnpj, true); }}><label>Novo CNPJ<input inputMode="numeric" value={cnpj} onChange={(event) => setCnpj(event.target.value)} placeholder="00.000.000/0000-00" /></label><button className="primary-button" type="submit" disabled={busy || cnpj.replace(/\D/g, "").length !== 14}>Adicionar fornecedor</button></form>
     <label className="filter-label">Pesquisar fornecedor<input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Nome ou CNPJ" /></label>
     {message && <p role="status" className="upload-success">{message}</p>}{error && <p role="alert" className="upload-error">{error}</p>}
