@@ -5,7 +5,7 @@ import { getStoredSftCredentials } from "./sft-api-credentials";
 import { fetchPurchaseOrders, supplierMatches } from "./xml-purchase-orders";
 import { linkedOrders, makePurchaseLink, type XmlPurchaseLink } from "./xml-purchase-link";
 import { compareXmlWithSf1, type ReceivedXmlNote } from "./xml-sf1-comparison";
-import { nfseRecentStart } from "./nfse-period";
+import { XML_FLOW_START } from "./xml-flow-period";
 import { compareNfseWithSf1, normalizeSf1Date } from "./nfse-sf1-comparison";
 import { parseNfseAmounts } from "./nfse-distribution";
 
@@ -47,10 +47,11 @@ export async function refreshXmlFlow(): Promise<{ checked: number; booked: numbe
         AND COALESCE(n.canceled, s.canceled) = 0
         AND (n.has_summary = 1 OR n.has_full_xml = 1 OR s.id IS NOT NULL)
         AND (n.id IS NULL OR substr(n.access_key, 7, 8) <> substr(n.recipient_cnpj, 1, 8))
-        AND (s.id IS NULL OR (s.issue_date >= ? AND COALESCE(substr(s.supplier_cnpj, 1, 8), '') <> substr(s.recipient_cnpj, 1, 8)))
+        AND COALESCE(n.issue_date, s.issue_date) >= ?
+        AND (s.id IS NULL OR COALESCE(substr(s.supplier_cnpj, 1, 8), '') <> substr(s.recipient_cnpj, 1, 8))
         AND COALESCE(json_extract(b.value, '$.status'), '') <> 'booked'
       ORDER BY COALESCE(json_extract(p.value, '$.checkedAt'), '') ASC, p.key LIMIT 9`)
-      .bind(nfseRecentStart()).all<Candidate>();
+      .bind(XML_FLOW_START).all<Candidate>();
     for (let start = 0; start < candidates.results.length; start += 3) {
       const batch = await Promise.allSettled(candidates.results.slice(start, start + 3).map(async (invoice) => {
         const linked = JSON.parse(invoice.purchaseValue) as XmlPurchaseLink;

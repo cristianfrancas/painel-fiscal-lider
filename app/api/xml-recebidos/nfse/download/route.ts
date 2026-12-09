@@ -4,15 +4,16 @@ import { getXmlActor, getXmlFlowActor } from "@/lib/fiscal-access";
 import { canAccessFlowDocument } from "@/lib/xml-flow-privacy";
 import { branchAllowed } from "@/lib/portal-access";
 import { nfseRecentStart } from "@/lib/nfse-period";
+import { XML_FLOW_START } from "@/lib/xml-flow-period";
 
 export const dynamic = "force-dynamic";
 type FileRow = { id: string; branch: string; accessKey: string; objectKey: string; kind: string; nsu: string };
 const validId = (value: unknown): value is string => typeof value === "string" && /^\d{4}:\d{50}$/.test(value);
 
-async function files(ids: string[]): Promise<FileRow[]> {
+async function files(ids: string[], cutoff = nfseRecentStart()): Promise<FileRow[]> {
   const rows = await env.DB!.prepare(`SELECT d.id, d.branch, d.access_key AS accessKey, f.object_key AS objectKey,
     f.kind, f.nsu FROM received_nfse_documents d JOIN received_nfse_files f ON f.document_id = d.id AND f.kind = 'nfse'
-    WHERE d.issue_date >= ? AND d.id IN (${ids.map(() => "?").join(",")}) ORDER BY CAST(f.nsu AS INTEGER) DESC`).bind(nfseRecentStart(), ...ids).all<FileRow>();
+    WHERE d.issue_date >= ? AND d.id IN (${ids.map(() => "?").join(",")}) ORDER BY CAST(f.nsu AS INTEGER) DESC`).bind(cutoff, ...ids).all<FileRow>();
   const latest = new Map<string, FileRow>();
   for (const row of rows.results) if (!latest.has(row.id)) latest.set(row.id, row);
   return [...latest.values()];
@@ -25,7 +26,7 @@ export async function GET(request: Request): Promise<Response> {
   if (!actor || !env.DB || !env.BUCKET) return new Response(null, { status: 403 });
   const id = new URL(request.url).searchParams.get("id");
   if (!validId(id)) return new Response(null, { status: 400 });
-  const file = (await files([id]))[0];
+  const file = (await files([id], flowActor ? XML_FLOW_START : nfseRecentStart()))[0];
   if (!file || !((xmlActor && branchAllowed(xmlActor.portalAccess, file.branch)) || (flowActor && await canAccessFlowDocument(flowActor, id)))) return new Response(null, { status: 404 });
   const object = await env.BUCKET.get(file.objectKey);
   if (!object) return new Response(null, { status: 404 });

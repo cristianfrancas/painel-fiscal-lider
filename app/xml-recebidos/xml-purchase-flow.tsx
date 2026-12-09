@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { XmlFlowRole } from "@/lib/portal-access";
+import { XML_FLOW_START } from "@/lib/xml-flow-period";
 
 type Order = { number: string; supplierName: string; supplierCnpj: string; approvalStatus: string; status: string; total: number | null;
   openValue?: number | null; issueDate?: string; checkedAt?: string; linkedBy?: string; lastCheckError?: string };
@@ -175,16 +176,17 @@ export function XmlPurchaseFlow({ role, owner = false }: { role: XmlFlowRole; ow
   const supplierCnpj = selected?.supplierCnpj || (selected?.kind === "nfe" ? selected.accessKey.slice(6, 20) : null);
   return <div className="xml-flow">
     <header className="xml-flow-hero"><div><span className="xml-flow-kicker">FLUXO DE LANÇAMENTO</span><h2>Notas recebidas</h2>
-      <p>Vincule NF-e ou NFS-e ao pedido de compra. A nota aparece na fila fiscal até a escrituração ser identificada na SF1 da filial.</p></div>
-      <span className="xml-flow-info">Busca e Ciência agendadas a cada hora</span></header>
+      <p>Acompanhe a nota desde o vínculo com o pedido até a escrituração no Protheus.</p></div>
+      <div className="xml-flow-info"><strong>Desde 15/11/2026</strong><span>Emissão de NF-e e NFS-e</span></div></header>
     <div className="xml-flow-stages" role="tablist" aria-label="Etapas do fluxo">{(["awaiting", "fiscal", "completed"] as const).map((item) =>
-      <button type="button" key={item} role="tab" aria-selected={stage === item} onClick={() => { setStage(item); setPage(1); }}>{stageLabel[item]}</button>)}</div>
+      <button type="button" key={item} role="tab" aria-selected={stage === item} onClick={() => { setStage(item); setPage(1); }}><strong>{stageLabel[item]}</strong><small>{item === "awaiting" ? "Vincular pedido" : item === "fiscal" ? "Aguardando lançamento" : "Escrituradas"}</small></button>)}</div>
     <form className="xml-flow-filters" onSubmit={(event) => { event.preventDefault(); setSubmitted(search.trim()); setPage(1); }}>
+      <div className="xml-flow-filter-heading"><h3>Filtrar notas</h3><span>Somente emissões desde 15/11/2026</span></div>
       <label>Documento<select value={documentType} onChange={(event) => { setDocumentType(event.target.value); setPage(1); }}><option value="">NF-e e NFS-e</option><option value="nfe">NF-e</option><option value="nfse">NFS-e</option></select></label>
       <label>Filial<select value={branch} onChange={(event) => { setBranch(event.target.value); setPage(1); }}><option value="">Todas</option>{Array.from({ length: 12 }, (_, index) => `01${String(index + 1).padStart(2, "0")}`).map((code) => <option key={code} value={code}>{code}</option>)}</select></label>
       <label>Buscar NF, chave, fornecedor ou pedido<input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Digite para localizar" maxLength={80} /></label>
-      <label>Emissão de<input type="date" value={dateFrom} max={dateTo || undefined} onChange={(event) => { setDateFrom(event.target.value); setPage(1); }} /></label>
-      <label>Emissão até<input type="date" value={dateTo} min={dateFrom || undefined} onChange={(event) => { setDateTo(event.target.value); setPage(1); }} /></label>
+      <label>Emissão de<input type="date" value={dateFrom} min={XML_FLOW_START} max={dateTo || undefined} onChange={(event) => { setDateFrom(event.target.value); setPage(1); }} /></label>
+      <label>Emissão até<input type="date" value={dateTo} min={dateFrom || XML_FLOW_START} onChange={(event) => { setDateTo(event.target.value); setPage(1); }} /></label>
       <label>XML<select value={xmlType} onChange={(event) => { setXmlType(event.target.value); setPage(1); }}><option value="">Todos</option><option value="full">Completo</option><option value="summary">Somente resumo</option></select></label>
       {stage !== "awaiting" && <label>Aprovação<select value={approvalFilter} onChange={(event) => { setApprovalFilter(event.target.value); setPage(1); }}><option value="">Todas</option><option value="L">Aprovado</option><option value="B">Em aprovação</option><option value="R">Reprovado</option><option value="unknown">Não informada</option></select></label>}
       <div className="xml-flow-filter-actions"><button type="submit">Pesquisar</button><button type="button" className="xml-flow-clear" onClick={() => { setBranch(""); setSearch(""); setSubmitted(""); setDateFrom(""); setDateTo(""); setXmlType(""); setDocumentType(""); setApprovalFilter(""); setPage(1); }}>Limpar</button></div></form>
@@ -193,7 +195,7 @@ export function XmlPurchaseFlow({ role, owner = false }: { role: XmlFlowRole; ow
     <section className="xml-flow-panel"><div className="xml-flow-panel-head"><h3>{stageLabel[stage]}</h3><span>{loadedQuery !== queryString ? "Carregando esta fila" : `${visibleRows.length} nesta página${visibleHasMore ? " · há mais notas" : ""}`} · {syncError ? "Atualização temporariamente indisponível" : `Tela atualizada ${checkedTime(lastLoaded)}`}</span></div>
       <div className="xml-flow-overflow"><table><thead><tr><th>Documento / filial</th><th>Fornecedor</th><th>Emissão</th><th>Valor</th><th>Pedido de compra</th><th>Aprovação</th><th>Situação</th><th></th></tr></thead><tbody>
         {visibleRows.map((row) => { const order = parse<Link>(row.purchase); const check = parse<Bookkeeping>(row.bookkeeping); const returned = parse<Refusal>(row.refusal);
-          return <tr key={row.id}><td><span className="xml-flow-kind">{row.kind === "nfse" ? "NFS-e" : "NF-e"}</span> <strong>{row.invoiceNumber ?? "—"}</strong><small>{row.branch} · {row.hasFullXml ? "XML completo" : "Resumo"}</small></td>
+          return <tr key={row.id} className={row.kind === "nfse" ? "xml-flow-row-nfse" : "xml-flow-row-nfe"}><td><span className={`xml-flow-kind xml-flow-kind-${row.kind}`}>{row.kind === "nfse" ? "NFS-e" : "NF-e"}</span> <strong>{row.invoiceNumber ?? "—"}</strong><small>{row.branch} · {row.hasFullXml ? "XML completo" : "Resumo"}</small></td>
             <td>{row.supplierName ?? row.supplierCnpj ?? "Não identificado"}</td><td>{brazilDate(row.issueDate)}</td><td>{money(row.amountCents == null ? null : row.amountCents / 100)}</td>
             <td>{order ? ordersFromLink(order).map((item) => item.number).join(", ") : "Não vinculado"}</td><td><span className={`xml-flow-badge xml-flow-signal approval-${order?.approvalStatus ?? "none"}`}>{order ? approval(order.approvalStatus) : "—"}</span></td>
             <td>{returned && !order ? <span className="xml-flow-badge pending">Devolvida pelo fiscal</span> : check?.status === "booked" ? <span className="xml-flow-badge done">Escriturada{check.entryDate ? ` · ${brazilDate(check.entryDate)}` : ""}</span> : check?.status === "review" ? <span className="xml-flow-badge review">Conferir SF1</span> : check?.status === "unbooked" ? <span className="xml-flow-badge pending">Não escriturada</span> : <span className="xml-flow-badge approval-none">Aguardando conferência</span>}</td>
@@ -203,7 +205,7 @@ export function XmlPurchaseFlow({ role, owner = false }: { role: XmlFlowRole; ow
       <div className="xml-flow-pages"><button type="button" disabled={page <= 1} onClick={() => setPage(page - 1)}>Anterior</button><span>Página {page}</span><button type="button" disabled={!visibleHasMore} onClick={() => setPage(page + 1)}>Próxima</button></div>
     </section>
     {selected && <div className="xml-flow-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setSelected(null); }}><div className="xml-flow-dialog" role="dialog" aria-modal="true" aria-label="Vínculo do pedido de compra">
-      <div className="xml-flow-dialog-head"><div><span className="xml-flow-kicker">DOCUMENTO RECEBIDO</span><h3>{selected.kind === "nfse" ? "NFS-e" : "NF-e"} {selected.invoiceNumber}</h3><p>Filial {selected.branch} · Emissão {brazilDate(selected.issueDate)}</p></div><button type="button" onClick={() => setSelected(null)}>Fechar</button></div>
+      <div className="xml-flow-dialog-head"><div><span className={`xml-flow-kind xml-flow-kind-${selected.kind}`}>{selected.kind === "nfse" ? "NFS-e" : "NF-e"}</span><h3>Nota {selected.invoiceNumber}</h3><p>Filial {selected.branch} · Emissão {brazilDate(selected.issueDate)}</p></div><button type="button" onClick={() => setSelected(null)}>Fechar</button></div>
       <div className="xml-flow-invoice-summary">
         <div><span>Fornecedor</span><strong>{selected.supplierName ?? "Não identificado"}</strong><div className="xml-flow-copy-row"><small><b>CNPJ:</b> {supplierCnpj ?? "Não informado"}</small>{supplierCnpj && <button type="button" className="xml-flow-copy-button" onClick={() => void copyValue(supplierCnpj, "CNPJ")}>Copiar CNPJ</button>}</div></div>
         <div><span>Valor da nota</span><strong>{money(selected.amountCents == null ? null : selected.amountCents / 100)}</strong></div>
@@ -335,6 +337,36 @@ export function XmlPurchaseFlow({ role, owner = false }: { role: XmlFlowRole; ow
       .xml-flow-reject-form>div{display:flex;gap:8px}.xml-flow-reject-form>div button:last-child{padding:9px 12px;border:1px solid var(--border);border-radius:7px;background:var(--card);color:var(--foreground);font-weight:700;cursor:pointer}
       @media(max-width:1000px){.xml-flow-filters{grid-template-columns:repeat(3,minmax(0,1fr))}.xml-flow-filters label:nth-child(3){grid-column:span 1}.xml-flow-filter-actions{grid-column:span 2}}
       @media(max-width:650px){.xml-flow-filters{grid-template-columns:1fr 1fr}.xml-flow-filters label:nth-child(3){grid-column:span 2}.xml-flow-filter-actions{grid-column:span 2}.xml-flow-dialog{padding:14px}.xml-flow-invoice-summary{grid-template-columns:1fr}.xml-flow-available-head{align-items:start;flex-direction:column}.xml-flow-selected-row{grid-template-columns:1fr 1fr}.xml-flow-selected-row button{justify-self:start}}
+    `}</style>
+    <style jsx>{`
+      .xml-flow-hero{padding:18px 22px;align-items:center}
+      .xml-flow-hero h2{margin:4px 0 5px;font-size:26px}
+      .xml-flow-hero p{max-width:760px;font-size:15px}
+      .xml-flow-info{display:flex;flex-direction:column;gap:2px;min-width:210px;padding:10px 15px;border-radius:10px;background:var(--background);border:1px solid var(--border);color:var(--foreground);white-space:normal}
+      .xml-flow-info strong{font-size:15px}.xml-flow-info span{font-size:13px;color:var(--muted-foreground)}
+      .xml-flow-stages{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:14px 0}
+      .xml-flow-stages button{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:4px;min-height:66px;padding:11px 16px;text-align:left;border-radius:11px}
+      .xml-flow-stages button strong{font-size:15px}.xml-flow-stages button small{font-size:13px;color:var(--muted-foreground);font-weight:500}
+      .xml-flow-stages button[aria-selected=true] small{color:#e6f3e9}
+      .xml-flow-filters{padding:17px 20px;margin-bottom:12px}
+      .xml-flow-filter-heading{grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:2px}
+      .xml-flow-filter-heading h3{margin:0;font-size:17px}.xml-flow-filter-heading span{font-size:13px;color:var(--muted-foreground)}
+      .xml-flow-filters label{font-size:14px}
+      .xml-flow-panel{padding:0;overflow:hidden}
+      .xml-flow-panel-head{padding:16px 19px;border-bottom:1px solid var(--border)}
+      .xml-flow-panel-head h3{margin:0;font-size:19px}.xml-flow-panel-head span{font-size:13px;color:var(--muted-foreground)}
+      .xml-flow table{min-width:1080px}.xml-flow th{font-size:13px;white-space:nowrap}.xml-flow td{font-size:14px;line-height:1.4}
+      .xml-flow tbody tr:hover td{background:var(--background)}
+      .xml-flow tbody tr td:first-child{border-left:4px solid transparent}.xml-flow-row-nfe td:first-child{border-left-color:#2d75b6!important}.xml-flow-row-nfse td:first-child{border-left-color:#249565!important}
+      .xml-flow th:nth-child(4),.xml-flow td:nth-child(4){text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+      .xml-flow td:first-child strong{font-size:15px;font-variant-numeric:tabular-nums}
+      .xml-flow-kind{padding:4px 8px;border-radius:7px;font-size:12px;white-space:nowrap}
+      .xml-flow-kind-nfe{background:#e1eefc;color:#174f84}.xml-flow-kind-nfse{background:#ddf2e5;color:#145b38}
+      .xml-flow-pages{margin:0;padding:13px 18px;background:var(--card)}
+      .xml-flow-dialog-head{padding-bottom:12px;border-bottom:1px solid var(--border)}
+      .xml-flow-dialog-head h3{margin:7px 0 2px;font-size:22px}
+      @media(max-width:700px){.xml-flow-hero{align-items:stretch}.xml-flow-info{min-width:0}.xml-flow-stages{grid-template-columns:1fr 1fr;overflow:visible}.xml-flow-stages button{min-height:58px}.xml-flow-filter-heading{align-items:flex-start;flex-direction:column;gap:3px}}
+      @media(max-width:480px){.xml-flow-stages{grid-template-columns:1fr}.xml-flow-filters{grid-template-columns:1fr}.xml-flow-filters label:nth-child(3),.xml-flow-filter-actions{grid-column:1}}
     `}</style>
   </div>;
 }

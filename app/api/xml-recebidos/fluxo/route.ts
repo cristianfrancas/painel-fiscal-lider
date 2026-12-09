@@ -3,7 +3,7 @@ import { getXmlFlowActor } from "@/lib/fiscal-access";
 import { canSeeFlowInvoice, protectedSuppliers } from "@/lib/xml-flow-privacy";
 import { fetchPurchaseOrders, listAvailablePurchaseOrders, supplierMatches } from "@/lib/xml-purchase-orders";
 import { balanceCents, linkedOrders, makePurchaseLink, type XmlPurchaseLink } from "@/lib/xml-purchase-link";
-import { nfseRecentStart } from "@/lib/nfse-period";
+import { XML_FLOW_START } from "@/lib/xml-flow-period";
 
 export const dynamic = "force-dynamic";
 
@@ -33,7 +33,7 @@ export async function GET(request: Request): Promise<Response> {
       LEFT JOIN site_state AS r ON r.key = 'xml_purchase_refusal:' || i.id
       WHERE i.id = ? AND i.canceled = 0
         AND ${nfse ? "COALESCE(substr(i.supplier_cnpj, 1, 8), '')" : "substr(i.access_key, 7, 8)"} <> substr(i.recipient_cnpj, 1, 8)
-        ${nfse ? "AND i.issue_date >= ?" : ""}`).bind(...(nfse ? [detailId, nfseRecentStart()] : [detailId])).first();
+        AND i.issue_date >= ?`).bind(detailId, XML_FLOW_START).first();
       const allowed = record && canSeeFlowInvoice(actor, record as { branch: string; supplierCnpj: string | null; accessKey: string }, await protectedSuppliers());
       return allowed ? Response.json({ record }, { headers: { "Cache-Control": "no-store" } })
         : Response.json({ error: "Documento não encontrado." }, { status: 404 });
@@ -58,9 +58,9 @@ export async function GET(request: Request): Promise<Response> {
     !["", "L", "B", "R", "unknown"].includes(approvalFilter)) {
     return Response.json({ error: "Filtros inválidos." }, { status: 400 });
   }
-  const where = ["i.canceled = 0", "(i.hasSummary = 1 OR i.hasFullXml = 1)",
+  const where = ["i.canceled = 0", "i.issueDate >= ?", "(i.hasSummary = 1 OR i.hasFullXml = 1)",
     "i.issuerBase <> substr(i.recipientCnpj, 1, 8)"];
-  const binds: (string | number)[] = [];
+  const binds: (string | number)[] = [XML_FLOW_START];
   if (!actor.owner && actor.portalAccess.xmlFlowRole === "comum") {
     const branches = actor.portalAccess.branchCodes;
     if (branches !== null) {
@@ -93,7 +93,7 @@ export async function GET(request: Request): Promise<Response> {
       recipient_cnpj AS recipientCnpj, invoice_number AS invoiceNumber, issue_date AS issueDate,
       amount_cents AS amountCents, 1 AS hasFullXml, 0 AS hasSummary,
       first_seen_at AS firstSeenAt, canceled, 'nfse' AS kind, COALESCE(substr(supplier_cnpj, 1, 8), '') AS issuerBase
-    FROM received_nfse_documents WHERE issue_date >= ?
+    FROM received_nfse_documents
   ) AS i LEFT JOIN site_state AS p ON p.key = 'xml_purchase:' || i.id
     LEFT JOIN site_state AS b ON b.key = CASE WHEN i.kind = 'nfse' THEN 'nfse_sf1:' ELSE 'xml_sf1:' END || i.id
     LEFT JOIN site_state AS r ON r.key = 'xml_purchase_refusal:' || i.id
@@ -102,7 +102,7 @@ export async function GET(request: Request): Promise<Response> {
     const records = await env.DB.prepare(`SELECT i.id, i.branch, i.kind, i.accessKey, i.supplierName, i.supplierCnpj,
         i.invoiceNumber, i.issueDate, i.amountCents, i.hasFullXml, p.value AS purchase, b.value AS bookkeeping, r.value AS refusal,
         ${stageSql} AS stage ${from} ORDER BY COALESCE(i.issueDate, i.firstSeenAt) DESC, i.id DESC LIMIT 51 OFFSET ?`)
-      .bind(nfseRecentStart(), ...binds, (page - 1) * 50).all();
+      .bind(...binds, (page - 1) * 50).all();
     return Response.json({ records: records.results.slice(0, 50), hasMore: records.results.length > 50, page },
       { headers: { "Cache-Control": "no-store" } });
   } catch (error) { console.error("Falha ao listar fluxo XML:", error instanceof Error ? error.message : error); return Response.json({ error: "Consulta temporariamente indisponível. Tente novamente." }, { status: 503 }); }
@@ -124,7 +124,7 @@ export async function POST(request: Request): Promise<Response> {
   const invoice = await env.DB.prepare(`SELECT id, branch, supplier_cnpj AS supplierCnpj, access_key AS accessKey, amount_cents AS amountCents, canceled
     FROM ${nfse ? "received_nfse_documents" : "received_xml_invoices"} WHERE id = ?
       AND ${nfse ? "COALESCE(substr(supplier_cnpj, 1, 8), '')" : "substr(access_key, 7, 8)"} <> substr(recipient_cnpj, 1, 8)
-      ${nfse ? "AND issue_date >= ?" : ""}`).bind(...(nfse ? [id, nfseRecentStart()] : [id])).first<Invoice>();
+      AND issue_date >= ?`).bind(id, XML_FLOW_START).first<Invoice>();
   if (!invoice || invoice.canceled) return Response.json({ error: "Documento não encontrado ou cancelado." }, { status: 404 });
   if (!canSeeFlowInvoice(actor, invoice, await protectedSuppliers())) return Response.json({ error: "Documento não encontrado." }, { status: 404 });
   if (action === "reject" && !actor.owner && actor.portalAccess.xmlFlowRole !== "fiscal") return Response.json({ error: "Apenas o fiscal pode recusar escrituração." }, { status: 403 });

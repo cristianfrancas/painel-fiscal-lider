@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import type { FiscalActor } from "@/lib/fiscal-access";
 import { branchAllowed } from "@/lib/portal-access";
 import { RH_SUPPLIER_SEED } from "@/lib/xml-rh-suppliers-seed";
+import { XML_FLOW_START } from "@/lib/xml-flow-period";
 
 const PREFIX = "xml_rh_supplier:";
 export const normalizeCnpj = (value: string | null | undefined) => (value ?? "").replace(/\D/g, "");
@@ -30,8 +31,8 @@ export function canSeeFlowInvoice(actor: FiscalActor, invoice: { branch: string;
 export async function canAccessFlowDocument(actor: FiscalActor, id: string): Promise<boolean> {
   if (!env.DB || !/^01\d{2}:(?:\d{44}|\d{50})$/.test(id)) return false;
   const nfse = id.split(":")[1].length === 50;
-  const invoice = await env.DB.prepare(`SELECT branch, supplier_cnpj AS supplierCnpj, access_key AS accessKey FROM ${nfse ? "received_nfse_documents" : "received_xml_invoices"} WHERE id = ? AND canceled = 0`)
-    .bind(id).first<{ branch: string; supplierCnpj: string | null; accessKey: string }>();
+  const invoice = await env.DB.prepare(`SELECT branch, supplier_cnpj AS supplierCnpj, access_key AS accessKey FROM ${nfse ? "received_nfse_documents" : "received_xml_invoices"} WHERE id = ? AND canceled = 0 AND issue_date >= ?`)
+    .bind(id, XML_FLOW_START).first<{ branch: string; supplierCnpj: string | null; accessKey: string }>();
   return !!invoice && canSeeFlowInvoice(actor, invoice, await protectedSuppliers());
 }
 

@@ -3,6 +3,7 @@ import { getXmlActor, getXmlFlowActor } from "@/lib/fiscal-access";
 import { canAccessFlowDocument } from "@/lib/xml-flow-privacy";
 import { branchAllowed } from "@/lib/portal-access";
 import { nfseRecentStart } from "@/lib/nfse-period";
+import { XML_FLOW_START } from "@/lib/xml-flow-period";
 
 export const dynamic = "force-dynamic";
 
@@ -20,7 +21,7 @@ export async function GET(request: Request): Promise<Response> {
   const note = await env.DB.prepare(`SELECT d.branch, d.access_key AS accessKey, f.object_key AS objectKey
     FROM received_nfse_documents d JOIN received_nfse_files f ON f.document_id = d.id AND f.kind = 'nfse'
     WHERE d.id = ? AND d.issue_date >= ? ORDER BY CAST(f.nsu AS INTEGER) DESC LIMIT 1`)
-    .bind(id, nfseRecentStart()).first<FileRow>();
+    .bind(id, flowActor ? XML_FLOW_START : nfseRecentStart()).first<FileRow>();
   if (!note || !((xmlActor && branchAllowed(xmlActor.portalAccess, note.branch)) || (flowActor && await canAccessFlowDocument(flowActor, id)))) return new Response(null, { status: 404 });
   const cachedKey = `received-nfse/danfse/${note.accessKey}.pdf`;
   let pdf = await env.BUCKET.get(cachedKey);
