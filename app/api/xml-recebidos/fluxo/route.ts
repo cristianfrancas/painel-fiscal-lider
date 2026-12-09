@@ -17,7 +17,7 @@ export async function GET(request: Request): Promise<Response> {
   if (!env.DB) return Response.json({ error: "Banco de dados indisponível." }, { status: 503 });
   const query = new URL(request.url).searchParams;
   const detailId = query.get("id");
-  const stageSql = "CASE WHEN json_extract(b.value, '$.status') = 'booked' THEN 'completed' WHEN p.value IS NOT NULL THEN 'fiscal' ELSE 'awaiting' END";
+  const stageSql = "CASE WHEN nr.value IS NOT NULL THEN 'rejected' WHEN json_extract(b.value, '$.status') = 'booked' THEN 'completed' WHEN p.value IS NOT NULL THEN 'fiscal' ELSE 'awaiting' END";
   if (detailId !== null) {
     if (!validId(detailId)) return Response.json({ error: "Documento inválido." }, { status: 400 });
     const nfse = isNfse(detailId);
@@ -26,11 +26,12 @@ export async function GET(request: Request): Promise<Response> {
       i.access_key AS accessKey, i.supplier_name AS supplierName,
       i.supplier_cnpj AS supplierCnpj, i.invoice_number AS invoiceNumber, i.issue_date AS issueDate,
       i.amount_cents AS amountCents, ${nfse ? "1" : "i.has_full_xml"} AS hasFullXml,
-      p.value AS purchase, b.value AS bookkeeping, r.value AS refusal,
+      p.value AS purchase, b.value AS bookkeeping, r.value AS refusal, nr.value AS nonRealized,
       ${stageSql} AS stage FROM ${nfse ? "received_nfse_documents" : "received_xml_invoices"} AS i
       LEFT JOIN site_state AS p ON p.key = 'xml_purchase:' || i.id
       LEFT JOIN site_state AS b ON b.key = '${nfse ? "nfse_sf1:" : "xml_sf1:"}' || i.id
       LEFT JOIN site_state AS r ON r.key = 'xml_purchase_refusal:' || i.id
+      LEFT JOIN site_state AS nr ON nr.key = 'xml_nao_realizada:' || i.id
       WHERE i.id = ? AND i.canceled = 0
         AND ${nfse ? "COALESCE(substr(i.supplier_cnpj, 1, 8), '')" : "substr(i.access_key, 7, 8)"} <> substr(i.recipient_cnpj, 1, 8)
         AND i.issue_date >= ?`).bind(detailId, XML_FLOW_START).first();
@@ -51,7 +52,7 @@ export async function GET(request: Request): Promise<Response> {
   const documentType = query.get("type") ?? "";
   const approvalFilter = query.get("approval") ?? "";
   const page = Math.max(1, Math.min(1000, Number(query.get("page") ?? 1) || 1));
-  if ((branch && !/^01\d{2}$/.test(branch)) || !["", "awaiting", "fiscal", "completed"].includes(stage) || search.length > 80 ||
+  if ((branch && !/^01\d{2}$/.test(branch)) || !["", "awaiting", "fiscal", "completed", "rejected"].includes(stage) || search.length > 80 ||
     (fromDate && !/^\d{4}-\d{2}-\d{2}$/.test(fromDate)) || (toDate && !/^\d{4}-\d{2}-\d{2}$/.test(toDate)) ||
     (fromDate && toDate && fromDate > toDate) || !["", "full", "summary"].includes(xmlType) ||
     !["", "nfe", "nfse"].includes(documentType) ||
@@ -97,10 +98,11 @@ export async function GET(request: Request): Promise<Response> {
   ) AS i LEFT JOIN site_state AS p ON p.key = 'xml_purchase:' || i.id
     LEFT JOIN site_state AS b ON b.key = CASE WHEN i.kind = 'nfse' THEN 'nfse_sf1:' ELSE 'xml_sf1:' END || i.id
     LEFT JOIN site_state AS r ON r.key = 'xml_purchase_refusal:' || i.id
+    LEFT JOIN site_state AS nr ON nr.key = 'xml_nao_realizada:' || i.id
     WHERE ${where.join(" AND ")}`;
   try {
     const records = await env.DB.prepare(`SELECT i.id, i.branch, i.kind, i.accessKey, i.supplierName, i.supplierCnpj,
-        i.invoiceNumber, i.issueDate, i.amountCents, i.hasFullXml, p.value AS purchase, b.value AS bookkeeping, r.value AS refusal,
+        i.invoiceNumber, i.issueDate, i.amountCents, i.hasFullXml, p.value AS purchase, b.value AS bookkeeping, r.value AS refusal, nr.value AS nonRealized,
         ${stageSql} AS stage ${from} ORDER BY COALESCE(i.issueDate, i.firstSeenAt) DESC, i.id DESC LIMIT 51 OFFSET ?`)
       .bind(...binds, (page - 1) * 50).all();
     return Response.json({ records: records.results.slice(0, 50), hasMore: records.results.length > 50, page },
@@ -127,6 +129,10 @@ export async function POST(request: Request): Promise<Response> {
       AND issue_date >= ?`).bind(id, XML_FLOW_START).first<Invoice>();
   if (!invoice || invoice.canceled) return Response.json({ error: "Documento não encontrado ou cancelado." }, { status: 404 });
   if (!canSeeFlowInvoice(actor, invoice, await protectedSuppliers())) return Response.json({ error: "Documento não encontrado." }, { status: 404 });
+  if (!nfse) {
+    const manifested = await env.DB.prepare("SELECT value FROM site_state WHERE key = ?").bind(`xml_nao_realizada:${id}`).first();
+    if (manifested) return Response.json({ error: "A operação desta NF-e foi registrada como não realizada. Não é possível vinculá-la ou enviá-la ao fiscal." }, { status: 409 });
+  }
   if (action === "reject" && !actor.owner && actor.portalAccess.xmlFlowRole !== "fiscal") return Response.json({ error: "Apenas o fiscal pode recusar escrituração." }, { status: 403 });
   if ((action === "preview" || action === "link") && !actor.owner && actor.portalAccess.xmlFlowRole === "fiscal") return Response.json({ error: "O fiscal consulta os pedidos; o vínculo é feito na etapa anterior." }, { status: 403 });
   const issuerCnpj = invoice.supplierCnpj || (nfse ? "" : invoice.accessKey.slice(6, 20));
@@ -193,10 +199,22 @@ export async function POST(request: Request): Promise<Response> {
     }
     const link = makePurchaseLink(orders, actor.username, previous);
     if (action === "link") {
-      await env.DB.batch([
-        env.DB.prepare("INSERT INTO site_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(key, JSON.stringify(link)),
-        env.DB.prepare("DELETE FROM site_state WHERE key = ?").bind(refusalKey),
-      ]);
+      if (!nfse) {
+        const [manifested, manifestLock] = await Promise.all([
+          env.DB.prepare("SELECT value FROM site_state WHERE key = ?").bind(`xml_nao_realizada:${id}`).first(),
+          env.DB.prepare("SELECT value FROM site_state WHERE key = ?").bind(`xml_manifest_lock:${id}`).first<{ value: string }>(),
+        ]);
+        if (manifested || (manifestLock?.value && manifestLock.value.slice(0, 24) >= new Date().toISOString()))
+          return Response.json({ error: "Manifestação desta NF-e em andamento ou já registrada. Atualize a fila." }, { status: 409 });
+      }
+      const inserted = await env.DB.prepare(`INSERT INTO site_state (key, value)
+        SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM site_state WHERE key = ?)
+          AND NOT EXISTS (SELECT 1 FROM site_state WHERE key = ?)
+          AND NOT EXISTS (SELECT 1 FROM site_state WHERE key = ? AND substr(value, 1, 24) >= ?)
+        ON CONFLICT(key) DO NOTHING`)
+        .bind(key, JSON.stringify(link), key, `xml_nao_realizada:${id}`, `xml_manifest_lock:${id}`, new Date().toISOString()).run();
+      if (inserted.meta.changes !== 1) return Response.json({ error: "A nota mudou durante o vínculo. Atualize a fila e tente novamente." }, { status: 409 });
+      await env.DB.prepare("DELETE FROM site_state WHERE key = ?").bind(refusalKey).run();
     } else {
       await env.DB.prepare("UPDATE site_state SET value = ? WHERE key = ?").bind(JSON.stringify(link), key).run();
     }

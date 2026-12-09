@@ -16,7 +16,7 @@ export function validateNonRealizedReason(value: unknown): string {
   return reason;
 }
 
-export async function registerNonRealized(id: string, suppliedReason: unknown): Promise<{ protocol: string; at: string }> {
+export async function registerNonRealized(id: string, suppliedReason: unknown, registeredBy?: string): Promise<{ protocol: string; at: string }> {
   if (!env.DB || !env.XML_WORKER_URL || !env.XML_COLLECTOR_TOKEN) throw new NonRealizedError("Serviço de manifestação ainda não configurado.", 503);
   if (!/^\d{4}:\d{44}$/.test(id)) throw new NonRealizedError("NF-e inválida.", 400);
   const justification = validateNonRealizedReason(suppliedReason);
@@ -41,6 +41,16 @@ export async function registerNonRealized(id: string, suppliedReason: unknown): 
   try {
     const afterLock = await env.DB.prepare("SELECT value FROM site_state WHERE key = ?").bind(stateKey).first<{ value: string }>();
     if (afterLock) throw new NonRealizedError("A Operação não Realizada já foi registrada nesta NF-e.", 409);
+    const [purchase, bookkeeping] = await Promise.all([
+      env.DB.prepare("SELECT value FROM site_state WHERE key = ?").bind(`xml_purchase:${id}`).first<{ value: string }>(),
+      env.DB.prepare("SELECT value FROM site_state WHERE key = ?").bind(`xml_sf1:${id}`).first<{ value: string }>(),
+    ]);
+    if (purchase) throw new NonRealizedError("Esta NF-e já foi enviada ao fiscal. Resolva o vínculo antes de registrar a manifestação.", 409);
+    if (bookkeeping?.value) {
+      try { if ((JSON.parse(bookkeeping.value) as { status?: string }).status === "booked")
+        throw new NonRealizedError("Esta NF-e já foi escriturada e não pode ser recusada nesta Central.", 409); }
+      catch (error) { if (error instanceof NonRealizedError) throw error; }
+    }
     const url = new URL("/manifest/non-realized", env.XML_WORKER_URL);
     if (url.protocol !== "https:") throw new NonRealizedError("Conector de manifestação sem HTTPS.", 503);
     const response = await fetch(url, { method: "POST", headers: {
@@ -55,7 +65,7 @@ export async function registerNonRealized(id: string, suppliedReason: unknown): 
       throw new NonRealizedError(`SEFAZ não registrou a Operação não Realizada (${result.status}): ${result.message || "sem detalhes"}.`, 409);
     const at = new Date().toISOString();
     await env.DB.prepare("INSERT INTO site_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
-      .bind(stateKey, JSON.stringify({ protocol: result.protocol, at, justification })).run();
+      .bind(stateKey, JSON.stringify({ protocol: result.protocol, at, justification, registeredBy: registeredBy ?? null })).run();
     return { protocol: result.protocol, at };
   } finally {
     await env.DB.prepare("DELETE FROM site_state WHERE key = ? AND value = ?").bind(lockKey, lockValue).run().catch(() => undefined);

@@ -50,6 +50,7 @@ export async function refreshXmlFlow(): Promise<{ checked: number; booked: numbe
         AND COALESCE(n.issue_date, s.issue_date) >= ?
         AND (s.id IS NULL OR COALESCE(substr(s.supplier_cnpj, 1, 8), '') <> substr(s.recipient_cnpj, 1, 8))
         AND COALESCE(json_extract(b.value, '$.status'), '') <> 'booked'
+        AND NOT EXISTS (SELECT 1 FROM site_state AS nr WHERE nr.key = 'xml_nao_realizada:' || COALESCE(n.id, s.id))
       ORDER BY COALESCE(json_extract(p.value, '$.checkedAt'), '') ASC, p.key LIMIT 9`)
       .bind(XML_FLOW_START).all<Candidate>();
     for (let start = 0; start < candidates.results.length; start += 3) {
