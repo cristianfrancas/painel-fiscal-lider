@@ -4,8 +4,11 @@ import { XmlReceivedTabs } from "./xml-received-tabs";
 
 export const dynamic = "force-dynamic";
 
-export default async function XmlReceivedPage() {
+export default async function XmlReceivedPage({ searchParams }: { searchParams: Promise<{ origem?: string }> }) {
   const actor = await getPortalActor();
-  if (!actor || actor.mustChangePassword || (!actor.portalAccess.modules.xml && !actor.portalAccess.modules.fluxoXml)) redirect("/entrar");
-  return <XmlReceivedTabs owner={actor.owner} xmlAccess={actor.portalAccess.modules.xml} flowAccess={actor.portalAccess.modules.fluxoXml} flowRole={actor.portalAccess.xmlFlowRole} />;
+  if (!actor) redirect("/entrar");
+  if (actor.mustChangePassword) redirect("/trocar-senha");
+  if ((await searchParams).origem === "fluxo" && actor.portalAccess.modules.fluxoXml) redirect("/central-de-notas");
+  if (!actor.portalAccess.modules.xml) redirect("/");
+  return <XmlReceivedTabs />;
 }

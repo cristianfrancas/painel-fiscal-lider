@@ -25,7 +25,7 @@ function AccessEditor({ value, onChange, disabled, idPrefix }: { value: PortalAc
         <span>{label}{key === "atualizarSft" && <small className="block">Atualiza todas as filiais com o acesso pessoal do Protheus</small>}</span>
       </label>)}
     </div></fieldset>
-    <fieldset disabled={disabled || !value.modules.fluxoXml}><legend>Perfil no fluxo de lançamento</legend>
+    <fieldset disabled={disabled || !value.modules.fluxoXml}><legend>Perfil na Central de Notas</legend>
       <div className="access-scope-options"><label><input type="radio" name={`xml-role-${idPrefix}`} checked={value.xmlFlowRole === "comum"} onChange={() => onChange({ ...value, xmlFlowRole: "comum" })} /> Usuário comum: filiais permitidas, sem fornecedores restritos</label>
       <label><input type="radio" name={`xml-role-${idPrefix}`} checked={value.xmlFlowRole === "rh"} onChange={() => onChange({ ...value, xmlFlowRole: "rh" })} /> RH: todas as notas e filiais</label>
       <label><input type="radio" name={`xml-role-${idPrefix}`} checked={value.xmlFlowRole === "fiscal"} onChange={() => onChange({ ...value, xmlFlowRole: "fiscal" })} /> Fiscal: todas as notas e filiais; pode recusar escrituração</label></div>

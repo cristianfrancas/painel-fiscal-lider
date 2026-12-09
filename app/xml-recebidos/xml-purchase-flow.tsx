@@ -175,7 +175,7 @@ export function XmlPurchaseFlow({ role, owner = false }: { role: XmlFlowRole; ow
   const refusal = selected ? parse<Refusal>(selected.refusal) : null;
   const supplierCnpj = selected?.supplierCnpj || (selected?.kind === "nfe" ? selected.accessKey.slice(6, 20) : null);
   return <div className="xml-flow">
-    <header className="xml-flow-hero"><div><span className="xml-flow-kicker">FLUXO DE LANÇAMENTO</span><h2>Notas recebidas</h2>
+    <header className="xml-flow-hero"><div><span className="xml-flow-kicker">CENTRAL DE NOTAS</span><h2>Notas recebidas</h2>
       <p>Acompanhe a nota desde o vínculo com o pedido até a escrituração no Protheus.</p></div>
       <div className="xml-flow-info"><strong>Desde 15/11/2026</strong><span>Emissão de NF-e e NFS-e</span></div></header>
     <div className="xml-flow-stages" role="tablist" aria-label="Etapas do fluxo">{(["awaiting", "fiscal", "completed"] as const).map((item) =>

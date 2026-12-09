@@ -18,7 +18,7 @@ export const PORTAL_MODULES = [
   { key: "crm", label: "CRM Gerencial", href: "/crm", description: "Vendas, clientes e vendedores", icon: "users" },
   { key: "modalidadesCrm", label: "NFE e NFS-E", href: "/crm?tab=modalidades", description: "Notas de venda por tipo e ICMS", icon: "chart" },
   { key: "xml", label: "XML Recebidos", href: "/xml-recebidos", description: "Documentos de fornecedores", icon: "xml" },
-  { key: "fluxoXml", label: "Fluxo de lançamento", href: "/xml-recebidos?origem=fluxo", description: "Pedidos de compra e fila do fiscal", icon: "xml" },
+  { key: "fluxoXml", label: "Central de Notas", href: "/central-de-notas", description: "Vínculo de pedidos e fila do fiscal", icon: "xml" },
   { key: "difal", label: "Simular DIFAL", href: "/difal", description: "Prévia por pedido", icon: "calculator" },
   { key: "remessas", label: "Saldo de Remessas", href: "/remessas", description: "Acompanhe vendas futuras da sua carteira", icon: "transfer" },
   { key: "atualizarSft", label: "Atualizar SFT pela API", href: "/atualizar-sft", description: "Consultar o Protheus e atualizar o painel", icon: "files" },
