@@ -153,7 +153,7 @@ export async function POST(request: Request): Promise<Response> {
   if (action === "reject") {
     const reason = typeof body?.reason === "string" ? body.reason.trim() : "";
     if (reason.length < 5 || reason.length > 500) return Response.json({ error: "Informe uma justificativa de 5 a 500 caracteres." }, { status: 400 });
-    if (!current) return Response.json({ error: "Esta nota não está mais na fila do fiscal." }, { status: 409 });
+    if (!current) return Response.json({ error: "Esta nota não está mais aguardando escrituração." }, { status: 409 });
     const book = await env.DB.prepare("SELECT value FROM site_state WHERE key = ?")
       .bind(`${nfse ? "nfse_sf1:" : "xml_sf1:"}${id}`).first<{ value: string }>();
     if (book?.value && (JSON.parse(book.value) as { status?: string }).status === "booked") {
@@ -169,7 +169,7 @@ export async function POST(request: Request): Promise<Response> {
       return Response.json({ ok: true });
     } catch (error) {
       console.error("Falha ao devolver nota ao vínculo:", error instanceof Error ? error.message : error);
-      return Response.json({ error: "Não foi possível registrar a recusa. A nota permanece na fila do fiscal." }, { status: 503 });
+      return Response.json({ error: "Não foi possível registrar a recusa. A nota permanece aguardando escrituração." }, { status: 503 });
     }
   }
   const previous = current ? JSON.parse(current.value) as XmlPurchaseLink : null;

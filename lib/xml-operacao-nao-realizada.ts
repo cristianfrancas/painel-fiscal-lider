@@ -45,7 +45,7 @@ export async function registerNonRealized(id: string, suppliedReason: unknown, r
       env.DB.prepare("SELECT value FROM site_state WHERE key = ?").bind(`xml_purchase:${id}`).first<{ value: string }>(),
       env.DB.prepare("SELECT value FROM site_state WHERE key = ?").bind(`xml_sf1:${id}`).first<{ value: string }>(),
     ]);
-    if (purchase) throw new NonRealizedError("Esta NF-e já foi enviada ao fiscal. Resolva o vínculo antes de registrar a manifestação.", 409);
+    if (purchase) throw new NonRealizedError("Esta NF-e já está aguardando escrituração. Resolva o vínculo antes de registrar a manifestação.", 409);
     if (bookkeeping?.value) {
       try { if ((JSON.parse(bookkeeping.value) as { status?: string }).status === "booked")
         throw new NonRealizedError("Esta NF-e já foi escriturada e não pode ser recusada nesta Central.", 409); }

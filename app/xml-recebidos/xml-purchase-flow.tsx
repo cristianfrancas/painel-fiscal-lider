@@ -17,7 +17,7 @@ type NonRealized = { protocol: string; at: string; justification: string; regist
 
 const money = (value: number | null | undefined) => value == null ? "—" : new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(value);
 const approval = (value: string) => value === "L" ? "Aprovado" : value === "B" ? "Em aprovação" : value === "R" ? "Reprovado" : "Aprovação não informada";
-const stageLabel = { awaiting: "Aguardando pedido", fiscal: "Fila do fiscal", completed: "Concluídas", rejected: "Operação não realizada" };
+const stageLabel = { awaiting: "Aguardando pedido", fiscal: "Aguardando escrituração", completed: "Concluídas", rejected: "Operação não realizada" };
 const checkedTime = (value?: string) => value && Number.isFinite(Date.parse(value))
   ? new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short" }).format(new Date(value)) : "—";
 function brazilDate(value?: string | null): string {
@@ -184,7 +184,7 @@ export function XmlPurchaseFlow({ role, owner = false }: { role: XmlFlowRole; ow
       if (!response.ok) throw new Error(data.error ?? "Não foi possível consultar o pedido.");
       if (action === "preview") setPreview(data.order as Order);
       else if (action === "refresh") { setSelected((current) => current ? { ...current, purchase: JSON.stringify(data.order) } : current); setSelectedOrders(ordersFromLink(data.order as Link)); setMessage("Pedidos conferidos no Protheus."); await load(false, true); }
-      else { setPreview(null); setSelected(null); setRejectOpen(false); setRejectReason(""); setMessage(action === "reject" ? "Recusa registrada. A nota voltou para Aguardando pedido com a justificativa em destaque." : "Pedidos vinculados. A nota entrou na fila do fiscal."); await load(false, true); }
+      else { setPreview(null); setSelected(null); setRejectOpen(false); setRejectReason(""); setMessage(action === "reject" ? "Recusa registrada. A nota voltou para Aguardando pedido com a justificativa em destaque." : "Pedidos vinculados. A nota está aguardando escrituração."); await load(false, true); }
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Falha na operação."); }
     finally { setBusy(false); }
   }
@@ -202,7 +202,7 @@ export function XmlPurchaseFlow({ role, owner = false }: { role: XmlFlowRole; ow
       <p>Acompanhe a nota desde o vínculo com o pedido até a escrituração no Protheus.</p></div>
       <div className="xml-flow-info"><strong>Desde 15/11/2026</strong><span>Emissão de NF-e e NFS-e</span></div></header>
     <div className="xml-flow-stages" role="tablist" aria-label="Etapas do fluxo">{(["awaiting", "fiscal", "completed", "rejected"] as const).map((item) =>
-      <button type="button" key={item} role="tab" aria-selected={stage === item} onClick={() => { setStage(item); setPage(1); }}><strong>{stageLabel[item]}</strong><small>{item === "awaiting" ? "Vincular pedido" : item === "fiscal" ? "Aguardando lançamento" : item === "completed" ? "Escrituradas" : "Manifestadas na SEFAZ"}</small></button>)}</div>
+      <button type="button" key={item} role="tab" aria-selected={stage === item} onClick={() => { setStage(item); setPage(1); }}><strong>{stageLabel[item]}</strong><small>{item === "awaiting" ? "Vincular pedido" : item === "fiscal" ? "Com o fiscal" : item === "completed" ? "Escrituradas" : "Manifestadas na SEFAZ"}</small></button>)}</div>
     <form className="xml-flow-filters" onSubmit={(event) => { event.preventDefault(); setSubmitted(search.trim()); setPage(1); }}>
       <div className="xml-flow-filter-heading"><h3>Filtrar notas</h3><span>Somente emissões desde 15/11/2026</span></div>
       <label>Documento<select value={documentType} onChange={(event) => { setDocumentType(event.target.value); setPage(1); }}><option value="">NF-e e NFS-e</option><option value="nfe">NF-e</option><option value="nfse">NFS-e</option></select></label>
@@ -222,7 +222,7 @@ export function XmlPurchaseFlow({ role, owner = false }: { role: XmlFlowRole; ow
             <td>{row.supplierName ?? row.supplierCnpj ?? "Não identificado"}</td><td>{brazilDate(row.issueDate)}</td><td>{money(row.amountCents == null ? null : row.amountCents / 100)}</td>
             <td>{order ? ordersFromLink(order).map((item) => item.number).join(", ") : "Não vinculado"}</td><td><span className={`xml-flow-badge xml-flow-signal approval-${order?.approvalStatus ?? "none"}`}>{order ? approval(order.approvalStatus) : "—"}</span></td>
             <td>{manifestation ? <span className="xml-flow-badge pending">Operação não realizada</span> : returned && !order ? <span className="xml-flow-badge pending">Devolvida pelo fiscal</span> : check?.status === "booked" ? <span className="xml-flow-badge done">Escriturada{check.entryDate ? ` · ${brazilDate(check.entryDate)}` : ""}</span> : check?.status === "review" ? <span className="xml-flow-badge review">Conferir SF1</span> : check?.status === "unbooked" ? <span className="xml-flow-badge pending">Não escriturada</span> : <span className="xml-flow-badge approval-none">Aguardando conferência</span>}</td>
-            <td>{manifestation ? <a className="xml-flow-open" href={`/api/central-de-notas/comprovante?id=${encodeURIComponent(row.id)}`} onClick={(event) => event.stopPropagation()}>Comprovante</a> : row.stage === "awaiting" && row.kind === "nfe" && (owner || role !== "fiscal") ? <button type="button" className="xml-flow-reject-button" onClick={(event) => { event.stopPropagation(); setManifestRow(row); setManifestReason(""); setManifestConfirmed(false); setError(""); }}>Operação não realizada</button> : null}</td></tr>; })}
+            <td>{manifestation ? <a className="xml-flow-open" href={`/api/central-de-notas/comprovante?id=${encodeURIComponent(row.id)}`} onClick={(event) => event.stopPropagation()}>Comprovante</a> : row.stage === "awaiting" && row.kind === "nfe" && (owner || role !== "fiscal") ? <button type="button" className="xml-flow-line-refuse" title="Recusar NF-e ao fornecedor" onClick={(event) => { event.stopPropagation(); setManifestRow(row); setManifestReason(""); setManifestConfirmed(false); setError(""); }}><span aria-hidden="true">×</span> Recusar NF-e</button> : null}</td></tr>; })}
         {!loading && loadedQuery === queryString && !visibleRows.length && <tr><td colSpan={8} className="xml-flow-empty">Nenhuma nota nesta etapa para os filtros escolhidos.</td></tr>}
       </tbody></table></div>{loading && <p className="xml-flow-loading">Consultando notas…</p>}
       <div className="xml-flow-pages"><button type="button" disabled={page <= 1} onClick={() => setPage(page - 1)}>Anterior</button><span>Página {page}</span><button type="button" disabled={!visibleHasMore} onClick={() => setPage(page + 1)}>Próxima</button></div>
@@ -274,9 +274,9 @@ export function XmlPurchaseFlow({ role, owner = false }: { role: XmlFlowRole; ow
       </section>}
       {error && <p className="xml-flow-error" role="alert">{error}</p>}</div></div>}
     {manifestRow && <div className="xml-flow-overlay" role="presentation"><div className="xml-flow-dialog xml-flow-manifest-dialog" role="dialog" aria-modal="true" aria-label="Registrar operação não realizada">
-      <div className="xml-flow-dialog-head"><div><span className="xml-flow-kicker">MANIFESTAÇÃO À SEFAZ</span><h3>Operação não realizada</h3></div><button type="button" disabled={busy} onClick={() => setManifestRow(null)}>Fechar</button></div>
+      <div className="xml-flow-dialog-head"><div><span className="xml-flow-kicker">MANIFESTAÇÃO À SEFAZ</span><h3>Recusar NF-e ao fornecedor</h3></div><button type="button" disabled={busy} onClick={() => setManifestRow(null)}>Fechar</button></div>
       <p><strong>NF-e {manifestRow.invoiceNumber} · filial {manifestRow.branch}</strong><br />{manifestRow.supplierName ?? manifestRow.supplierCnpj ?? "Fornecedor não identificado"}</p>
-      <p>Use esta opção quando a mercadoria não foi recebida ou a operação não se concretizou. A justificativa e o evento serão enviados à SEFAZ.</p>
+      <p>Esta recusa registra o evento <strong>Operação não Realizada</strong> na SEFAZ. Use quando a mercadoria não foi recebida ou a operação não se concretizou. A justificativa será enviada com o evento.</p>
       <p className="xml-flow-manifest-warning">Após o registro, esta NF-e não poderá seguir para escrituração pela Central. O evento não cancela automaticamente a nota; solicite ao fornecedor o cancelamento ou a regularização fiscal cabível.</p>
       <label htmlFor="xml-flow-manifest-reason"><strong>Justificativa obrigatória (15 a 255 caracteres)</strong></label>
       <textarea id="xml-flow-manifest-reason" value={manifestReason} onChange={(event) => setManifestReason(event.target.value)} maxLength={255} rows={4} placeholder="Descreva por que a operação não foi realizada" />
@@ -408,8 +408,11 @@ export function XmlPurchaseFlow({ role, owner = false }: { role: XmlFlowRole; ow
       .xml-flow tbody tr:not(.xml-flow-empty){cursor:pointer}
       .xml-flow-note-trigger{display:block;text-align:left;background:none;border:0;padding:0;color:inherit;font:inherit;cursor:pointer}
       .xml-flow-note-trigger:focus-visible,.xml-flow-open:focus-visible,.xml-flow-reject-button:focus-visible{outline:3px solid #e6a828;outline-offset:3px}
-      .xml-flow td:last-child{min-width:190px}
-      .xml-flow td:last-child .xml-flow-reject-button{font-size:12px;padding:8px 10px}
+      .xml-flow td:last-child{min-width:145px}
+      .xml-flow-line-refuse{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;padding:5px 8px;border:1px solid #cf7777;border-radius:6px;background:#fff4f3;color:#9b2424;font:inherit;font-size:12px;font-weight:750;cursor:pointer}
+      .xml-flow-line-refuse span{font-size:18px;line-height:12px;font-weight:800}
+      .xml-flow-line-refuse:hover{background:#fbe2e0}
+      .xml-flow-line-refuse:focus-visible{outline:3px solid #e6a828;outline-offset:3px}
       .xml-flow td:last-child a.xml-flow-open{display:inline-block;text-decoration:none}
       .xml-flow-manifest-dialog{width:min(620px,100%)}
       .xml-flow-manifest-dialog>p{line-height:1.5}
