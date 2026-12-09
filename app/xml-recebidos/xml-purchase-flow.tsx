@@ -34,6 +34,9 @@ const ordersFromLink = (link: Link | null): Order[] => link ? (link.orders?.leng
 const availableCents = (orders: Order[]): number | null => orders.some((order) => order.openValue == null || !Number.isFinite(order.openValue))
   ? null : orders.reduce((sum, order) => sum + Math.round((order.openValue ?? 0) * 100), 0);
 const selectable = (order: Order) => (order.status === "OPEN" || order.status === "PARTIAL") && (order.approvalStatus === "L" || order.approvalStatus === "B") && order.openValue != null;
+const exactBalanceMatch = (order: Order, invoiceCents: number | null | undefined) =>
+  invoiceCents != null && invoiceCents > 0 && selectable(order) && Number.isFinite(order.openValue) &&
+  Math.round(order.openValue! * 100) === invoiceCents;
 
 export function XmlPurchaseFlow({ role, owner = false }: { role: XmlFlowRole; owner?: boolean }) {
   const [stage, setStage] = useState<Row["stage"]>(role === "fiscal" ? "fiscal" : "awaiting");
@@ -191,6 +194,9 @@ export function XmlPurchaseFlow({ role, owner = false }: { role: XmlFlowRole; ow
   const linked = selected ? parse<Link>(selected.purchase) : null;
   const selectedBalance = availableCents(selectedOrders);
   const invoiceCents = selected?.amountCents;
+  const matchingAvailableCount = available?.orders.filter((order) => exactBalanceMatch(order, invoiceCents)).length ?? 0;
+  const displayedAvailableOrders = available ? [...available.orders].sort((left, right) =>
+    Number(exactBalanceMatch(right, invoiceCents)) - Number(exactBalanceMatch(left, invoiceCents))) : [];
   const canLink = selectedOrders.length > 0 && selectedOrders.length <= 10 && selectedOrders.every(selectable) && selectedBalance != null &&
     invoiceCents != null && invoiceCents > 0 && selectedBalance >= invoiceCents;
   const booked = selected ? parse<Bookkeeping>(selected.bookkeeping) : null;
@@ -250,15 +256,16 @@ export function XmlPurchaseFlow({ role, owner = false }: { role: XmlFlowRole; ow
         {linked && <div className="xml-flow-fiscal-orders">{ordersFromLink(linked).map((order) => <div key={order.number}><strong>Pedido {order.number}</strong><span>Saldo na última conferência: {money(order.openValue)}</span><span className={`xml-flow-badge xml-flow-signal approval-${order.approvalStatus}`}>{approval(order.approvalStatus)}</span></div>)}</div>}
         <button type="button" className="xml-flow-view-orders" disabled={busy} onClick={() => void searchAvailable()}>Listar pedidos de compra disponíveis</button>
       </section>}
-      {available && selected.stage !== "completed" && <section className="xml-flow-available"><div className="xml-flow-available-head"><div><h4>Pedidos disponíveis</h4><p>Fornecedor da nota · filial {selected.branch} · pedidos abertos ou parciais{selected.stage === "fiscal" ? " · somente consulta" : ""}</p></div><strong>{available.orders.length} exibido(s)</strong></div>
-        {available.orders.length ? <div className="xml-flow-available-list"><table className={`xml-flow-order-table ${selected.stage === "fiscal" ? "xml-flow-fiscal-table" : ""}`}><colgroup>{selected.stage === "awaiting" ? <><col className="xml-flow-col-number" /><col className="xml-flow-col-date" /><col className="xml-flow-col-status" /><col className="xml-flow-col-total" /><col className="xml-flow-col-balance" /><col className="xml-flow-col-approval" /><col className="xml-flow-col-action" /></> : <><col style={{ width: "50%" }} /><col style={{ width: "50%" }} /></>}</colgroup><thead><tr><th scope="col">Pedido</th>{selected.stage === "awaiting" && <><th scope="col">Emissão</th><th scope="col">Situação</th><th scope="col">Valor total</th></>}<th scope="col">Saldo disponível</th>{selected.stage === "awaiting" && <><th scope="col">Aprovação</th><th scope="col">Ação</th></>}</tr></thead><tbody>{available.orders.map((order) => <tr key={order.number}>
-          <td><strong>{order.number}</strong></td>{selected.stage === "awaiting" && <><td>{brazilDate(order.issueDate)}</td><td>{order.status === "PARTIAL" ? "Parcial" : "Em aberto"}</td><td>{money(order.total)}</td></>}<td>{money(order.openValue)}</td>
+      {available && selected.stage !== "completed" && <section className="xml-flow-available"><div className="xml-flow-available-head"><div><h4>Pedidos disponíveis</h4><p>Fornecedor da nota · filial {selected.branch} · pedidos abertos ou parciais{selected.stage === "fiscal" ? " · somente consulta" : ""}</p><p>O destaque compara o saldo disponível com o valor da nota, não o total original do pedido.</p></div><strong>{available.orders.length} carregado(s)</strong></div>
+        {matchingAvailableCount > 0 && <div className="xml-flow-match-notice" role="status"><strong>{matchingAvailableCount === 1 ? "1 pedido com saldo igual ao valor da nota" : `${matchingAvailableCount} pedidos com saldo igual ao valor da nota`}</strong><span>Sugestão por valor entre os pedidos carregados. Confira os itens e a aprovação antes de prosseguir.</span></div>}
+        {available.orders.length ? <div className="xml-flow-available-list"><table className={`xml-flow-order-table ${selected.stage === "fiscal" ? "xml-flow-fiscal-table" : ""}`}><colgroup>{selected.stage === "awaiting" ? <><col className="xml-flow-col-number" /><col className="xml-flow-col-date" /><col className="xml-flow-col-status" /><col className="xml-flow-col-total" /><col className="xml-flow-col-balance" /><col className="xml-flow-col-approval" /><col className="xml-flow-col-action" /></> : <><col style={{ width: "50%" }} /><col style={{ width: "50%" }} /></>}</colgroup><thead><tr><th scope="col">Pedido</th>{selected.stage === "awaiting" && <><th scope="col">Emissão</th><th scope="col">Situação</th><th scope="col">Valor total</th></>}<th scope="col">Saldo disponível</th>{selected.stage === "awaiting" && <><th scope="col">Aprovação</th><th scope="col">Ação</th></>}</tr></thead><tbody>{displayedAvailableOrders.map((order) => <tr key={order.number} className={exactBalanceMatch(order, invoiceCents) ? "xml-flow-order-match" : undefined}>
+          <td><strong>{order.number}</strong>{exactBalanceMatch(order, invoiceCents) && <small className="xml-flow-match-badge">Saldo igual à nota</small>}</td>{selected.stage === "awaiting" && <><td>{brazilDate(order.issueDate)}</td><td>{order.status === "PARTIAL" ? "Parcial" : "Em aberto"}</td><td>{money(order.total)}</td></>}<td>{money(order.openValue)}</td>
           {selected.stage === "awaiting" && <td><span className={`xml-flow-badge xml-flow-signal approval-${order.approvalStatus}`}>{approval(order.approvalStatus)}</span></td>}
           {selected.stage === "awaiting" && <td><button type="button" className="xml-flow-select-order" disabled={busy || !selectable(order) || selectedOrders.some((item) => Number(item.number) === Number(order.number)) || selectedOrders.length >= 10} onClick={() => addOrder(order)} aria-label={`Adicionar pedido ${order.number}`}>{selectedOrders.some((item) => Number(item.number) === Number(order.number)) ? "Adicionado" : "Adicionar"}</button></td>}
         </tr>)}</tbody></table></div> : <p className="xml-flow-no-orders" role="status">Nenhum pedido disponível encontrado para este fornecedor nesta filial.</p>}
         {available.page < available.totalPages && available.page < 100 && <button type="button" disabled={busy} onClick={() => void searchAvailable(available.page + 1)}>Mostrar mais pedidos</button>}
       </section>}
-      {selected.stage === "awaiting" && (owner || role !== "fiscal") && preview && <div className="xml-flow-preview"><h4>Pedido {preview.number}</h4><p>{preview.supplierName} · Emissão {brazilDate(preview.issueDate)} · Saldo {money(preview.openValue)}</p><span className={`xml-flow-badge xml-flow-signal approval-${preview.approvalStatus}`}>{approval(preview.approvalStatus)}</span>{" "}
+      {selected.stage === "awaiting" && (owner || role !== "fiscal") && preview && <div className="xml-flow-preview"><h4>Pedido {preview.number}</h4><p>{preview.supplierName} · Emissão {brazilDate(preview.issueDate)} · Saldo {money(preview.openValue)}</p>{exactBalanceMatch(preview, invoiceCents) && <p className="xml-flow-preview-match">Saldo igual ao valor da nota · confira os itens antes de vincular.</p>}<span className={`xml-flow-badge xml-flow-signal approval-${preview.approvalStatus}`}>{approval(preview.approvalStatus)}</span>{" "}
         <button type="button" disabled={busy || !selectable(preview) || selectedOrders.length >= 10 || selectedOrders.some((item) => Number(item.number) === Number(preview.number))} onClick={() => addOrder(preview)}>Adicionar pedido</button></div>}
       {selected.stage === "awaiting" && (owner || role !== "fiscal") && <section className="xml-flow-selection"><h4>Pedidos selecionados</h4>
         {selectedOrders.length ? <div className="xml-flow-selected-list">{selectedOrders.map((order) => <div key={order.number} className="xml-flow-selected-row"><strong>{order.number}</strong><span>Saldo {money(order.openValue)}</span><span className={`xml-flow-badge xml-flow-signal approval-${order.approvalStatus}`}>{approval(order.approvalStatus)}</span><button type="button" disabled={busy} onClick={() => setSelectedOrders((current) => current.filter((item) => item.number !== order.number))}>Retirar</button></div>)}</div>
@@ -423,6 +430,14 @@ export function XmlPurchaseFlow({ role, owner = false }: { role: XmlFlowRole; ow
       .xml-flow-manifest-check input{width:18px;height:18px;flex:none}
       .xml-flow-manifest-actions{display:flex;gap:9px;flex-wrap:wrap}
       .xml-flow-manifest-actions button:last-child{padding:10px 14px;border:1px solid var(--border);border-radius:8px;background:var(--card);color:var(--foreground);font-weight:700;cursor:pointer}
+      .xml-flow-match-notice{display:flex;flex-direction:column;gap:3px;padding:10px 12px;border-top:1px solid var(--border);background:color-mix(in srgb,#268557 12%,var(--card));color:var(--foreground);font-size:13px}
+      .xml-flow-match-notice strong{color:#12643e;font-size:14px}
+      .xml-flow-match-notice span{color:var(--muted-foreground)}
+      .xml-flow-order-table tbody tr.xml-flow-order-match td{background:color-mix(in srgb,#268557 10%,var(--card))}
+      .xml-flow-order-table tbody tr.xml-flow-order-match td:first-child{border-left:4px solid #258557}
+      .xml-flow-order-table tbody tr.xml-flow-order-match:hover td{background:color-mix(in srgb,#268557 17%,var(--card))}
+      .xml-flow-order-table .xml-flow-match-badge{display:block;width:max-content;max-width:100%;margin-top:5px;padding:3px 7px;border-radius:5px;background:#d8efe1;color:#145c38;font-size:11px;font-weight:800;line-height:1.2}
+      .xml-flow-preview .xml-flow-preview-match{margin:5px 0 10px;color:#14653e;font-weight:750}
     `}</style>
   </div>;
 }
