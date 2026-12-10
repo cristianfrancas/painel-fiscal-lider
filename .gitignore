@@ -23,6 +23,11 @@
 *.pem
 *.pfx
 *.p12
+*.key
+*.crt
+*.sqlite
+*.sqlite3
+*.db
 
 # debug
 npm-debug.log*
