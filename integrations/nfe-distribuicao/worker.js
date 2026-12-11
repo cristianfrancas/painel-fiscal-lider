@@ -247,6 +247,36 @@ async function syncModalities(env, scheduledTime) {
   if (results.some((result) => result.status === "rejected")) throw new Error("Uma ou mais filiais falharam na atualização diária de Modalidades");
 }
 
+async function syncNfeMonitor(env, scheduledGroup) {
+  if (!env.COLLECTOR_TOKEN || !env.PANEL_URL) throw new Error("Monitor NF-e sem token ou URL do painel");
+  const base = new URL(env.PANEL_URL);
+  if (base.protocol !== "https:") throw new Error("O painel deve usar HTTPS");
+  const branches = ["0101", "0102", "0103", "0104", "0105", "0106", "0107", "0108", "0109", "0110", "0111", "0112"];
+  const selected = env.TEST_BRANCH ? branches.filter((branch) => branch === env.TEST_BRANCH)
+    : branches.filter((_, index) => index % 2 === scheduledGroup);
+  if (env.TEST_BRANCH && selected.length !== 1) throw new Error("Filial de teste do Monitor inválida");
+  const target = new URL("/api/monitor/automatic", base);
+  let checked = 0, blue = 0, failures = 0;
+  for (let start = 0; start < selected.length; start += 2) {
+    const results = await Promise.allSettled(selected.slice(start, start + 2).map(async (branch) => {
+      const response = await fetch(target, { method: "POST", headers: {
+        Authorization: `Bearer ${env.COLLECTOR_TOKEN}`, "Content-Type": "application/json",
+      }, body: JSON.stringify({ branch }), signal: AbortSignal.timeout(105_000) });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(`${branch}: HTTP ${response.status} ${String(result.error ?? "").slice(0, 160)}`);
+      if (result.branch !== branch || !Number.isSafeInteger(result.total) || !Number.isSafeInteger(result.blue))
+        throw new Error(`${branch}: resposta inválida do Monitor`);
+      return result;
+    }));
+    for (const result of results) {
+      if (result.status === "fulfilled") { checked += result.value.total; blue += result.value.blue; }
+      else { failures++; console.error("Monitor NF-e:", result.reason); }
+    }
+  }
+  console.log(`Monitor NF-e: ${selected.length - failures} filiais consultadas, ${checked} notas, ${blue} azuis, ${failures} falhas`);
+  if (failures) throw new Error("Uma ou mais filiais falharam no Monitor NF-e");
+}
+
 export default {
   async scheduled(event, env) {
     if (event.cron === "15 10-21 * * *") await syncModalities(env, event.scheduledTime);
@@ -260,6 +290,11 @@ export default {
     else if (event.cron === "*/2 * * * *") {
       const minute = new Date(event.scheduledTime).getUTCMinutes();
       if (minute === 56) await autoCiencia(env, 1);
+      else if (minute === 16 || minute === 26) {
+        const jobs = await Promise.allSettled([refreshXmlFlow(env), syncNfeMonitor(env, minute === 16 ? 0 : 1)]);
+        for (const job of jobs) if (job.status === "rejected") console.error("Rotina horária:", job.reason);
+        if (jobs.some((job) => job.status === "rejected")) throw new Error("Falha na atualização horária do fluxo XML ou Monitor NF-e");
+      }
       else if (minute !== 50) await refreshXmlFlow(env);
     }
   },

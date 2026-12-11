@@ -18,6 +18,7 @@ export const PORTAL_MODULES = [
   { key: "crm", label: "CRM Gerencial", href: "/crm", description: "Vendas, clientes e vendedores", icon: "users" },
   { key: "modalidadesCrm", label: "NFE e NFS-E", href: "/crm?tab=modalidades", description: "Notas de venda por tipo e ICMS", icon: "chart" },
   { key: "xml", label: "XML Recebidos", href: "/xml-recebidos", description: "Documentos de fornecedores", icon: "xml" },
+  { key: "monitor", label: "Monitor", href: "/monitor", description: "NF-e transmitidas para conferir no Protheus", icon: "alert" },
   { key: "fluxoXml", label: "Central de Notas", href: "/central-de-notas", description: "Vínculo de pedidos e fila do fiscal", icon: "xml" },
   { key: "difal", label: "Simular DIFAL", href: "/difal", description: "Prévia por pedido", icon: "calculator" },
   { key: "remessas", label: "Saldo de Remessas", href: "/remessas", description: "Acompanhe vendas futuras da sua carteira", icon: "transfer" },
@@ -57,7 +58,7 @@ export function legacyPortalAccess(legacy: LegacyAccess): PortalAccess {
       parcelamentos: legacy.toolboxAccess, retidos: legacy.toolboxAccess,
       transferencias: legacy.transfersAccess, pedidoNf: legacy.orderInvoiceAccess,
       crm: legacy.crmAccess, modalidadesCrm: legacy.crmModalitiesAccess,
-      xml: legacy.xmlAccess, fluxoXml: false, difal: false, remessas: false, atualizarSft: false, pricing: false,
+      xml: legacy.xmlAccess, monitor: false, fluxoXml: false, difal: false, remessas: false, atualizarSft: false, pricing: false,
     },
     branchCodes: manager ? legacy.crmBranches.map(branchCodeForName).filter((code): code is string => Boolean(code)) : null,
     xmlFlowRole: "comum",
@@ -74,9 +75,10 @@ export function parsePortalAccess(saved: string | null, legacy: LegacyAccess): P
     if (!value.modules || typeof value.modules !== "object") throw new Error("Funções inválidas");
     const modules = value.modules as Record<string, unknown>;
     // Permissões criadas depois do cadastro começam desligadas, sem apagar acessos antigos.
-    if (PORTAL_MODULES.some(({ key }) => key !== "remessas" && key !== "atualizarSft" && key !== "pricing" && key !== "fluxoXml" && typeof modules[key] !== "boolean")) throw new Error("Funções incompletas");
+    const optionalModules: PortalModule[] = ["remessas", "atualizarSft", "pricing", "fluxoXml", "monitor"];
+    if (PORTAL_MODULES.some(({ key }) => !optionalModules.includes(key) && typeof modules[key] !== "boolean")) throw new Error("Funções incompletas");
     if (value.branchCodes !== null && (!Array.isArray(value.branchCodes) || value.branchCodes.some((code) => typeof code !== "string" || !BRANCH_NAMES[code]))) throw new Error("Filiais inválidas");
-    return { modules: Object.fromEntries(PORTAL_MODULES.map(({ key }) => [key, key === "remessas" || key === "atualizarSft" || key === "pricing" || key === "fluxoXml" ? modules[key] === true : modules[key]])) as PortalPermissions,
+    return { modules: Object.fromEntries(PORTAL_MODULES.map(({ key }) => [key, optionalModules.includes(key) ? modules[key] === true : modules[key]])) as PortalPermissions,
       branchCodes: value.branchCodes as string[] | null,
       xmlFlowRole: value.xmlFlowRole === "rh" || value.xmlFlowRole === "fiscal" ? value.xmlFlowRole : "comum" };
   } catch {

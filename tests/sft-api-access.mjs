@@ -9,11 +9,12 @@ const legacy = {
 };
 
 test("a nova permissão começa desligada sem apagar os acessos salvos", () => {
-  const existing = Object.fromEntries(PORTAL_MODULES.filter(({ key }) => key !== "atualizarSft")
+  const existing = Object.fromEntries(PORTAL_MODULES.filter(({ key }) => key !== "atualizarSft" && key !== "monitor")
     .map(({ key }) => [key, key === "apuracao"]));
   const access = parsePortalAccess(JSON.stringify({ modules: existing, branchCodes: null }), legacy);
   assert.equal(access.modules.apuracao, true);
   assert.equal(access.modules.atualizarSft, false);
+  assert.equal(access.modules.monitor, false);
 });
 
 test("a permissão pode ser concedida sem liberar outras funções", () => {

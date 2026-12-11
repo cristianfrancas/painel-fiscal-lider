@@ -11,6 +11,7 @@ export type IssuedHeader = {
   branch: string; invoice: string; series: string; issueDate: string; accessKey: string;
   customerName: string; customerCode: string; totalValue: number; deleted: boolean; cancelDate: string;
 };
+export type IssuedMonitorHeader = IssuedHeader & { species: string; nfeStatusCode: string; customerStore?: string };
 export class IssuedXmlValidationError extends Error {}
 
 function authorization(credentials: FiscalBookCredentials): string {
@@ -104,4 +105,42 @@ export async function listIssuedHeadersPage(base: string, branch: string, month:
   }
   return { records: result.data.filter((row) => !row.deleted && !row.cancelDate && validNfeKey(row.accessKey)),
     totalPages: result.meta.totalPages!, totalItems: result.meta.totalItems! };
+}
+
+/** Lê a legenda da SF2 sem descartar notas ainda sem chave de acesso. */
+export async function listIssuedMonitorPage(base: string, branch: string, date: string, page: number,
+  credentials: FiscalBookCredentials, fetcher: typeof fetch = fetch): Promise<{ records: IssuedMonitorHeader[]; totalPages: number; totalItems: number }> {
+  if (!/^20\d{2}-\d{2}-\d{2}$/.test(date) || !Number.isSafeInteger(page) || page < 1 || page > 2000) {
+    throw new Error("Data ou página inválida para o Monitor.");
+  }
+  const [year, month, day] = date.split("-").map(Number);
+  const parsed = new Date(Date.UTC(year, month - 1, day));
+  if (parsed.getUTCFullYear() !== year || parsed.getUTCMonth() + 1 !== month || parsed.getUTCDate() !== day) {
+    throw new Error("Data inválida para o Monitor.");
+  }
+  const digits = date.replace(/-/g, "");
+  const url = fiscalBookUrl(base, branch, { dateFrom: digits, dateTo: digits }, page);
+  url.pathname = url.pathname.replace("/API_V2_LFIS/api/v2/fiscal-book", "/API_V2_NFOU/api/v2/invoices-out");
+  url.searchParams.delete("DATEFIELD");
+  url.searchParams.delete("CANCELLED");
+  url.searchParams.set("VIEW", "HEADERS");
+  const response = await fetcher(url, { method: "GET", headers: { Accept: "application/json", Authorization: authorization(credentials) },
+    cache: "no-store", redirect: "manual", signal: AbortSignal.timeout(30_000) });
+  if (!response.ok) throw new Error(`API SF2: filial ${branch}, HTTP ${response.status}.`);
+  const result = await response.json().catch(() => null) as { data?: IssuedMonitorHeader[]; meta?: {
+    apiVersion?: string; branch?: string; view?: string; page?: number; pageSize?: number; totalPages?: number; totalItems?: number;
+  } } | null;
+  if (!result || !Array.isArray(result.data) || !result.meta ||
+    !["1.0.0", "1.1.0"].includes(result.meta.apiVersion ?? "") || result.meta.branch !== branch || result.meta.view !== "HEADERS" ||
+    result.meta.page !== page || result.meta.pageSize !== 200 ||
+    !Number.isSafeInteger(result.meta.totalPages) || (result.meta.totalPages ?? 0) < 0 ||
+    !Number.isSafeInteger(result.meta.totalItems) || (result.meta.totalItems ?? 0) < 0 ||
+    result.data.length > 200 || result.data.some((row) => row.branch !== branch || typeof row.invoice !== "string" ||
+      typeof row.series !== "string" || typeof row.issueDate !== "string" || typeof row.species !== "string" ||
+      typeof row.nfeStatusCode !== "string" || typeof row.accessKey !== "string" ||
+      typeof row.totalValue !== "number" || !Number.isFinite(row.totalValue) || typeof row.deleted !== "boolean" ||
+      typeof row.cancelDate !== "string")) {
+    throw new Error(`Resposta SF2 inválida para o Monitor da filial ${branch}, página ${page}.`);
+  }
+  return { records: result.data, totalPages: result.meta.totalPages!, totalItems: result.meta.totalItems! };
 }

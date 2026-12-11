@@ -61,6 +61,11 @@ export async function getPricingActor(): Promise<FiscalActor | null> {
   return actor?.portalAccess.modules.pricing && !actor.mustChangePassword ? actor : null;
 }
 
+export async function getMonitorActor(): Promise<FiscalActor | null> {
+  const actor = await getPortalActor();
+  return actor?.portalAccess.modules.monitor && !actor.mustChangePassword ? actor : null;
+}
+
 export async function getFiscalActor(): Promise<FiscalActor | null> {
   const actor = await getPortalActor();
   return actor?.fiscalAccess ? actor : null;
