@@ -53,7 +53,29 @@ db.prepare("INSERT INTO site_state VALUES (?, ?)").run(`xml_purchase:${id}`, JSO
 assert.deepEqual((await list("stage=fiscal&type=fatura")).map((row) => row.id), [id]);
 db.prepare("INSERT INTO site_state VALUES (?, ?)").run(`fatura_sf1:${id}`, JSON.stringify({ status: "booked", entryDate: "20261209" }));
 assert.deepEqual((await list("stage=completed&type=fatura")).map((row) => row.id), [id]);
-protectedSet = new Set([supplier]);
+assert.deepEqual((await list("stage=completed&bookkeeping=booked&type=fatura")).map((row) => row.id), [id]);
+db.prepare("UPDATE site_state SET value = ? WHERE key = ?")
+  .run(JSON.stringify({ status: "review", detail: "Valor da SF1 divergente." }), `fatura_sf1:${id}`);
 assert.deepEqual((await list("stage=completed&type=fatura")).map((row) => row.id), []);
+const reviewInFiscal = await list("stage=completed&bookkeeping=review&type=fatura");
+assert.deepEqual(reviewInFiscal.map((row) => row.id), [id]);
+assert.equal(reviewInFiscal[0].stage, "fiscal");
+assert.equal(JSON.parse(reviewInFiscal[0].bookkeeping).detail, "Valor da SF1 divergente.");
+const awaitingId = `fat_${"2".repeat(32)}`;
+db.prepare("INSERT INTO manual_faturas VALUES (?, '0101', 'Fornecedor', ?, 'FAT-16', '2026-12-10', 50000, '2026-12-10T12:00:00Z', '2027-01-10', 'fatura-2.pdf')")
+  .run(awaitingId, supplier);
+db.prepare("INSERT INTO site_state VALUES (?, ?)").run(`fatura_sf1:${awaitingId}`, JSON.stringify({ status: "review", detail: "Conferir SF1." }));
+const pending = await list("stage=completed&bookkeeping=review&type=fatura");
+assert.deepEqual(pending.map((row) => [row.id, row.stage]), [[awaitingId, "awaiting"], [id, "fiscal"]]);
+const accessKey = "1".repeat(44);
+const rejectedId = `0101:${accessKey}`;
+db.prepare("INSERT INTO received_xml_invoices VALUES (?, '0101', ?, 'Fornecedor', ?, '99999999000199', '123', '2026-12-10', 50000, 1, 1, '2026-12-10T13:00:00Z', 0)")
+  .run(rejectedId, accessKey, supplier);
+db.prepare("INSERT INTO site_state VALUES (?, ?)").run(`xml_sf1:${rejectedId}`, JSON.stringify({ status: "review" }));
+assert.deepEqual((await list("stage=completed&bookkeeping=review&type=nfe")).map((row) => row.id), [rejectedId]);
+db.prepare("INSERT INTO site_state VALUES (?, ?)").run(`xml_nao_realizada:${rejectedId}`, JSON.stringify({ status: "registered" }));
+assert.deepEqual((await list("stage=completed&bookkeeping=review&type=nfe")).map((row) => row.id), []);
+protectedSet = new Set([supplier]);
+assert.deepEqual((await list("stage=completed&bookkeeping=review&type=fatura")).map((row) => row.id), []);
 db.close();
-console.log("Central de Notas: fatura entra na fila correta e respeita fornecedor restrito.");
+console.log("Central de Notas: etapas, pendências SF1 e privacidade preservadas.");

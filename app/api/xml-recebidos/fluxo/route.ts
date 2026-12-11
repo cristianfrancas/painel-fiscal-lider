@@ -56,6 +56,7 @@ export async function GET(request: Request): Promise<Response> {
   }
   const branch = query.get("branch") ?? "";
   const stage = query.get("stage") ?? "";
+  const bookkeepingFilter = query.get("bookkeeping") ?? "";
   const search = query.get("search")?.trim() ?? "";
   const fromDate = query.get("from") ?? "";
   const toDate = query.get("to") ?? "";
@@ -63,7 +64,8 @@ export async function GET(request: Request): Promise<Response> {
   const documentType = query.get("type") ?? "";
   const approvalFilter = query.get("approval") ?? "";
   const page = Math.max(1, Math.min(1000, Number(query.get("page") ?? 1) || 1));
-  if ((branch && !/^01\d{2}$/.test(branch)) || !["", "awaiting", "fiscal", "completed", "rejected"].includes(stage) || search.length > 80 ||
+  if ((branch && !/^01\d{2}$/.test(branch)) || !["", "awaiting", "fiscal", "completed", "rejected"].includes(stage) ||
+    !["", "booked", "review"].includes(bookkeepingFilter) || search.length > 80 ||
     (fromDate && !/^\d{4}-\d{2}-\d{2}$/.test(fromDate)) || (toDate && !/^\d{4}-\d{2}-\d{2}$/.test(toDate)) ||
     (fromDate && toDate && fromDate > toDate) || !["", "full", "summary"].includes(xmlType) ||
     !["", "nfe", "nfse", "fatura"].includes(documentType) ||
@@ -93,7 +95,11 @@ export async function GET(request: Request): Promise<Response> {
   else if (approvalFilter) { where.push("json_extract(p.value, '$.approvalStatus') = ?"); binds.push(approvalFilter); }
   if (search) { where.push("(i.supplierName LIKE ? OR i.supplierCnpj LIKE ? OR i.invoiceNumber LIKE ? OR i.accessKey LIKE ? OR json_extract(p.value, '$.number') LIKE ? OR EXISTS (SELECT 1 FROM json_each(p.value, '$.orders') AS linked_order WHERE json_extract(linked_order.value, '$.number') LIKE ?))");
     binds.push(...Array(6).fill(`%${search.replace(/[%_]/g, "")}%`)); }
-  if (stage) { where.push(`${stageSql} = ?`); binds.push(stage); }
+  if (stage === "completed" && bookkeepingFilter === "review") {
+    // A divergência é uma classificação da SF1, não uma mudança de etapa do fluxo.
+    // Inclua notas ainda aguardando pedido ou na fila fiscal sem marcá-las como concluídas.
+    where.push("nr.value IS NULL", "json_extract(b.value, '$.status') = 'review'");
+  } else if (stage) { where.push(`${stageSql} = ?`); binds.push(stage); }
   const from = `FROM (
     SELECT id, branch, access_key AS accessKey, supplier_name AS supplierName, supplier_cnpj AS supplierCnpj,
       recipient_cnpj AS recipientCnpj, invoice_number AS invoiceNumber, issue_date AS issueDate,
