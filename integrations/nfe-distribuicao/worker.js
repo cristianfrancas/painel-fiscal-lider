@@ -247,16 +247,18 @@ async function syncModalities(env, scheduledTime) {
   if (results.some((result) => result.status === "rejected")) throw new Error("Uma ou mais filiais falharam na atualização diária de Modalidades");
 }
 
-async function syncNfeMonitor(env, scheduledGroup) {
+async function syncNfeMonitor(env, scheduledGroup, requestedBranch) {
   if (!env.COLLECTOR_TOKEN || !env.PANEL_URL) throw new Error("Monitor NF-e sem token ou URL do painel");
   const base = new URL(env.PANEL_URL);
   if (base.protocol !== "https:") throw new Error("O painel deve usar HTTPS");
   const branches = ["0101", "0102", "0103", "0104", "0105", "0106", "0107", "0108", "0109", "0110", "0111", "0112"];
-  const selected = env.TEST_BRANCH ? branches.filter((branch) => branch === env.TEST_BRANCH)
+  const selected = requestedBranch ? branches.filter((branch) => branch === requestedBranch)
+    : env.TEST_BRANCH ? branches.filter((branch) => branch === env.TEST_BRANCH)
     : branches.filter((_, index) => index % 2 === scheduledGroup);
-  if (env.TEST_BRANCH && selected.length !== 1) throw new Error("Filial de teste do Monitor inválida");
+  if ((requestedBranch || env.TEST_BRANCH) && selected.length !== 1) throw new Error("Filial do Monitor inválida");
   const target = new URL("/api/monitor/automatic", base);
-  let checked = 0, blue = 0, failures = 0;
+  let checked = 0, green = 0, blue = 0, failures = 0;
+  const errors = [];
   for (let start = 0; start < selected.length; start += 2) {
     const results = await Promise.allSettled(selected.slice(start, start + 2).map(async (branch) => {
       const response = await fetch(target, { method: "POST", headers: {
@@ -264,17 +266,18 @@ async function syncNfeMonitor(env, scheduledGroup) {
       }, body: JSON.stringify({ branch }), signal: AbortSignal.timeout(105_000) });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(`${branch}: HTTP ${response.status} ${String(result.error ?? "").slice(0, 160)}`);
-      if (result.branch !== branch || !Number.isSafeInteger(result.total) || !Number.isSafeInteger(result.blue))
+      if (result.branch !== branch || !Number.isSafeInteger(result.total) || !Number.isSafeInteger(result.green) || !Number.isSafeInteger(result.blue))
         throw new Error(`${branch}: resposta inválida do Monitor`);
       return result;
     }));
     for (const result of results) {
-      if (result.status === "fulfilled") { checked += result.value.total; blue += result.value.blue; }
-      else { failures++; console.error("Monitor NF-e:", result.reason); }
+      if (result.status === "fulfilled") { checked += result.value.total; green += result.value.green; blue += result.value.blue; }
+      else { failures++; errors.push(result.reason instanceof Error ? result.reason.message : String(result.reason)); console.error("Monitor NF-e:", result.reason); }
     }
   }
   console.log(`Monitor NF-e: ${selected.length - failures} filiais consultadas, ${checked} notas, ${blue} azuis, ${failures} falhas`);
-  if (failures) throw new Error("Uma ou mais filiais falharam no Monitor NF-e");
+  if (failures) throw new Error(requestedBranch ? errors[0] : "Uma ou mais filiais falharam no Monitor NF-e");
+  return { branches: selected.length, total: checked, green, blue };
 }
 
 export default {
@@ -300,9 +303,15 @@ export default {
   },
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (request.method !== "POST" || !["/manual-sync", "/manifest", "/manifest/non-realized", "/nfse/manual-sync"].includes(url.pathname)) return new Response("Não encontrado.", { status: 404 });
-    if (!env.COLLECTOR_TOKEN || request.headers.get("authorization") !== `Bearer ${env.COLLECTOR_TOKEN}`) return new Response(null, { status: 401 });
+    if (request.method !== "POST" || !["/manual-sync", "/manifest", "/manifest/non-realized", "/nfse/manual-sync", "/monitor/manual-sync"].includes(url.pathname)) return new Response("Não encontrado.", { status: 404 });
+    const expectedToken = url.pathname === "/monitor/manual-sync" ? env.MONITOR_TRIGGER_TOKEN : env.COLLECTOR_TOKEN;
+    if (!expectedToken || request.headers.get("authorization") !== `Bearer ${expectedToken}`) return new Response(null, { status: 401 });
     const body = await request.json().catch(() => null);
+    if (url.pathname === "/monitor/manual-sync") {
+      if (typeof body?.branch !== "string" || !/^01(?:0[1-9]|1[0-2])$/.test(body.branch)) return new Response(null, { status: 400 });
+      try { return Response.json({ branch: body.branch, ...await syncNfeMonitor(env, 0, body.branch) }, { headers: { "Cache-Control": "no-store" } }); }
+      catch (error) { return Response.json({ branch: body.branch, error: error instanceof Error ? error.message : "Falha na consulta do Monitor" }, { status: 502 }); }
+    }
     if (url.pathname === "/nfse/manual-sync") {
       if (!body || typeof body.branch !== "string" || !/^\d{4}$/.test(body.branch)) return new Response(null, { status: 400 });
       try { return Response.json(await syncNfse(env, body.branch), { headers: { "Cache-Control": "no-store" } }); }
