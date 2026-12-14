@@ -29,7 +29,7 @@ export function canSeeFlowInvoice(actor: FiscalActor, invoice: { branch: string;
 }
 
 export async function canAccessFlowDocument(actor: FiscalActor, id: string): Promise<boolean> {
-  if (!env.DB || !/^01\d{2}:(?:\d{44}|\d{50})$/.test(id)) return false;
+  if (!env.DB || !/^01\d{2}:(?:\d{44}|[A-Z0-9]{50})$/i.test(id)) return false;
   const nfse = id.split(":")[1].length === 50;
   const invoice = await env.DB.prepare(`SELECT branch, supplier_cnpj AS supplierCnpj, access_key AS accessKey FROM ${nfse ? "received_nfse_documents" : "received_xml_invoices"} WHERE id = ? AND canceled = 0 AND issue_date >= ?`)
     .bind(id, XML_FLOW_START).first<{ branch: string; supplierCnpj: string | null; accessKey: string }>();

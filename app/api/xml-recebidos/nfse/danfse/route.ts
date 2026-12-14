@@ -17,7 +17,7 @@ export async function GET(request: Request): Promise<Response> {
   if (!env.DB || !env.BUCKET) return Response.json({ error: "Armazenamento indisponível." }, { status: 503 });
   const query = new URL(request.url).searchParams;
   const id = query.get("id") ?? "";
-  if (!/^\d{4}:\d{50}$/.test(id)) return new Response(null, { status: 400 });
+  if (!/^\d{4}:[A-Z0-9]{50}$/i.test(id)) return new Response(null, { status: 400 });
   const note = await env.DB.prepare(`SELECT d.branch, d.access_key AS accessKey, f.object_key AS objectKey
     FROM received_nfse_documents d JOIN received_nfse_files f ON f.document_id = d.id AND f.kind = 'nfse'
     WHERE d.id = ? AND d.issue_date >= ? ORDER BY CAST(f.nsu AS INTEGER) DESC LIMIT 1`)

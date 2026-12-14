@@ -128,7 +128,7 @@ export async function POST(request: Request): Promise<Response> {
       events: kept.filter((doc) => doc.kind === "event").length, scanned: result.documents.length,
       lastNsu: result.lastNsu, nextCheckAt });
   } catch (error) {
-    console.error("Falha ao registrar distribuição NFS-e:", error);
+    console.error("Falha ao registrar distribuição NFS-e:", error instanceof Error ? error.message : "Resposta inválida.");
     return Response.json({ error: error instanceof Error ? error.message.slice(0, 200) : "Resposta inválida." }, { status: 422 });
   }
 }

@@ -8,7 +8,7 @@ import { XML_FLOW_START } from "@/lib/xml-flow-period";
 
 export const dynamic = "force-dynamic";
 type FileRow = { id: string; branch: string; accessKey: string; objectKey: string; kind: string; nsu: string };
-const validId = (value: unknown): value is string => typeof value === "string" && /^\d{4}:\d{50}$/.test(value);
+const validId = (value: unknown): value is string => typeof value === "string" && /^\d{4}:[A-Z0-9]{50}$/i.test(value);
 
 async function files(ids: string[], cutoff = nfseRecentStart()): Promise<FileRow[]> {
   const rows = await env.DB!.prepare(`SELECT d.id, d.branch, d.access_key AS accessKey, f.object_key AS objectKey,

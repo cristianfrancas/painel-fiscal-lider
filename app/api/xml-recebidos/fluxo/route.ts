@@ -9,7 +9,7 @@ import { manualFaturaRecord, readManualFatura, validFaturaId } from "@/lib/manua
 export const dynamic = "force-dynamic";
 
 type Invoice = { id: string; branch: string; supplierCnpj: string | null; accessKey: string; amountCents: number | null; canceled: number };
-const validId = (id: string) => /^01\d{2}:(?:\d{44}|\d{50})$/.test(id);
+const validId = (id: string) => /^01\d{2}:(?:\d{44}|[A-Z0-9]{50})$/i.test(id);
 const isNfse = (id: string) => id.split(":")[1]?.length === 50;
 
 export async function GET(request: Request): Promise<Response> {

@@ -22,7 +22,7 @@ export async function GET(request: Request): Promise<Response> {
     const bookkeeping = (query.get("bookkeeping") ?? "").trim();
     const page = Math.max(1, Math.min(2000, Number(query.get("page") ?? 1) || 1));
     if ((branch && (!/^\d{4}$/.test(branch) || !branchAllowed(actor.portalAccess, branch))) || supplier.length > 100
-      || (number && !/^\d{1,15}$/.test(number)) || (key && !/^\d{1,50}$/.test(key))
+      || (number && !/^\d{1,15}$/.test(number)) || (key && !/^[A-Z0-9]{1,50}$/i.test(key))
       || (from && !/^20\d{2}-\d{2}-\d{2}$/.test(from)) || (to && !/^20\d{2}-\d{2}-\d{2}$/.test(to))
       || !["", "active", "canceled"].includes(status) || !["", "booked", "unbooked", "review", "pending"].includes(bookkeeping)) return Response.json({ error: "Filtros inválidos." }, { status: 400 });
     const cutoff = nfseRecentStart();
@@ -40,7 +40,7 @@ export async function GET(request: Request): Promise<Response> {
     if (number) { where.push("invoice_number = ?"); binds.push(String(BigInt(number))); }
     if (key) {
       where.push(key.length === 50 ? "access_key = ?" : "access_key LIKE ?");
-      binds.push(key.length === 50 ? key : `${key}%`);
+      binds.push(key.length === 50 ? key.toUpperCase() : `${key.toUpperCase()}%`);
     }
     if (from) { where.push("issue_date >= ?"); binds.push(from); }
     if (to) { where.push("issue_date <= ?"); binds.push(to); }

@@ -85,10 +85,10 @@ export async function parseNfseDistribution(response: unknown, recipientCnpj: st
     const numeric = BigInt(nsu);
     if (numeric <= last) throw new Error("Sequência de NSU da NFS-e inválida.");
     last = numeric;
-    const accessKey = str(item.ChaveAcesso);
-    if (!/^\d{50}$/.test(accessKey)) throw new Error("Documento do ADN sem chave NFS-e válida.");
     const kind = normalizeStatus(item.TipoDocumento);
     if (kind !== "NFSE" && kind !== "EVENTO") throw new Error(`Tipo de documento do ADN não reconhecido: ${kind.slice(0, 30)}.`);
+    const accessKey = str(item.ChaveAcesso).toUpperCase();
+    if (!/^[A-Z0-9]{50}$/.test(accessKey)) throw new Error(`Documento do ADN sem chave NFS-e válida (tipo ${kind}, tamanho ${accessKey.length}).`);
     const xml = await xmlFromArchive(item.ArquivoXml);
     const parsed = obj(parser.parse(xml));
     if (kind === "NFSE") {
